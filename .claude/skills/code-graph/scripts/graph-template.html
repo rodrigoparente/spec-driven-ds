@@ -145,8 +145,14 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
   width:100%;min-width:0;border:1px solid transparent;border-left:3px solid transparent;
   background:transparent;border-radius:6px;padding:10px 11px;
   cursor:pointer;text-align:left;color:var(--text-secondary);
-  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  display:flex;flex-direction:column;align-items:stretch;gap:4px;
   transition:background .12s,color .12s,border-color .12s;
+}
+.sub-item-row{width:100%;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sub-item-desc{
+  font-size:11.5px;line-height:1.45;color:var(--text-muted);font-weight:400;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  overflow-wrap:anywhere;word-break:break-word;
 }
 .sub-item:hover{background:var(--surface-hover);color:var(--text)}
 .sub-item[aria-current="true"]{
@@ -324,12 +330,22 @@ svg#module-map.grabbing{cursor:grabbing}
 .stage-divider{
   margin:32px 0 12px;padding:10px 16px;
   background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;
-  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  display:flex;flex-direction:column;align-items:stretch;gap:6px;
 }
 .stage-divider.is-empty{opacity:.82}
 .stage-divider:first-child{margin-top:0}
 .stage-divider-title{margin:0;font-size:15.5px;font-weight:700;color:var(--text)}
 .stage-empty{margin:6px 0 4px 4px}
+.stage-desc{
+  margin:8px 0 0;font-size:12.5px;line-height:1.55;color:var(--text-secondary);
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  overflow-wrap:anywhere;word-break:break-word;
+}
+.step-crumb{
+  font-size:11px;color:var(--text-muted);background:var(--surface-subtle);
+  border:1px solid var(--border-subtle);border-radius:4px;padding:1px 6px;
+  max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 .step-list{display:flex;flex-direction:column;gap:6px}
 .step-row{
   padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;
@@ -818,6 +834,12 @@ function flowHasMultiStages(flow){
   return st.length >= 2 && st.some((s) => s.title);
 }
 
+function flowUsesStageSubnav(flow){
+  if(flowHasMultiStages(flow)) return true;
+  const st = (flow && flow.stages) || [];
+  return Boolean(flow && flow.stageKind === "stages" && st.length >= 1);
+}
+
 function defaultStageIdx(flow){
   if(!flowHasMultiStages(flow)) return 0;
   if(flow.stageKind === "phases") return "all";
@@ -1024,11 +1046,14 @@ function renderSidebar(){
 /* ==========================================================================
    2. adaptive 2nd column subnav (#subnav — multi-stage Entrypoints & Routes only)
    ========================================================================== */
-function makeSubBtn(title, countText, active, onClick){
+function makeSubBtn(title, countText, active, onClick, desc){
   const btn = h("button", "sub-item");
   if(active) btn.setAttribute("aria-current", "true");
-  btn.appendChild(h("span", "sub-item-title", title));
-  if(countText !== undefined && countText !== null) btn.appendChild(h("span", "nav-cnt", String(countText)));
+  const row = h("span", "sub-item-row");
+  row.appendChild(h("span", "sub-item-title", title));
+  if(countText !== undefined && countText !== null) row.appendChild(h("span", "nav-cnt", String(countText)));
+  btn.appendChild(row);
+  if(desc) btn.appendChild(h("span", "sub-item-desc", desc));
   btn.addEventListener("click", onClick);
   return btn;
 }
@@ -1042,9 +1067,9 @@ function renderSubnav(){
   if(view.kind === "flow"){
     const flow = STEP_FLOWS[view.idx] || STEP_FLOWS[0];
     if(!flow) return;
-    const multi = flowHasMultiStages(flow);
+    const useStageNav = flowUsesStageSubnav(flow);
     const groups = groupConsecutiveSteps(flow.steps || []);
-    if(!multi && (flow.steps || []).length < 2) return;
+    if(!useStageNav && (flow.steps || []).length < 2) return;
 
     subnavEl.classList.remove("hidden");
     resizerSubnav.classList.remove("hidden");
@@ -1057,23 +1082,30 @@ function renderSubnav(){
     subnavEl.appendChild(head);
 
     const list = h("div", "sub-list");
-    if(multi){
+    if(useStageNav){
       const stages = flow.stages || [];
       const isTasks = flow.stageKind === "tasks";
       const isPhases = flow.stageKind === "phases";
+      const isStages = flow.stageKind === "stages";
       const activeStage = view.stageIdx === "all" ? "all" : Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
 
-      const allWrap = h("div", "sub-all-wrap");
-      const allLabel = isTasks ? "All Tasks" : (isPhases ? "All Phases" : "All Stages");
-      allWrap.appendChild(makeSubBtn(allLabel, flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
-      list.appendChild(allWrap);
+      if(stages.length >= 2){
+        const allWrap = h("div", "sub-all-wrap");
+        const allLabel = isTasks ? "All Tasks" : (isPhases ? "All Phases" : "All Stages");
+        allWrap.appendChild(makeSubBtn(allLabel, flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
+        list.appendChild(allWrap);
+      }
 
       const secLabel = isTasks ? `Tasks (${stages.length})` : (isPhases ? `Phases (${stages.length})` : `Stages (${stages.length})`);
       list.appendChild(h("div", "sub-sec-lbl", secLabel));
       const sec = h("div", "sub-stages");
+      const stepMap = new Map((flow.steps || []).map((s) => [s.id, s]));
       stages.forEach((st, sIdx) => {
-        const cnt = st.stepCount ?? (st.stepIds || []).length;
-        const btn = makeSubBtn(st.title || `Stage ${sIdx + 1}`, cnt, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx}));
+        const stageSteps = collectStageSteps(st, stepMap);
+        const cnt = st.stepCount ?? stageSteps.length;
+        const desc = isStages ? describeStageSteps(stageSteps) : "";
+        const isActive = activeStage === sIdx || (stages.length === 1 && activeStage === "all");
+        const btn = makeSubBtn(st.title || `Stage ${sIdx + 1}`, cnt, isActive, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx}), desc);
         if(cnt === 0) btn.classList.add("is-empty");
         sec.appendChild(btn);
       });
@@ -1811,6 +1843,42 @@ function groupConsecutiveSteps(steps){
   return groups;
 }
 
+function stepBreadcrumb(step){
+  if(!step) return "";
+  if(step.sectionDisplay) return step.sectionDisplay;
+  const raw = String(step.section || "").trim();
+  if(!raw) return "";
+  return raw.replace(/^\d+[.)]\s+/, "").trim() || raw;
+}
+
+function describeStepGroup(grp){
+  const first = grp.steps[0];
+  const callee = grp.calleeName || (first && first.calleeName) || "";
+  if(!callee) return "";
+  if(grp.steps.length > 1){
+    const perStep = grp.steps.map((st) => (
+      (!st.assignedInContainer && st.assignedVars)
+        ? st.assignedVars.filter((v) => v && v !== "_").join(", ")
+        : ""
+    ));
+    const shared = perStep[0] && perStep.every((v) => v === perStep[0]) ? perStep[0] : "";
+    return shared ? `${callee} → ${shared} ×${grp.steps.length}` : `${callee} ×${grp.steps.length}`;
+  }
+  const vars = (!first.assignedInContainer && first.assignedVars)
+    ? first.assignedVars.filter((v) => v && v !== "_")
+    : [];
+  return vars.length ? `${callee} → ${vars.join(", ")}` : callee;
+}
+
+function describeStageSteps(steps){
+  const {topSteps} = splitNestedSteps(steps || []);
+  if(!topSteps.length) return "";
+  return groupConsecutiveSteps(topSteps)
+    .map(describeStepGroup)
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function groupPhases(steps){
   const phases = [];
   steps.forEach((st) => {
@@ -1881,7 +1949,7 @@ function appendArtifactsAndDeps(parent, reads, writes, deps, flow){
   (deps || []).forEach((d) => parent.appendChild(makeDepLink(d, flow)));
 }
 
-function makeStepTopRow(numLabel, first, target, badgeTxt, lineLabel, flow){
+function makeStepTopRow(numLabel, first, target, badgeTxt, lineLabel, flow, crumb){
   const top = h("div", "step-top");
   const main = h("div", "step-main");
   main.appendChild(h("span", "step-num", numLabel));
@@ -1897,6 +1965,11 @@ function makeStepTopRow(numLabel, first, target, badgeTxt, lineLabel, flow){
   top.appendChild(main);
 
   const right = h("div", "step-right");
+  if(crumb){
+    const cb = h("span", "step-crumb", crumb);
+    cb.title = "Section: " + crumb;
+    right.appendChild(cb);
+  }
   if(first.parallel) right.appendChild(h("span", "badge par", "⚡ " + (first.parallelKind || "parallel")));
   if(target && target.fileId){
     right.appendChild(makeFilePill(target.fileId, () => jumpToNode(target.id, buildStepNavCtx(first, target, flow))));
@@ -1955,12 +2028,14 @@ function makeStepGroupRow(group, flow, nestedByParent){
   const first = group.steps[0];
   const target = group.targetNodeId ? nodeById.get(group.targetNodeId) : null;
   const nestedMap = nestedByParent || new Map();
+  const isNb = Boolean(flow && flow.kind === "notebook");
 
   if(group.steps.length === 1){
     const active = navContext && navContext.highlightStepId === first.id;
     const row = h("div", "step-row" + (active ? " ctx-active" : ""));
     row.id = "step-anchor-" + first.id;
-    row.appendChild(makeStepTopRow("#" + first.num, first, target, "", `L${first.line}`, flow));
+    const crumb = isNb ? stepBreadcrumb(first) : "";
+    row.appendChild(makeStepTopRow("#" + first.num, first, target, "", `L${first.line}`, flow, crumb));
     if(target && target.docstring) row.appendChild(h("div", "step-doc", target.docstring));
 
     if(first.args || (first.assignedVars && first.assignedVars.length)){
@@ -1983,12 +2058,15 @@ function makeStepGroupRow(group, flow, nestedByParent){
 
   const row = h("div", "step-row");
   const last = group.steps[group.steps.length - 1];
-  row.appendChild(makeStepTopRow(`#${first.num}–${last.num}`, first, target, `×${group.steps.length}`, "", flow));
+  const stepCrumbs = isNb ? group.steps.map(stepBreadcrumb) : [];
+  const firstCrumb = stepCrumbs[0] || "";
+  const sharedCrumb = (firstCrumb && stepCrumbs.every((c) => c === firstCrumb)) ? firstCrumb : "";
+  row.appendChild(makeStepTopRow(`#${first.num}–${last.num}`, first, target, `×${group.steps.length}`, "", flow, sharedCrumb));
   if(target && target.docstring) row.appendChild(h("div", "step-doc", target.docstring));
 
   const {sharedKeys, sharedDeps, keyOf} = splitGroupDeps(group.steps);
   const sub = h("div", "step-calls");
-  group.steps.forEach((st) => {
+  group.steps.forEach((st, idx) => {
     const active = navContext && navContext.highlightStepId === st.id;
     const item = h("div", "step-call-item" + (active ? " ctx-active" : ""));
     item.id = "step-anchor-" + st.id;
@@ -2001,6 +2079,11 @@ function makeStepGroupRow(group, flow, nestedByParent){
 
     const uniqueDeps = (st.directDeps || []).filter((d) => !sharedKeys.has(keyOf(d)));
     const cr = h("div", "step-call-right");
+    if(!sharedCrumb && stepCrumbs[idx]){
+      const cb = h("span", "step-crumb", stepCrumbs[idx]);
+      cb.title = "Section: " + stepCrumbs[idx];
+      cr.appendChild(cb);
+    }
     appendArtifactsAndDeps(cr, st.reads, st.writes, uniqueDeps, flow);
     if(target){
       const lb = h("button", "line-link", `L${st.line}`);
@@ -2143,25 +2226,33 @@ function renderStageSections(stages, stepMap, flow){
     renderStepListInto(paneEl, allSteps, flow, {showPhaseTitle: true});
     return;
   }
-  if(!stages.length){
+  if(!stages.length || !(flow.steps || []).length){
     paneEl.appendChild(h("p", "empty", "No project function calls or literal I/O detected inside this entrypoint."));
     return;
   }
+  const flowTitle = flow.displayTitle || flow.name;
   stages.forEach((st) => {
     const stageSteps = collectStageSteps(st, stepMap);
-    if(st.title){
+    const hideSingletonDivider = stages.length === 1 && st.title === flowTitle && !st.operator && !st.fileId;
+    if(st.title && !hideSingletonDivider){
       const d = h("div", "stage-divider" + (stageSteps.length ? "" : " is-empty"));
-      d.appendChild(h("h3", "stage-divider-title", st.title));
+      const top = h("div", "head-row");
+      top.appendChild(h("h3", "stage-divider-title", st.title));
       const right = h("div", "step-right");
       if(st.operator) right.appendChild(h("span", "badge neutral", st.operator));
       if(st.fileId) right.appendChild(makeFilePill(st.fileId, () => openFileTarget(st.fileId)));
       right.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
-      d.appendChild(right);
+      top.appendChild(right);
+      d.appendChild(top);
+      if(flow.stageKind === "stages" && stageSteps.length){
+        const desc = describeStageSteps(stageSteps);
+        if(desc) d.appendChild(h("p", "stage-desc", desc));
+      }
       paneEl.appendChild(d);
     }
     if(stageSteps.length){
       renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
-    } else if(st.title){
+    } else if(st.title && !hideSingletonDivider){
       paneEl.appendChild(h("p", "empty stage-empty", "No project function calls or literal I/O in this section."));
     }
   });
@@ -2213,6 +2304,10 @@ function renderFlowPage(flowIdx){
     top.appendChild(actions);
     head.appendChild(top);
     if(sIdx === 0 && flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+    if(flow.stageKind === "stages" && stageSteps.length){
+      const desc = describeStageSteps(stageSteps);
+      if(desc) head.appendChild(h("p", "stage-desc", desc));
+    }
     if(sIdx === 0 && flow.params && flow.params.length){
       const m = h("div", "head-meta");
       m.appendChild(makeParamTable(flow.params));
@@ -2249,6 +2344,10 @@ function renderFlowPage(flowIdx){
   top.appendChild(h("span", "line-num", `${flow.file}:${flow.line}`));
   head.appendChild(top);
   if(flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+  if(flow.stageKind === "stages" && stages.length === 1 && (flow.steps || []).length){
+    const desc = describeStageSteps(collectStageSteps(stages[0], stepMap));
+    if(desc) head.appendChild(h("p", "stage-desc", desc));
+  }
   if(flow.params && flow.params.length){
     const m = h("div", "head-meta");
     m.appendChild(makeParamTable(flow.params));
@@ -2282,6 +2381,11 @@ function renderAllRoutesPage(){
   top.appendChild(actions);
   head.appendChild(top);
   if(f.docstring) head.appendChild(h("p", "page-doc", f.docstring));
+  const fStages = f.stages || [];
+  if(f.stageKind === "stages" && fStages.length === 1 && (f.steps || []).length){
+    const desc = describeStageSteps(collectStageSteps(fStages[0], stepMap));
+    if(desc) head.appendChild(h("p", "stage-desc", desc));
+  }
   if(f.signature){
     const m = h("div", "head-meta");
     m.appendChild(makeSigEl(f.signature));
@@ -2858,7 +2962,7 @@ function renderSearchPage(){
   const stepHits = [];
   STEP_FLOWS.forEach((f, fIdx) => {
     (f.steps || []).forEach((s) => {
-      if([s.label, s.calleeName, s.args, s.section, s.phaseTitle || "", s.viaScope || "", ...(s.assignedVars || [])].join(" ").toLowerCase().includes(q)){
+      if([s.label, s.calleeName, s.args, s.section, s.sectionDisplay || "", s.phaseTitle || "", s.viaScope || "", ...(s.assignedVars || [])].join(" ").toLowerCase().includes(q)){
         stepHits.push({flow:f, flowIdx:fIdx, step:s});
       }
     });

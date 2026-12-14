@@ -291,22 +291,34 @@ def test_stepflow_stages_labels_and_reduction(sample_project: pathlib.Path) -> N
     assert "ancestry" not in graph.file_view
     assert "ancestry" not in nb_flow
     step_by_id = {s["id"]: s for s in nb_flow["steps"]}
-    assert [st["title"] for st in nb_flow["stages"]] == [
-        "Pipeline Overview",
-        "Load & Clean",
-        "Feature Engineering",
-        "Train & Export",
-    ]
-    assert nb_flow["stages"][0]["stepCount"] == 0
-    assert nb_flow["stages"][0]["stepIds"] == []
-    feat_stage = nb_flow["stages"][2]
-    assert "rows" not in feat_stage
-    assert feat_stage["stepCount"] == 3
-    assert [step_by_id[sid]["calleeName"] for sid in feat_stage["stepIds"]] == [
+    assert nb_flow["stageKind"] == "stages"
+    assert len(nb_flow["stages"]) == 1
+    nb_stage = nb_flow["stages"][0]
+    assert nb_stage["title"] == "01-pipeline.py"
+    assert "rows" not in nb_stage
+    assert nb_stage["stepCount"] == 8
+    assert [step_by_id[sid]["calleeName"] for sid in nb_stage["stepIds"]] == [
+        "load_data",
+        "clean_data",
         "build_price_features",
         "build_text_features",
         "merge_features",
+        "train_model",
+        "save_model",
+        "hash_bundle",
     ]
+    assert "Pipeline Overview" not in [st["title"] for st in nb_flow["stages"]]
+    assert [s["section"] for s in nb_flow["steps"]] == [
+        "Load & Clean",
+        "Load & Clean",
+        "Feature Engineering",
+        "Feature Engineering",
+        "Feature Engineering",
+        "Train & Export",
+        "Train & Export",
+        "Train & Export",
+    ]
+    assert [s["sectionDisplay"] for s in nb_flow["steps"]] == [s["section"] for s in nb_flow["steps"]]
 
     # Execution order & tiers match runtime flow: notebooks/cli tier 0, src/data < features < model
     by_file = {f["path"]: f for f in graph.files}
@@ -401,6 +413,9 @@ def test_multi_notebook_pipeline_generalization(tmp_path: pathlib.Path) -> None:
         "02-prep.py",
         "03-modeling.py",
     ]
+    for f in graph.step_flows:
+        assert f["stageKind"] == "stages"
+        assert [st["title"] for st in f["stages"]] == [f["name"]]
     load_raw_node = next(n for n in graph.nodes if n["name"] == "load_raw")
     callers = {e["f"] for e in graph.edges if e["t"] == load_raw_node["id"]}
     assert len(callers) == 3
@@ -967,6 +982,7 @@ def test_airflow_classic_dag_edges_stages_and_configs(tmp_path: pathlib.Path) ->
     assert any("transform" in s["calleeName"] or "clean_sales" in s["calleeName"] for s in flow["steps"])
     score_step = next(s for s in flow["steps"] if "ScoringOperator" in s["calleeName"])
     assert score_step["directDeps"]
+    assert all("sectionDisplay" not in s for s in flow["steps"])
 
     # Internal packages must NOT leak into imported third-party packages
     imported_names = {item["name"] for item in graph.project_env["imported"]}
@@ -1160,10 +1176,14 @@ def test_production_reexports_comment_sections_and_phase_unwrapping(
 
     flows = {f["name"]: f for f in graph.step_flows}
     comment_flow = flows["comment_job.__main__"]
+    assert comment_flow["stageKind"] == "stages"
     assert [st["title"] for st in comment_flow["stages"]] == ["Load", "Transform"]
+    assert all("sectionDisplay" not in s for s in comment_flow["steps"])
 
     phase_flow = flows["phase_job.__main__"]
+    assert phase_flow["stageKind"] == "phases"
     assert [st["title"] for st in phase_flow["stages"]] == ["load_phase", "export_phase"]
+    assert all("sectionDisplay" not in s for s in phase_flow["steps"])
 
 
 def test_airflow_orchestrator_absorbs_step_mains_across_operators(tmp_path):
@@ -2270,8 +2290,8 @@ def test_html_callsite_chips_context_badges_and_nested_steps(tmp_path: pathlib.P
     assert nested_steps[0]["callerNodeId"]
 
 
-def test_notebook_lists_all_sections_including_empty_ones(tmp_path: pathlib.Path) -> None:
-    """Notebooks emit every markdown/cell header stage in order, even sections with 0 calls."""
+def test_notebook_single_stage_breadcrumbs_and_zero_step_flow(tmp_path: pathlib.Path) -> None:
+    """Notebooks emit a single filename stage; headings stay per-step breadcrumbs without empty/defs stages."""
     _write(
         tmp_path,
         "src/ops.py",
@@ -2298,34 +2318,35 @@ def test_notebook_lists_all_sections_including_empty_ones(tmp_path: pathlib.Path
         raw = fetch_data()
 
         # %% [markdown]
-        # # 2. Quick Inspect
+        # # 2. Local Helpers
+
+        # %%
+        def _normalize(xs):
+            return xs
+
+        # %% [markdown]
+        # # 3. Quick Inspect
 
         # %%
         print(len(raw))
 
         # %% [markdown]
-        # # 3. Notes Only
-
-        # %%
-        label = "preview"
-
-        # %% [markdown]
-        # # 4. Score
+        # # 4) Score
 
         # %%
         total = compute_score(raw)
 
         # %% [markdown]
-        # # 5. Sanity Checks
+        # # 1.2. Deep Dive
 
         # %%
-        assert total >= 0
+        checked = compute_score(raw)
 
         # %% [markdown]
         # # 6. Save
 
         # %%
-        out = save_report(total)
+        out = save_report(checked)
         """,
     )
     _write(
@@ -2333,22 +2354,32 @@ def test_notebook_lists_all_sections_including_empty_ones(tmp_path: pathlib.Path
         "notebooks/py/02_pure_eda.py",
         """
         # %% [markdown]
-        # # Intro
+        # # 1. Intro
 
         # %%
         x = 1
 
         # %% [markdown]
-        # # Middle
+        # # 2. Defs Only
 
         # %%
-        y = x + 1
+        def unused_local():
+            return 1
 
         # %% [markdown]
-        # # Wrap-up
+        # # 3. Wrap-up
 
         # %%
-        print(y)
+        print(x)
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/03_no_headings.py",
+        """
+        # %%
+        from src.ops import fetch_data
+        raw = fetch_data()
         """,
     )
 
@@ -2357,27 +2388,37 @@ def test_notebook_lists_all_sections_including_empty_ones(tmp_path: pathlib.Path
 
     exp = flows["01_explore.py"]
     assert exp["stageKind"] == "stages"
-    assert [(st["title"], st["stepCount"]) for st in exp["stages"]] == [
-        ("1. Setup & Fetch", 1),
-        ("2. Quick Inspect", 0),
-        ("3. Notes Only", 0),
-        ("4. Score", 1),
-        ("5. Sanity Checks", 0),
-        ("6. Save", 1),
+    assert exp["stages"] == [
+        {"title": "01_explore.py", "stepCount": 4, "stepIds": ["S1", "S2", "S3", "S4"]}
+    ]
+    assert [s["phaseTitle"] for s in exp["steps"]] == ["01_explore.py"] * 4
+    assert [s["section"] for s in exp["steps"]] == [
+        "1. Setup & Fetch",
+        "4) Score",
+        "1.2. Deep Dive",
+        "6. Save",
+    ]
+    assert [s["sectionDisplay"] for s in exp["steps"]] == [
+        "Setup & Fetch",
+        "Score",
+        "1.2. Deep Dive",
+        "Save",
     ]
 
     eda = flows["02_pure_eda.py"]
     assert eda["stageKind"] == "stages"
     assert eda["steps"] == []
-    assert [(st["title"], st["stepCount"], st["stepIds"]) for st in eda["stages"]] == [
-        ("Intro", 0, []),
-        ("Middle", 0, []),
-        ("Wrap-up", 0, []),
-    ]
+    assert eda["stages"] == [{"title": "02_pure_eda.py", "stepCount": 0, "stepIds": []}]
+
+    nh = flows["03_no_headings.py"]
+    assert nh["stageKind"] == "stages"
+    assert nh["stages"] == [{"title": "03_no_headings.py", "stepCount": 1, "stepIds": ["S1"]}]
+    assert nh["steps"][0]["section"] == ""
+    assert nh["steps"][0]["sectionDisplay"] == ""
 
 
 def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.Path) -> None:
-    """Rendered HTML includes ordered Calls list, click-pinned Project Map, wide menus, and empty stages."""
+    """Rendered HTML includes ordered Calls list, click-pinned Project Map, wide menus, and notebook stage markers."""
     _write(
         tmp_path,
         "src/steps.py",
@@ -2451,8 +2492,26 @@ def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.P
         "col-resizer",
         "bindColResizer",
         "stage-empty",
+        "flowUsesStageSubnav",
+        "describeStageSteps",
+        "describeStepGroup",
+        "stepBreadcrumb",
+        "step-crumb",
+        "stage-desc",
+        "sub-item-desc",
     ):
         assert marker in tpl
+
+    payload_raw = html1.split('<script type="application/json" id="graph-data">', 1)[1].split(
+        "</script>", 1
+    )[0]
+    data = json.loads(payload_raw)
+    nb_flow = next(f for f in data["stepFlows"] if f["name"] == "01_notes_and_code.py")
+    assert nb_flow["stageKind"] == "stages"
+    assert nb_flow["stages"] == [
+        {"title": "01_notes_and_code.py", "stepCount": 1, "stepIds": ["S1"]}
+    ]
+    assert nb_flow["steps"][0]["sectionDisplay"] == "Execute Helper"
 
     for forbidden in (
         "innerHTML",
