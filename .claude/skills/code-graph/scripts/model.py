@@ -577,9 +577,7 @@ def _direct_called_files(
     }
     for flow in flows:
         for stage in flow.get("stages", []):
-            sfid = stage.get("fileId")
-            if sfid:
-                direct.add(sfid)
+            direct.update(stage.get("fileIds", ()))
         for step in flow.get("steps", []):
             src_fid = step.get("sourceFileId")
             if src_fid and src_fid not in ep_file_ids:
@@ -600,7 +598,7 @@ def _order_flow_files(
     ordered_fids: list[str] = []
 
     def visit_node(nid: str) -> None:
-        if nid in visited_nodes:
+        if not nid or nid in visited_nodes:
             return
         visited_nodes.add(nid)
         fid = node_file.get(nid)
@@ -612,16 +610,13 @@ def _order_flow_files(
     for flow in flows:
         step_by_id = {s["id"]: s for s in flow.get("steps", [])}
         for stage in flow.get("stages", []):
-            sfid = stage.get("fileId")
-            if sfid and sfid not in ep_file_ids and sfid not in ordered_fids:
-                ordered_fids.append(sfid)
+            for sfid in stage.get("fileIds", ()):
+                if sfid not in ep_file_ids and sfid not in ordered_fids:
+                    ordered_fids.append(sfid)
             for sid in stage.get("stepIds", []):
-                tid = step_by_id.get(sid, {}).get("targetNodeId")
-                if tid:
-                    visit_node(tid)
+                visit_node(step_by_id.get(sid, {}).get("targetNodeId") or "")
         for step in flow.get("steps", []):
-            if step.get("targetNodeId"):
-                visit_node(step["targetNodeId"])
+            visit_node(step.get("targetNodeId") or "")
     return ordered_fids
 
 

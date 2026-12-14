@@ -830,12 +830,14 @@ def _emit_expanded_body(
     return entries, exits, next_num + len(inner_steps), next_phase
 
 
-def _build_stage_meta(stage_meta_raw: dict[str, tuple[set[str], list[str]]]) -> dict[str, dict[str, str]]:
-    stage_meta: dict[str, dict[str, str]] = {}
+def _build_stage_meta(
+    stage_meta_raw: dict[str, tuple[list[str], list[str]]],
+) -> dict[str, dict[str, str | list[str]]]:
+    stage_meta: dict[str, dict[str, str | list[str]]] = {}
     for st_title, (fids, ops) in stage_meta_raw.items():
-        info: dict[str, str] = {}
-        if len(fids) == 1:
-            info["fileId"] = next(iter(fids))
+        info: dict[str, str | list[str]] = {}
+        if fids:
+            info["fileIds"] = list(dict.fromkeys(fids))
         if ops:
             info["operator"] = ops[0]
         if info:
@@ -859,7 +861,7 @@ def _expand_tasks_to_steps(
     dict[str, list[str]],
     dict[tuple[str, str], set[str]],
     set[str],
-    dict[str, dict[str, str]],
+    dict[str, dict[str, str | list[str]]],
 ]:
     step_eps_by_file: dict[str, list[CodeNode]] = {}
     for n in resolved.nodes:
@@ -871,13 +873,13 @@ def _expand_tasks_to_steps(
     task_exits: dict[str, list[str]] = {}
     step_edge_vars: dict[tuple[str, str], set[str]] = {}
     absorbed_ep_ids: set[str] = set()
-    stage_meta_raw: dict[str, tuple[set[str], list[str]]] = {}
+    stage_meta_raw: dict[str, tuple[list[str], list[str]]] = {}
     next_num = 1
     next_phase = 1
 
     for task in sorted_tasks:
         stage_title = stage_of[task.uid]
-        meta_files, meta_ops = stage_meta_raw.setdefault(stage_title, (set(), []))
+        meta_files, meta_ops = stage_meta_raw.setdefault(stage_title, ([], []))
         if task.operator:
             meta_ops.append(task.operator)
         target = node_by_id.get(task.target_node_id) if task.target_node_id else None
@@ -895,7 +897,7 @@ def _expand_tasks_to_steps(
             sub_eps = step_eps_by_file.get(target.file_id, [])
             if sub_eps:
                 absorbed_ep_ids.update(n.id for n in sub_eps)
-                meta_files.add(target.file_id)
+                meta_files.append(target.file_id)
                 t_finfo = file_by_id[target.file_id]
                 exec_target = (
                     unwrap_fn(target, t_finfo, resolved, node_by_id)[0]
@@ -939,7 +941,7 @@ def _expand_tasks_to_steps(
 
 
 def _group_stage_runs(
-    step_dicts: list[dict], stage_meta: dict[str, dict[str, str]]
+    step_dicts: list[dict], stage_meta: dict[str, dict[str, str | list[str]]]
 ) -> list[dict]:
     runs: list[tuple[str, list[str]]] = []
     for sd in step_dicts:
@@ -953,8 +955,8 @@ def _group_stage_runs(
         entry: dict = {"title": title, "stepCount": len(sids), "stepIds": sids}
         meta = stage_meta.get(title)
         if meta:
-            if meta.get("fileId"):
-                entry["fileId"] = meta["fileId"]
+            if meta.get("fileIds"):
+                entry["fileIds"] = meta["fileIds"]
             if meta.get("operator"):
                 entry["operator"] = meta["operator"]
         out.append(entry)

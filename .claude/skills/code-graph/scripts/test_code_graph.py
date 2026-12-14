@@ -618,13 +618,20 @@ def test_mermaid_determinism_and_security(
     assert "Dependencies & Config" in tpl
     assert "Entrypoints" in tpl
     assert "makeFnAcc" in tpl
-    assert "!f.isEntrypointFile" in tpl
+    assert "FILES.filter((f) => f.hasDefinitions)" in tpl
+    assert "stageFileIds" in tpl
     assert "DAG & Pipeline Configuration" in tpl
     assert "Project & Tooling Configuration" in tpl
     assert "Artifacts & Diagnostics" in tpl
     assert "Steps (" in tpl
-    assert "Local Functions in " in tpl
+    assert "Local Functions in " not in tpl
+    assert "appendLocalFunctionsSection" not in tpl
     assert "times total" not in tpl
+    jump_block = tpl.split("function jumpToNode(", 1)[1].split("\n}\n", 1)[0]
+    assert "isEntrypointFile" not in jump_block
+    assert 'kind:"module"' in jump_block
+    assert 'kind:"flow"' in jump_block
+    assert 'kind:"artifacts"' in jump_block
     skill_md = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf-8")
     assert "NOT" in skill_md and ".mmd" in skill_md
     for forbidden in (
@@ -1352,14 +1359,15 @@ def test_airflow_orchestrator_absorbs_step_mains_across_operators(tmp_path):
     ]
     assert all(st.get("operator") for st in flow["stages"])
     file_id_by_path = {f["path"]: f["id"] for f in graph.files}
-    assert [st.get("fileId") for st in flow["stages"][:5]] == [
-        file_id_by_path["src/extract/main.py"],
-        file_id_by_path["src/transform/main.py"],
-        file_id_by_path["src/train/main.py"],
-        file_id_by_path["src/score/main.py"],
-        file_id_by_path["src/publish/main.py"],
+    assert [st.get("fileIds") for st in flow["stages"][:5]] == [
+        [file_id_by_path["src/extract/main.py"]],
+        [file_id_by_path["src/transform/main.py"]],
+        [file_id_by_path["src/train/main.py"]],
+        [file_id_by_path["src/score/main.py"]],
+        [file_id_by_path["src/publish/main.py"]],
     ]
-    assert "fileId" not in flow["stages"][5]
+    assert "fileIds" not in flow["stages"][5]
+    assert all("fileId" not in st for st in flow["stages"])
 
     step_callees = {s.get("calleeName") for s in flow["steps"]}
     assert {
@@ -1511,8 +1519,8 @@ def test_airflow_custom_operator_helper_multiline_and_flat_imports(
     assert all(st.get("operator") == "CustomJobOperator" for st in flow["stages"])
 
     file_id_by_path = {f["path"]: f["id"] for f in graph.files}
-    assert flow["stages"][0].get("fileId") == file_id_by_path["src/jobs/prepare.py"]
-    assert flow["stages"][1].get("fileId") == file_id_by_path["src/jobs/evaluate.py"]
+    assert flow["stages"][0].get("fileIds") == [file_id_by_path["src/jobs/prepare.py"]]
+    assert flow["stages"][1].get("fileIds") == [file_id_by_path["src/jobs/evaluate.py"]]
 
     steps_by_callee = {s["calleeName"]: s for s in flow["steps"]}
     for expected in ("shared.load_config", "judge", "shared.format_output", "publish_summary"):
@@ -1840,7 +1848,7 @@ def test_dag_delegated_script_uses_shared_spine_phases(tmp_path: pathlib.Path) -
     assert stage["title"] == "run_step"
     assert stage["operator"] == "FictionalStepOperator"
     file_id_by_path = {f["path"]: f["id"] for f in graph.files}
-    assert stage["fileId"] == file_id_by_path["src/step_job.py"]
+    assert stage["fileIds"] == [file_id_by_path["src/step_job.py"]]
 
     phase_runs: list[tuple[str, str]] = []
     for st in flow["steps"]:
@@ -2528,6 +2536,87 @@ def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.P
         assert forbidden not in tpl
     urls = re.findall(r"https?://[^\s\"'<>]+", html1)
     assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+
+
+def test_dag_multi_file_stage_emits_all_file_ids_and_depth_one_unwrap(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Multi-file DAG TaskGroup stage emits all absorbed fileIds[] and keeps main() unwrap depth=1."""
+    _write(
+        tmp_path,
+        "src/step_a/leaf.py",
+        """
+        def leaf_op():
+            return 1
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/step_a/main.py",
+        """
+        from src.step_a.leaf import leaf_op
+
+        def run_inner():
+            return leaf_op()
+
+        def main():
+            return run_inner()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/step_b/main.py",
+        """
+        def finish():
+            return "ok"
+
+        def main():
+            return finish()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/multi_dag.py",
+        """
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+        from airflow.utils.task_group import TaskGroup
+
+        with DAG(dag_id="multi_file_dag") as dag:
+            with TaskGroup("multi_step") as tg:
+                a = BashOperator(task_id="a", bash_command="python src/step_a/main.py")
+                b = BashOperator(task_id="b", bash_command="python src/step_b/main.py")
+                a >> b
+        """,
+    )
+
+    graph = model.build(["dags", "src"], root=str(tmp_path))
+    assert len(graph.step_flows) == 1
+    flow = graph.step_flows[0]
+    assert len(flow["stages"]) == 1
+    stage = flow["stages"][0]
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    assert stage["title"] == "multi_step"
+    assert "fileId" not in stage
+    assert stage["fileIds"] == [
+        file_id_by_path["src/step_a/main.py"],
+        file_id_by_path["src/step_b/main.py"],
+    ]
+
+    tiers = {f["path"]: f["tier"] for f in graph.files}
+    assert tiers["src/step_a/main.py"] == 1
+    assert tiers["src/step_b/main.py"] == 1
+
+    callees = [s["calleeName"] for s in flow["steps"]]
+    assert "run_inner" in callees
+    assert "finish" in callees
+    assert "leaf_op" not in callees
 
 
 

@@ -665,7 +665,11 @@ EDGES.forEach((e) => {
   rec.count += nCalls;
 });
 
-const isDefSymbol = (n) => n.kind !== "artifact" && n.trigger !== "notebook" && n.trigger !== "main" && n.trigger !== "script";
+const isDefSymbol = (n) => n.kind !== "artifact"
+  && n.trigger !== "notebook"
+  && n.trigger !== "main"
+  && n.trigger !== "script"
+  && !(n.trigger === "dag" && String(n.signature || "").endsWith(" [dag]"));
 const defsByFile = new Map(FILES.map((f) => [f.id, []]));
 NODES.forEach((n) => {
   if(isDefSymbol(n) && defsByFile.has(n.fileId)) defsByFile.get(n.fileId).push(n);
@@ -699,7 +703,7 @@ FILES.forEach((f) => {
   }
   fileDisplayName.set(f.id, chosen);
 });
-const moduleFiles = FILES.filter((f) => f.hasDefinitions && !f.isEntrypointFile).slice().sort((a, b) => {
+const moduleFiles = FILES.filter((f) => f.hasDefinitions).slice().sort((a, b) => {
   return ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
 });
 const moduleTintClass = new Map(moduleFiles.map((f, idx) => [f.id, "mod-t" + (idx % 6)]));
@@ -941,17 +945,6 @@ function jumpToNode(nodeId, ctx){
     }
     navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])}, null, ctx);
     return;
-  }
-  const f = fileById.get(n.fileId);
-  if(f && f.isEntrypointFile){
-    let fIdx = (ctx && typeof ctx.flowIdx === "number" && STEP_FLOWS[ctx.flowIdx] && STEP_FLOWS[ctx.flowIdx].file === f.path)
-      ? ctx.flowIdx
-      : -1;
-    if(fIdx < 0) fIdx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
-    if(fIdx >= 0){
-      navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])}, "fn-acc-" + n.id, ctx);
-      return;
-    }
   }
   navigate({kind:"module", fileId:n.fileId}, "fn-acc-" + n.id, ctx);
 }
@@ -2216,6 +2209,12 @@ function renderStepListInto(container, steps, flow, opts){
   container.appendChild(list);
 }
 
+function stageFileIds(stage){
+  if(!stage) return [];
+  if(Array.isArray(stage.fileIds) && stage.fileIds.length) return stage.fileIds;
+  return stage.fileId ? [stage.fileId] : [];
+}
+
 function renderStageSections(stages, stepMap, flow){
   if(flow.stageKind === "phases"){
     const allSteps = flow.steps || [];
@@ -2233,14 +2232,15 @@ function renderStageSections(stages, stepMap, flow){
   const flowTitle = flow.displayTitle || flow.name;
   stages.forEach((st) => {
     const stageSteps = collectStageSteps(st, stepMap);
-    const hideSingletonDivider = stages.length === 1 && st.title === flowTitle && !st.operator && !st.fileId;
+    const stFileIds = stageFileIds(st);
+    const hideSingletonDivider = stages.length === 1 && st.title === flowTitle && !st.operator && !stFileIds.length;
     if(st.title && !hideSingletonDivider){
       const d = h("div", "stage-divider" + (stageSteps.length ? "" : " is-empty"));
       const top = h("div", "head-row");
       top.appendChild(h("h3", "stage-divider-title", st.title));
       const right = h("div", "step-right");
       if(st.operator) right.appendChild(h("span", "badge neutral", st.operator));
-      if(st.fileId) right.appendChild(makeFilePill(st.fileId, () => openFileTarget(st.fileId)));
+      stFileIds.forEach((fid) => right.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid}))));
       right.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
       top.appendChild(right);
       d.appendChild(top);
@@ -2256,19 +2256,6 @@ function renderStageSections(stages, stepMap, flow){
       paneEl.appendChild(h("p", "empty stage-empty", "No project function calls or literal I/O in this section."));
     }
   });
-}
-
-function appendLocalFunctionsSection(flow){
-  const epNode = nodeById.get(flow.entrypointId);
-  const epFileId = epNode ? epNode.fileId : "";
-  const localFns = (defsByFile.get(epFileId) || []).filter((n) => n.kind === "function");
-  if(!localFns.length) return;
-  const f = fileById.get(epFileId);
-  const shortName = fileDisplayName.get(epFileId) || (f ? (f.path.split("/").pop() || f.path) : flow.file);
-  paneEl.appendChild(h("div", "sec-heading", `Local Functions in ${shortName} (${localFns.length})`));
-  const box = h("div", "fn-list");
-  localFns.forEach((n) => box.appendChild(makeFnAcc(n, false)));
-  paneEl.appendChild(box);
 }
 
 function renderFlowPage(flowIdx){
@@ -2289,7 +2276,7 @@ function renderFlowPage(flowIdx){
     const left = h("div", "head-left");
     left.appendChild(h("h2", "page-title", stage.title || `Stage ${sIdx + 1}`));
     if(stage.operator) left.appendChild(h("span", "badge neutral", stage.operator));
-    if(stage.fileId) left.appendChild(makeFilePill(stage.fileId, () => openFileTarget(stage.fileId)));
+    stageFileIds(stage).forEach((fid) => left.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid}))));
     top.appendChild(left);
 
     const actions = h("div", "head-actions");
@@ -2331,7 +2318,6 @@ function renderFlowPage(flowIdx){
     pager.appendChild(pFoot);
     pager.appendChild(nFoot);
     paneEl.appendChild(pager);
-    appendLocalFunctionsSection(flow);
     return;
   }
 
@@ -2356,7 +2342,6 @@ function renderFlowPage(flowIdx){
   paneEl.appendChild(head);
 
   renderStageSections(stages, stepMap, flow);
-  appendLocalFunctionsSection(flow);
 }
 
 function renderAllRoutesPage(){
@@ -2743,7 +2728,7 @@ function renderModulePage(fileId){
       const cs = h("div", "rel-chips");
       deps.forEach((fid) => {
         const tf = fileById.get(fid);
-        if(tf && tf.hasDefinitions && !tf.isEntrypointFile) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+        if(tf && tf.hasDefinitions) cs.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid})));
         else if(tf) cs.appendChild(h("span", "step-args", tf.path));
       });
       if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
@@ -2754,7 +2739,7 @@ function renderModulePage(fileId){
       callers.forEach((fid) => {
         const sf = fileById.get(fid);
         const idx = sf ? STEP_FLOWS.findIndex((flow) => flow.file === sf.path) : -1;
-        if(sf && ((sf.hasDefinitions && !sf.isEntrypointFile) || idx >= 0)) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+        if(sf && (sf.hasDefinitions || idx >= 0)) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
       });
       if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
     }
