@@ -16,16 +16,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from astparse import (
+    _CALLABLE_KWARGS,
     FileInfo,
     _attr_chain,
+    _eval_path_expr,
     _first_str_arg,
     _format_arg_list,
+    _is_operator_call_node,
     _kw_arg,
     _safe_unparse,
 )
 from resolve import CodeNode, ResolvedProject, id_sort_key
 
 _SKIP_OP_KWARGS = frozenset({"task_id", "dag", "default_args", "task_group", "doc_md"})
+_LIFECYCLE_CALLABLE_KWARGS = _CALLABLE_KWARGS - {"python_callable"}
 _MAX_LABEL_CHARS = 88
 
 
@@ -55,7 +59,10 @@ class _DagExtractCtx:
     finfo: FileInfo
     resolved: ResolvedProject
     node_by_id: dict[str, CodeNode]
-    cmd_targets_by_line: dict[tuple[str, int], list[tuple[str, str]]] = field(default_factory=dict)
+    cmd_targets_by_pos: dict[tuple[str, int, int], list[tuple[str, str]]] = field(
+        default_factory=dict
+    )
+    constants: dict[str, str] = field(default_factory=dict)
     tasks: list[_DagTask] = field(default_factory=list)
     edges: list[tuple[str, str, str]] = field(default_factory=list)
     var_to_tasks: dict[str, list[str]] = field(default_factory=dict)
@@ -97,7 +104,7 @@ def _target_names(target: ast.AST) -> list[str]:
 
 
 def _unwrap_taskflow_call(
-    call: ast.Call,
+    call: ast.Call, constants: dict[str, str] | None = None
 ) -> tuple[str, int, bool, str, str, list[ast.expr], list[ast.keyword]]:
     """Return `(callee_expr, line, parallel, parallel_kind, override_tid, args, kws)`."""
     if (
@@ -106,7 +113,7 @@ def _unwrap_taskflow_call(
         and call.func.func.attr == "override"
         and (chain := _attr_chain(call.func.func.value))
     ):
-        override_tid = _first_str_arg(call.func, "task_id")
+        override_tid = _first_str_arg(call.func, "task_id", constants=constants)
         return ".".join(chain), call.lineno, False, "", override_tid, call.args, call.keywords
 
     if isinstance(call.func, ast.Attribute) and call.func.attr in {"expand", "expand_kwargs"}:
@@ -133,39 +140,76 @@ def _unwrap_taskflow_call(
     return ".".join(chain), call.lineno, False, "", "", call.args, call.keywords
 
 
-def _unwrap_python_callable(
-    node: ast.Call, caller_id: str, resolved: ResolvedProject
+def _extract_op_callable_args(node: ast.Call) -> tuple[list[ast.expr], list[ast.keyword]]:
+    op_args: list[ast.expr] = []
+    op_kws: list[ast.keyword] = []
+    raw_args = _kw_arg(node, "op_args")
+    if isinstance(raw_args, (ast.List, ast.Tuple)):
+        op_args.extend(raw_args.elts)
+    raw_kws = _kw_arg(node, "op_kwargs")
+    if isinstance(raw_kws, ast.Dict):
+        for k, v in zip(raw_kws.keys, raw_kws.values, strict=True):
+            if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                op_kws.append(ast.keyword(arg=k.value, value=v))
+    return op_args, op_kws
+
+
+def _resolve_callable_kw(
+    expr: ast.expr,
+    node: ast.Call,
+    caller_id: str,
+    resolved: ResolvedProject,
+    op_args: list[ast.expr],
+    op_kws: list[ast.keyword],
 ) -> tuple[str, str | None, str, list[ast.AST]]:
-    py_expr = _kw_arg(node, "python_callable")
-    if py_expr is None:
-        return "", None, "", []
     p_args: list[ast.expr] = []
     p_kws: list[ast.keyword] = []
-    target_expr = py_expr
+    target_expr = expr
     if (
-        isinstance(py_expr, ast.Call)
-        and _attr_chain(py_expr.func) in {("partial",), ("functools", "partial")}
-        and py_expr.args
+        isinstance(expr, ast.Call)
+        and _attr_chain(expr.func) in {("partial",), ("functools", "partial")}
+        and expr.args
     ):
-        target_expr = py_expr.args[0]
-        p_args.extend(py_expr.args[1:])
-        p_kws.extend(py_expr.keywords)
-
-    op_args = _kw_arg(node, "op_args")
-    if isinstance(op_args, (ast.List, ast.Tuple)):
-        p_args.extend(op_args.elts)
-    op_kwargs = _kw_arg(node, "op_kwargs")
-    if isinstance(op_kwargs, ast.Dict):
-        for k, v in zip(op_kwargs.keys, op_kwargs.values, strict=True):
-            if isinstance(k, ast.Constant) and isinstance(k.value, str):
-                p_kws.append(ast.keyword(arg=k.value, value=v))
-
+        target_expr = expr.args[0]
+        p_args.extend(expr.args[1:])
+        p_kws.extend(expr.keywords)
+    p_args.extend(op_args)
+    p_kws.extend(op_kws)
     chain = _attr_chain(target_expr)
     callee = ".".join(chain) if chain else _safe_unparse(target_expr)
     tid = resolved.call_target_map.get((caller_id, node.lineno, callee))
+    if tid is None and isinstance(expr, ast.Call):
+        tid = resolved.call_target_map.get((caller_id, expr.lineno, callee))
     args_text = _format_arg_list(p_args, p_kws)
     arg_nodes: list[ast.AST] = [*p_args, *(kw.value for kw in p_kws)]
     return callee, tid, args_text, arg_nodes
+
+
+def _unwrap_python_callable(
+    node: ast.Call, caller_id: str, resolved: ResolvedProject
+) -> tuple[str, str | None, str, list[ast.AST]]:
+    op_args, op_kws = _extract_op_callable_args(node)
+    py_expr = _kw_arg(node, "python_callable")
+    if py_expr is not None:
+        return _resolve_callable_kw(py_expr, node, caller_id, resolved, op_args, op_kws)
+    skip = _SKIP_OP_KWARGS | _LIFECYCLE_CALLABLE_KWARGS | {"op_args", "op_kwargs"}
+    for kw in node.keywords:
+        if kw.arg is None or kw.arg in skip:
+            continue
+        is_partial = (
+            isinstance(kw.value, ast.Call)
+            and _attr_chain(kw.value.func) in {("partial",), ("functools", "partial")}
+            and bool(kw.value.args)
+            and bool(_attr_chain(kw.value.args[0]))
+        )
+        if not (is_partial or _attr_chain(kw.value)):
+            continue
+        callee, tid, args_text, arg_nodes = _resolve_callable_kw(
+            kw.value, node, caller_id, resolved, op_args, op_kws
+        )
+        if tid is not None:
+            return callee, tid, args_text, arg_nodes
+    return "", None, "", []
 
 
 def _operator_args_summary(call: ast.Call) -> str:
@@ -269,6 +313,131 @@ def _inline_task_group(
     )
 
 
+def _is_exec_ep_target(target_id: str, ctx: _DagExtractCtx) -> bool:
+    node = ctx.node_by_id.get(target_id)
+    if node is None:
+        return False
+    if node.trigger in {"main", "script", "cli"}:
+        return True
+    return any(
+        n.file_id == node.file_id and n.trigger in {"main", "script", "cli"}
+        for n in ctx.resolved.nodes
+    )
+
+
+def _collect_call_cmd_hits(call: ast.Call, ctx: _DagExtractCtx) -> list[tuple[str, str]]:
+    raw = list(ctx.cmd_targets_by_pos.get((ctx.caller_id, call.lineno, call.col_offset), ()))
+    for root in (*call.args, *(kw.value for kw in call.keywords)):
+        for sub in ast.walk(root):
+            if isinstance(sub, ast.Call) and not _is_operator_call_node(sub, True):
+                raw.extend(ctx.cmd_targets_by_pos.get((ctx.caller_id, sub.lineno, sub.col_offset), ()))
+    seen: set[tuple[str, str]] = set()
+    dedup: list[tuple[str, str]] = []
+    for item in raw:
+        if item not in seen:
+            seen.add(item)
+            dedup.append(item)
+    if len(dedup) > 1:
+        dedup.sort(key=lambda item: (0 if _is_exec_ep_target(item[1], ctx) else 1))
+    return dedup
+
+
+def _factory_cmd_hits(direct_node: CodeNode, ctx: _DagExtractCtx) -> list[tuple[str, str]]:
+    hits: list[tuple[str, str]] = []
+    for (caller_id, _, _), items in ctx.cmd_targets_by_pos.items():
+        if caller_id == direct_node.id:
+            hits.extend(items)
+    unique_tids = {tid for _, tid in hits}
+    return [hits[0]] if len(unique_tids) == 1 else []
+
+
+def _choose_operator_target(
+    call: ast.Call,
+    arg_nodes: list[ast.AST],
+    cmd_hits: list[tuple[str, str]],
+    direct_callee: str,
+    direct_tid: str | None,
+    ctx: _DagExtractCtx,
+) -> tuple[str | None, str, str, list[str]]:
+    has_explicit_py = _kw_arg(call, "python_callable") is not None
+    py_callee, py_tid, py_args_text, py_arg_nodes = _unwrap_python_callable(
+        call, ctx.caller_id, ctx.resolved
+    )
+    if (has_explicit_py and py_callee) or (not cmd_hits and py_callee):
+        return py_tid, py_callee, py_args_text, _loaded_names(py_arg_nodes)
+    if cmd_hits:
+        callee_expr, target_id = cmd_hits[0]
+        return target_id, callee_expr, _operator_args_summary(call), _loaded_names(arg_nodes)
+    return direct_tid, direct_callee, _operator_args_summary(call), _loaded_names(arg_nodes)
+
+
+def _resolve_op_cmd_hits(
+    call: ast.Call, is_factory: bool, direct_node: CodeNode | None, ctx: _DagExtractCtx
+) -> list[tuple[str, str]]:
+    cmd_hits = _collect_call_cmd_hits(call, ctx)
+    if not cmd_hits and is_factory and direct_node is not None:
+        return _factory_cmd_hits(direct_node, ctx)
+    return cmd_hits
+
+
+def _resolve_operator_task_id(
+    call: ast.Call,
+    assigned: list[str],
+    op_name: str,
+    is_factory: bool,
+    direct_node: CodeNode | None,
+    ctx: _DagExtractCtx,
+) -> str:
+    explicit = _first_str_arg(call, "task_id", constants=ctx.constants)
+    if explicit:
+        return explicit
+    if is_factory and direct_node is not None:
+        return direct_node.name
+    return assigned[0] if assigned else op_name
+
+
+def _extract_operator_task(
+    call: ast.Call,
+    assigned: list[str],
+    chain: tuple[str, ...],
+    arg_nodes: list[ast.AST],
+    ctx: _DagExtractCtx,
+    cur_group: str,
+) -> list[str]:
+    direct_callee = ".".join(chain)
+    direct_tid = ctx.resolved.call_target_map.get((ctx.caller_id, call.lineno, direct_callee))
+    direct_node = ctx.node_by_id.get(direct_tid) if direct_tid else None
+    is_factory = direct_node is not None and any(
+        c.is_operator_call for c in direct_node.source_calls
+    )
+    cmd_hits = _resolve_op_cmd_hits(call, is_factory, direct_node, ctx)
+    is_op = _kw_arg(call, "task_id") is not None or chain[-1].endswith(("Operator", "Sensor"))
+    if not (is_op or is_factory or cmd_hits):
+        return []
+
+    op_name = chain[-1]
+    task_id = _resolve_operator_task_id(call, assigned, op_name, is_factory, direct_node, ctx)
+    target_id, callee_expr, args_text, used_vars = _choose_operator_target(
+        call, arg_nodes, cmd_hits, direct_callee, direct_tid, ctx
+    )
+    task = _DagTask(
+        uid=ctx.next_uid(),
+        task_id=task_id,
+        var_names=list(assigned),
+        operator=op_name,
+        callee_expr=callee_expr,
+        target_node_id=target_id,
+        args_text=args_text,
+        used_vars=used_vars,
+        task_group=_group_from_call_kw(call, ctx, cur_group),
+        section=ctx.finfo.sections.get(call.lineno, ""),
+        line=call.lineno,
+        sort_line=call.lineno,
+        caller_node_id=ctx.caller_id,
+    )
+    return [_register_task(ctx, task)]
+
+
 def _try_extract_call_task(
     call: ast.Call,
     assigned: list[str],
@@ -276,7 +445,9 @@ def _try_extract_call_task(
     cur_group: str,
 ) -> list[str]:
     """Extract a TaskFlow task, TaskGroup call, or Airflow Operator from `call`."""
-    callee, line, parallel, p_kind, override_tid, args_exprs, kw_exprs = _unwrap_taskflow_call(call)
+    callee, line, parallel, p_kind, override_tid, args_exprs, kw_exprs = _unwrap_taskflow_call(
+        call, constants=ctx.constants
+    )
     tid = ctx.resolved.call_target_map.get((ctx.caller_id, line, callee)) if callee else None
     target = ctx.node_by_id.get(tid) if tid else None
     arg_nodes: list[ast.AST] = [*args_exprs, *(kw.value for kw in kw_exprs)]
@@ -316,53 +487,7 @@ def _try_extract_call_task(
     chain = _attr_chain(call.func)
     if not chain or chain[-1:] in {("DAG",), ("TaskGroup",)}:
         return []
-    direct_callee = ".".join(chain)
-    direct_tid = ctx.resolved.call_target_map.get((ctx.caller_id, call.lineno, direct_callee))
-    direct_node = ctx.node_by_id.get(direct_tid) if direct_tid else None
-    is_factory = direct_node is not None and any(
-        c.is_operator_call for c in direct_node.source_calls
-    )
-    cmd_hits = ctx.cmd_targets_by_line.get((ctx.caller_id, call.lineno), [])
-    is_op = _kw_arg(call, "task_id") is not None or chain[-1].endswith(("Operator", "Sensor"))
-    if not (is_op or is_factory or cmd_hits):
-        return []
-
-    op_name = chain[-1]
-    task_id = _first_str_arg(call, "task_id") or (direct_node.name if is_factory else op_name)
-    py_callee, py_tid, py_args_text, py_arg_nodes = _unwrap_python_callable(
-        call, ctx.caller_id, ctx.resolved
-    )
-    if py_callee:
-        target_id = py_tid
-        callee_expr = py_callee
-        args_text = py_args_text
-        used_vars = _loaded_names(py_arg_nodes)
-    elif cmd_hits:
-        callee_expr, target_id = cmd_hits[0]
-        args_text = _operator_args_summary(call)
-        used_vars = _loaded_names(arg_nodes)
-    else:
-        callee_expr = direct_callee
-        target_id = direct_tid
-        args_text = _operator_args_summary(call)
-        used_vars = _loaded_names(arg_nodes)
-
-    task = _DagTask(
-        uid=ctx.next_uid(),
-        task_id=task_id,
-        var_names=list(assigned),
-        operator=op_name,
-        callee_expr=callee_expr,
-        target_node_id=target_id,
-        args_text=args_text,
-        used_vars=used_vars,
-        task_group=_group_from_call_kw(call, ctx, cur_group),
-        section=ctx.finfo.sections.get(call.lineno, ""),
-        line=call.lineno,
-        sort_line=call.lineno,
-        caller_node_id=ctx.caller_id,
-    )
-    return [_register_task(ctx, task)]
+    return _extract_operator_task(call, assigned, chain, arg_nodes, ctx, cur_group)
 
 
 def _boundary_uids(uids: list[str], edges: list[tuple[str, str, str]]) -> tuple[list[str], list[str]]:
@@ -457,7 +582,7 @@ def _handle_with_stmt(stmt: ast.With | ast.AsyncWith, ctx: _DagExtractCtx, cur_g
     for item in stmt.items:
         call = item.context_expr
         if isinstance(call, ast.Call) and _attr_chain(call.func)[-1:] == ("TaskGroup",):
-            gid = _first_str_arg(call, "group_id") or "group"
+            gid = _first_str_arg(call, "group_id", constants=ctx.constants) or "group"
             next_group = f"{cur_group}.{gid}" if cur_group and cur_group != gid else gid
             if isinstance(item.optional_vars, ast.Name):
                 ctx.group_vars[item.optional_vars.id] = next_group
@@ -475,10 +600,18 @@ def _walk_try_stmt(stmt: ast.Try, ctx: _DagExtractCtx, cur_group: str) -> None:
 
 def _walk_leaf_stmt(stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str) -> None:
     if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+        if isinstance(stmt.targets[0], ast.Name):
+            val = _eval_path_expr(stmt.value, ctx.constants)
+            if val is not None:
+                ctx.constants[stmt.targets[0].id] = val
         rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
         if isinstance(rhs, ast.Call):
             _try_extract_call_task(rhs, _target_names(stmt.targets[0]), ctx, cur_group)
     elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+        if isinstance(stmt.target, ast.Name):
+            val = _eval_path_expr(stmt.value, ctx.constants)
+            if val is not None:
+                ctx.constants[stmt.target.id] = val
         rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
         if isinstance(rhs, ast.Call):
             _try_extract_call_task(rhs, _target_names(stmt.target), ctx, cur_group)
@@ -801,15 +934,19 @@ def _group_stage_runs(
     return out
 
 
-def _build_cmd_targets_map(resolved: ResolvedProject) -> dict[tuple[str, int], list[tuple[str, str]]]:
-    out: dict[tuple[str, int], list[tuple[str, str]]] = {}
+def _build_cmd_targets_map(
+    resolved: ResolvedProject,
+) -> dict[tuple[str, int, int], list[tuple[str, str]]]:
+    if resolved.cmd_targets:
+        return {k: list(v) for k, v in resolved.cmd_targets.items()}
+    out: dict[tuple[str, int, int], list[tuple[str, str]]] = {}
     for node in resolved.nodes:
         for call in node.source_calls:
             if not (call.script_ref or call.module_ref):
                 continue
             tid = resolved.call_target_map.get((node.id, call.line, call.callee_expr))
             if tid:
-                out.setdefault((node.id, call.line), []).append((call.callee_expr, tid))
+                out.setdefault((node.id, call.line, call.col), []).append((call.callee_expr, tid))
     return out
 
 
@@ -831,7 +968,8 @@ def build_dag_flow(
         finfo=finfo,
         resolved=resolved,
         node_by_id=node_by_id,
-        cmd_targets_by_line=_build_cmd_targets_map(resolved),
+        cmd_targets_by_pos=_build_cmd_targets_map(resolved),
+        constants=dict(finfo.constants),
     )
     _walk_stmts(ep_node.body_stmts, ctx, "")
     if not ctx.tasks:

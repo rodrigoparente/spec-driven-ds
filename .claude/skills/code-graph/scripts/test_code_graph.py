@@ -1377,3 +1377,266 @@ def test_airflow_orchestrator_absorbs_step_mains_across_operators(tmp_path):
         assert fe_pairs[(file_id_by_path["dags/main.py"], file_id_by_path[step_mod])] > 0
 
 
+def test_airflow_custom_operator_helper_multiline_and_flat_imports(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Custom operator with multiline helper path-builder, f-string task_id, and flat imports."""
+    _write(
+        tmp_path,
+        "src/common/shared.py",
+        """
+        def load_config(env: str) -> dict:
+            return {"env": env}
+
+        def format_output(score: float) -> str:
+            return f"{score:.2f}"
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/eval/other.py",
+        """
+        def judge(cfg: dict) -> float:
+            return 0.99 if cfg else 0.0
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/jobs/prepare.py",
+        """
+        import shared
+
+        cfg = shared.load_config("prod")
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/jobs/evaluate.py",
+        """
+        import shared
+        from other import judge
+
+        def main():
+            cfg = shared.load_config("prod")
+            score = judge(cfg)
+            return shared.format_output(score)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/jobs/summary.py",
+        """
+        def publish_summary(label: str) -> str:
+            return label
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/eval_dag.py",
+        """
+        from airflow import DAG
+        from external_ops import CustomJobOperator, build_uri
+        from jobs.summary import publish_summary
+
+        ENV = "prod"
+
+        def build_eval_dag(stage_prefix: str = "nightly"):
+            with DAG(dag_id=f"{ENV}_eval_dag") as dag:
+                prepare = CustomJobOperator(
+                    task_id=f"{ENV}_prepare",
+                    py_files=[
+                        build_uri("common/shared.py"),
+                        build_uri("eval/other.py"),
+                    ],
+                    entry=build_uri("jobs", "prepare.py"),
+                )
+                evaluate = CustomJobOperator(
+                    task_id=f"{stage_prefix}_evaluate",
+                    entry=build_uri("jobs/evaluate.py"),
+                    py_files=[
+                        build_uri("common/shared.py"),
+                        build_uri("eval/other.py"),
+                    ],
+                )
+                summary = CustomJobOperator(
+                    task_id=f"{ENV}_summary",
+                    handler=publish_summary,
+                )
+                prepare >> evaluate >> summary
+            return dag
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    meta = model.to_payload(graph)["meta"]
+    assert meta["entrypoints"] == 1
+    assert meta["dags"] == 1
+    assert meta["scripts"] == 0
+    assert len(graph.step_flows) == 1
+    assert graph.unresolved == []
+    assert graph.derived["unused"] == []
+
+    flow = graph.step_flows[0]
+    assert flow["trigger"] == "dag"
+    assert flow["displayTitle"] == "DAG prod_eval_dag"
+    stage_titles = [st["title"] for st in flow["stages"]]
+    assert stage_titles == ["prod_prepare", "{stage_prefix}_evaluate", "prod_summary"]
+    assert all(st.get("operator") == "CustomJobOperator" for st in flow["stages"])
+
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    assert flow["stages"][0].get("fileId") == file_id_by_path["src/jobs/prepare.py"]
+    assert flow["stages"][1].get("fileId") == file_id_by_path["src/jobs/evaluate.py"]
+
+    steps_by_callee = {s["calleeName"]: s for s in flow["steps"]}
+    for expected in ("shared.load_config", "judge", "shared.format_output", "publish_summary"):
+        assert expected in steps_by_callee
+        assert steps_by_callee[expected]["targetNodeId"] is not None
+
+    tiers = {f["path"]: f["tier"] for f in graph.files}
+    assert tiers["dags/eval_dag.py"] == 0
+    assert tiers["src/jobs/prepare.py"] == 1
+    assert tiers["src/jobs/evaluate.py"] == 1
+    assert tiers["src/jobs/summary.py"] == 1
+    assert tiers["src/common/shared.py"] == 2
+    assert tiers["src/eval/other.py"] == 2
+
+    fe_pairs = {(e["source"], e["target"]): e["callCount"] for e in graph.file_view["edges"]}
+    assert fe_pairs[(file_id_by_path["dags/eval_dag.py"], file_id_by_path["src/jobs/prepare.py"])] > 0
+    assert fe_pairs[(file_id_by_path["dags/eval_dag.py"], file_id_by_path["src/jobs/evaluate.py"])] > 0
+    assert fe_pairs[(file_id_by_path["src/jobs/evaluate.py"], file_id_by_path["src/common/shared.py"])] > 0
+    assert fe_pairs[(file_id_by_path["src/jobs/evaluate.py"], file_id_by_path["src/eval/other.py"])] > 0
+
+    imported_names = {item["name"] for item in graph.project_env["imported"]}
+    assert "shared" not in imported_names
+    assert "other" not in imported_names
+    assert "external_ops" in imported_names
+
+
+def test_flat_import_resolution_safety_and_edge_cases(tmp_path: pathlib.Path) -> None:
+    """Leaf fallback stays symbol-verified, respects ambiguity, handles aliases/classes and URIs."""
+    _write(
+        tmp_path,
+        "src/utils/yaml.py",
+        """
+        def parse_yaml_helper():
+            return {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/utils/json.py",
+        """
+        def parse_json_helper():
+            return {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/app.py",
+        """
+        import json
+        import yaml
+
+        def run_app(raw: str):
+            return yaml.safe_load(raw), json.loads(raw)
+        """,
+    )
+    shadow_graph = model.build(root=str(tmp_path))
+    shadow_imported = {item["name"] for item in shadow_graph.project_env["imported"]}
+    assert "yaml" in shadow_imported
+    assert shadow_graph.file_view["edges"] == []
+
+    proj = tmp_path / "flat_cases"
+    _write(proj, "src/pkg_a/utils.py", "def only_a():\n    return 1\n")
+    _write(proj, "src/pkg_b/utils.py", "def only_b():\n    return 2\n")
+    _write(
+        proj,
+        "src/other/ambig_job.py",
+        """
+        import utils
+
+        def run():
+            return utils.only_a()
+        """,
+    )
+    _write(proj, "src/team_a/common/helpers.py", "def team_fn():\n    return 'a'\n")
+    _write(proj, "src/team_b/common/helpers.py", "def team_fn():\n    return 'b'\n")
+    _write(
+        proj,
+        "src/team_a/jobs/run.py",
+        """
+        from helpers import team_fn
+
+        def execute():
+            return team_fn()
+        """,
+    )
+    _write(
+        proj,
+        "src/shared_mod/common_lib.py",
+        """
+        def ping():
+            return "ok"
+        """,
+    )
+    _write(
+        proj,
+        "src/eval_mod/judger.py",
+        """
+        class Judge:
+            def score(self):
+                return 1.0
+
+        def make_verdict():
+            return "pass"
+        """,
+    )
+    _write(
+        proj,
+        "src/jobs/step_a.py",
+        """
+        import common_lib as cl
+        from judger import Judge, make_verdict as verdict
+
+        def main():
+            cl.ping()
+            Judge().score()
+            return verdict()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(proj, "src/jobs/step_b.py", "def main():\n    return 42\n\nif __name__ == '__main__':\n    main()\n")
+    _write(
+        proj,
+        "dags/uri_dag.py",
+        """
+        from airflow import DAG
+        from ext import CustomOp, make_uri
+
+        with DAG(dag_id="uri_dag") as dag:
+            CustomOp(task_id="a", entry=make_uri("gs://bucket/v2/jobs/step_a.py")) >> CustomOp(task_id="b", entry=make_uri("gs://bucket/v2/jobs/step_b.py"))
+        """,
+    )
+
+    graph = model.build(root=str(proj))
+    f_by_id = {f["id"]: f["path"] for f in graph.files}
+    fe_paths = {(f_by_id[e["source"]], f_by_id[e["target"]]) for e in graph.file_view["edges"]}
+    assert ("src/other/ambig_job.py", "src/pkg_a/utils.py") not in fe_paths
+    assert ("src/other/ambig_job.py", "src/pkg_b/utils.py") not in fe_paths
+    assert ("src/team_a/jobs/run.py", "src/team_a/common/helpers.py") in fe_paths
+    assert ("src/team_a/jobs/run.py", "src/team_b/common/helpers.py") not in fe_paths
+
+    flow = next(f for f in graph.step_flows if f["trigger"] == "dag")
+    assert [st["title"] for st in flow["stages"]] == ["a", "b"]
+    callees = {s["calleeName"]: s["targetNodeId"] for s in flow["steps"]}
+    assert callees["cl.ping"] is not None
+    assert callees["Judge.score"] is not None
+    assert callees["verdict"] is not None
+
+
+

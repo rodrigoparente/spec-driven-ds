@@ -254,8 +254,9 @@ def _collect_imported_packages(resolved: resolve.ResolvedProject, root: Path) ->
     stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
     pkg_to_files: dict[str, set[str]] = {}
     for fdict, finfo in zip(resolved.files, resolved.file_infos, strict=True):
+        file_leaf_internal = resolved.resolved_leaf_imports.get(fdict["id"], ())
         for pkg in finfo.all_imports:
-            if pkg not in stdlib and pkg not in internal_roots:
+            if pkg not in stdlib and pkg not in internal_roots and pkg not in file_leaf_internal:
                 pkg_to_files.setdefault(pkg, set()).add(fdict["id"])
 
     return [

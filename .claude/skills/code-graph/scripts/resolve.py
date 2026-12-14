@@ -364,6 +364,8 @@ class ResolvedProject:
     parse_errors: list[dict]
     call_target_map: dict[tuple[str, int, str], str]
     internal_roots: set[str] = field(default_factory=set)
+    cmd_targets: dict[tuple[str, int, int], list[tuple[str, str]]] = field(default_factory=dict)
+    resolved_leaf_imports: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -377,6 +379,7 @@ class _SymbolIndex:
     unique_path_suffix: dict[str, str]
     nodes_by_file: dict[str, list[CodeNode]]
     file_aliases: dict[str, set[str]]
+    leaf_mods: dict[str, list[str]]
     module_symbols: dict[tuple[str, str], str]
     module_classes: dict[tuple[str, str], dict[str, str]]
     local_symbols: dict[str, dict[str, str]]
@@ -515,6 +518,22 @@ def _compute_path_index(
     return file_id_by_rel, unique_path_suffix
 
 
+def _compute_leaf_mods(
+    sorted_files: list[FileInfo], file_id_by_mod: dict[str, str]
+) -> dict[str, list[str]]:
+    by_leaf: dict[str, list[str]] = {}
+    for f in sorted_files:
+        if not f.module:
+            continue
+        leaf = f.module.rsplit(".", 1)[-1]
+        if not leaf or leaf in _STDLIB_NAMES or leaf in file_id_by_mod:
+            continue
+        bucket = by_leaf.setdefault(leaf, [])
+        if f.module not in bucket:
+            bucket.append(f.module)
+    return by_leaf
+
+
 def _build_index(
     sorted_files: list[FileInfo],
     file_ids: dict[str, str],
@@ -530,6 +549,7 @@ def _build_index(
         fid = file_ids[f.rel_path]
         for mod in sorted(file_aliases[fid]):
             file_id_by_mod.setdefault(mod, fid)
+    leaf_mods = _compute_leaf_mods(sorted_files, file_id_by_mod)
 
     mod_syms: dict[tuple[str, str], str] = {}
     mod_cls: dict[tuple[str, str], dict[str, str]] = {}
@@ -560,6 +580,7 @@ def _build_index(
         unique_path_suffix=unique_path_suffix,
         nodes_by_file=nodes_by_file,
         file_aliases=file_aliases,
+        leaf_mods=leaf_mods,
         module_symbols=mod_syms,
         module_classes=mod_cls,
         local_symbols=loc_syms,
@@ -569,7 +590,38 @@ def _build_index(
     )
 
 
-def _candidate_modules(mod: str, finfo: FileInfo | None, idx: _SymbolIndex) -> list[str]:
+def _common_pkg_depth(mod_a: str, mod_b: str) -> int:
+    pkg_a = mod_a.split(".")[:-1]
+    pkg_b = mod_b.split(".")[:-1]
+    depth = 0
+    for pa, pb in zip(pkg_a, pkg_b, strict=False):
+        if pa != pb:
+            break
+        depth += 1
+    return depth
+
+
+def _resolve_leaf_mod(mod: str, finfo: FileInfo | None, idx: _SymbolIndex) -> str | None:
+    if "." in mod or mod in _STDLIB_NAMES:
+        return None
+    owners = idx.leaf_mods.get(mod, [])
+    if not owners:
+        return None
+    if len(owners) == 1:
+        return owners[0]
+    if finfo is not None and finfo.module:
+        scored = [(_common_pkg_depth(finfo.module, cand), cand) for cand in owners]
+        best_depth = max(d for d, _ in scored)
+        if best_depth >= 1:
+            top = [cand for d, cand in scored if d == best_depth]
+            if len(top) == 1:
+                return top[0]
+    return None
+
+
+def _candidate_modules(
+    mod: str, finfo: FileInfo | None, idx: _SymbolIndex, *, allow_leaf: bool = True
+) -> list[str]:
     if not mod:
         return []
     cands = [mod]
@@ -578,6 +630,10 @@ def _candidate_modules(mod: str, finfo: FileInfo | None, idx: _SymbolIndex) -> l
         sib = f"{pkg}.{mod}"
         if sib != mod and sib in idx.file_id_by_mod:
             cands.append(sib)
+    if allow_leaf:
+        leaf_mod = _resolve_leaf_mod(mod, finfo, idx)
+        if leaf_mod and leaf_mod not in cands:
+            cands.append(leaf_mod)
     return cands
 
 
@@ -948,19 +1004,29 @@ def _pick_file_target_node(dst_fid: str, subcommand: str, idx: _SymbolIndex) -> 
     return None
 
 
+def _resolve_script_file_id(script_ref: str, idx: _SymbolIndex) -> str | None:
+    norm = script_ref.replace("\\", "/").lstrip("./")
+    if dst_fid := idx.file_id_by_rel.get(norm):
+        return dst_fid
+    matches = [fid for rel, fid in idx.file_id_by_rel.items() if norm.endswith("/" + rel)]
+    if len(matches) == 1:
+        return matches[0]
+    if dst_fid := idx.unique_path_suffix.get(norm):
+        return dst_fid
+    parts = [p for p in norm.split("/") if p]
+    for start in range(1, len(parts)):
+        suf = "/".join(parts[start:])
+        if dst_fid := idx.unique_path_suffix.get(suf):
+            return dst_fid
+    return None
+
+
 def _resolve_script_or_module_ref(
     call: CallSite, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
 ) -> str | None:
     dst_fid: str | None = None
     if call.script_ref:
-        norm = call.script_ref.replace("\\", "/").lstrip("./")
-        dst_fid = idx.file_id_by_rel.get(norm)
-        if dst_fid is None:
-            matches = [fid for rel, fid in idx.file_id_by_rel.items() if norm.endswith("/" + rel)]
-            if len(matches) == 1:
-                dst_fid = matches[0]
-        if dst_fid is None:
-            dst_fid = idx.unique_path_suffix.get(norm)
+        dst_fid = _resolve_script_file_id(call.script_ref, idx)
     elif call.module_ref:
         dst_fid = _resolve_import_file_id(call.module_ref, finfo, idx)
     if not dst_fid or dst_fid == caller.file_id:
@@ -968,13 +1034,9 @@ def _resolve_script_or_module_ref(
     return _pick_file_target_node(dst_fid, call.subcommand, idx)
 
 
-def _resolve_call(
+def _resolve_attr_call(
     call: CallSite, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
 ) -> tuple[str | None, str]:
-    if call.is_dynamic:
-        return None, call.dynamic_reason
-    if call.script_ref or call.module_ref:
-        return _resolve_script_or_module_ref(call, caller, finfo, idx), ""
     eff_imports = {**finfo.imports, **caller.local_imports} if caller.local_imports else finfo.imports
     eff_mod_imports = (
         finfo.module_imports | caller.local_module_imports
@@ -1003,17 +1065,81 @@ def _resolve_call(
     return None, ""
 
 
+def _resolve_call(
+    call: CallSite, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
+) -> tuple[str | None, str]:
+    if call.is_dynamic:
+        return None, call.dynamic_reason
+    if call.script_ref or call.module_ref:
+        return _resolve_script_or_module_ref(call, caller, finfo, idx), ""
+    if call.is_callable_ref:
+        target_id, _ = _resolve_attr_call(call, caller, finfo, idx)
+        target_node = idx.node_by_id.get(target_id) if target_id else None
+        if (
+            target_node is None
+            or target_node.kind not in {"function", "entrypoint"}
+            or target_node.qualname.endswith(".__init__")
+        ):
+            return None, ""
+        return target_id, ""
+    return _resolve_attr_call(call, caller, finfo, idx)
+
+
 def _artifact_display_name(path_str: str) -> str:
     name = Path(path_str).name
     return name or path_str
 
 
-def _resolve_import_file_id(target_mod: str, finfo: FileInfo, idx: _SymbolIndex) -> str | None:
-    for cand in _candidate_modules(target_mod, finfo, idx):
+def _resolve_import_file_id(
+    target_mod: str, finfo: FileInfo, idx: _SymbolIndex, *, allow_leaf: bool = True
+) -> str | None:
+    for cand in _candidate_modules(target_mod, finfo, idx, allow_leaf=allow_leaf):
         fid = idx.file_id_by_mod.get(cand)
         if fid:
             return fid
     return None
+
+
+def _mod_defines_symbol(mod: str, sym: str, idx: _SymbolIndex) -> bool:
+    if _resolve_sym_in_mod(mod, sym, idx) is not None:
+        return True
+    if _resolve_class_in_mod(mod, sym, idx) is not None:
+        return True
+    owner_fid = idx.file_id_by_mod.get(mod)
+    if not owner_fid:
+        return False
+    owner_finfo = idx.file_by_id[owner_fid]
+    return sym in owner_finfo.constants or sym in owner_finfo.var_classes
+
+
+def _add_single_import_edge(
+    target: str,
+    finfo: FileInfo,
+    src_fid: str,
+    idx: _SymbolIndex,
+    ensure: object,
+    resolved_leaf_imports: dict[str, set[str]],
+) -> None:
+    mod_part = target.rsplit(".", 1)[0] if "." in target else target
+    dst_fid = _resolve_import_file_id(target, finfo, idx, allow_leaf=False)
+    if dst_fid and dst_fid != src_fid:
+        ensure(src_fid, dst_fid)  # type: ignore[operator]
+        return
+    mod_fid = _resolve_import_file_id(mod_part, finfo, idx, allow_leaf=False)
+    if mod_fid and mod_fid != src_fid:
+        item = ensure(src_fid, mod_fid)  # type: ignore[operator]
+        if "." in target:
+            item["symbols"].add(target.rsplit(".", 1)[1])
+        return
+    if "." not in target:
+        return
+    sym = target.rsplit(".", 1)[1]
+    leaf_mod = _resolve_leaf_mod(mod_part, finfo, idx)
+    leaf_fid = idx.file_id_by_mod.get(leaf_mod) if leaf_mod and _mod_defines_symbol(leaf_mod, sym, idx) else None
+    if leaf_fid and leaf_fid != src_fid:
+        item = ensure(src_fid, leaf_fid)  # type: ignore[operator]
+        item["symbols"].add(sym)
+        resolved_leaf_imports.setdefault(src_fid, set()).add(mod_part)
 
 
 def _add_import_file_edges(
@@ -1022,6 +1148,7 @@ def _add_import_file_edges(
     file_nodes: list[CodeNode],
     idx: _SymbolIndex,
     ensure: object,
+    resolved_leaf_imports: dict[str, set[str]],
 ) -> None:
     merged_imports = dict(finfo.imports)
     merged_mods = set(finfo.module_imports)
@@ -1029,18 +1156,11 @@ def _add_import_file_edges(
         merged_imports.update(node.local_imports)
         merged_mods.update(node.local_module_imports)
     for mod in sorted(merged_mods):
-        dst_fid = _resolve_import_file_id(mod, finfo, idx)
+        dst_fid = _resolve_import_file_id(mod, finfo, idx, allow_leaf=False)
         if dst_fid and dst_fid != src_fid:
             ensure(src_fid, dst_fid)  # type: ignore[operator]
     for target in sorted(merged_imports.values()):
-        mod_part = target.rsplit(".", 1)[0] if "." in target else target
-        dst_fid = _resolve_import_file_id(target, finfo, idx) or _resolve_import_file_id(
-            mod_part, finfo, idx
-        )
-        if dst_fid and dst_fid != src_fid:
-            item = ensure(src_fid, dst_fid)  # type: ignore[operator]
-            if "." in target and _resolve_import_file_id(target, finfo, idx) is None:
-                item["symbols"].add(target.rsplit(".", 1)[1])
+        _add_single_import_edge(target, finfo, src_fid, idx, ensure, resolved_leaf_imports)
 
 
 def _collect_file_edges(
@@ -1049,6 +1169,7 @@ def _collect_file_edges(
     nodes: list[CodeNode],
     call_edges: dict[tuple[str, str], dict],
     idx: _SymbolIndex,
+    resolved_leaf_imports: dict[str, set[str]],
 ) -> list[dict]:
     node_by_id = {n.id: n for n in nodes}
     agg: dict[tuple[str, str], dict] = {}
@@ -1081,7 +1202,9 @@ def _collect_file_edges(
 
     for finfo in sorted_files:
         src_fid = file_ids[finfo.rel_path]
-        _add_import_file_edges(finfo, src_fid, nodes_by_fid.get(src_fid, []), idx, ensure)
+        _add_import_file_edges(
+            finfo, src_fid, nodes_by_fid.get(src_fid, []), idx, ensure, resolved_leaf_imports
+        )
 
     return [
         {
@@ -1122,34 +1245,151 @@ def _collect_raw_nodes(
     return raw_nodes, nodes_per_file, parse_errors
 
 
+def _has_file_ep(target_id: str, idx: _SymbolIndex) -> bool:
+    node = idx.node_by_id.get(target_id)
+    if node is None:
+        return False
+    if node.trigger in {"main", "script", "cli"}:
+        return True
+    return any(n.trigger in {"main", "script", "cli"} for n in idx.nodes_by_file.get(node.file_id, ()))
+
+
+def _file_imports_file(src_fid: str, dst_fid: str, idx: _SymbolIndex) -> bool:
+    if src_fid == dst_fid:
+        return False
+    finfo = idx.file_by_id.get(src_fid)
+    if finfo is None:
+        return False
+    mods = set(finfo.module_imports)
+    imports = dict(finfo.imports)
+    for node in idx.nodes_by_file.get(src_fid, ()):
+        mods.update(node.local_module_imports)
+        imports.update(node.local_imports)
+    for mod in mods:
+        if _resolve_import_file_id(mod, finfo, idx, allow_leaf=True) == dst_fid:
+            return True
+    for target in imports.values():
+        mod_part = target.rsplit(".", 1)[0] if "." in target else target
+        if (
+            _resolve_import_file_id(target, finfo, idx, allow_leaf=True) == dst_fid
+            or _resolve_import_file_id(mod_part, finfo, idx, allow_leaf=True) == dst_fid
+        ):
+            return True
+    return False
+
+
+def _dedup_hits_by_target(hits: list[tuple[CallSite, str]]) -> list[tuple[CallSite, str]]:
+    best: dict[str, tuple[CallSite, str]] = {}
+    order: list[str] = []
+    prio = {"scalar": 0, "cmd": 1, "single_seq": 2, "multi": 3}
+    for call, tid in hits:
+        if tid not in best:
+            best[tid] = (call, tid)
+            order.append(tid)
+            continue
+        prev_call, _ = best[tid]
+        cur_rank = (prio.get(call.seq_kind, 4), -len(call.script_ref or call.module_ref))
+        prev_rank = (prio.get(prev_call.seq_kind, 4), -len(prev_call.script_ref or prev_call.module_ref))
+        if cur_rank < prev_rank:
+            best[tid] = (call, tid)
+    return [best[tid] for tid in order]
+
+
+def _narrow_if_any(
+    hits: list[tuple[CallSite, str]], keep_fn: object
+) -> list[tuple[CallSite, str]]:
+    subset = [h for h in hits if keep_fn(h)]  # type: ignore[operator]
+    return subset if subset else hits
+
+
+def _filter_cmd_group_hits(
+    hits: list[tuple[CallSite, str]], idx: _SymbolIndex
+) -> list[tuple[CallSite, str]]:
+    filtered = [
+        (call, tid)
+        for call, tid in hits
+        if not (call.seq_kind == "multi" and not _has_file_ep(tid, idx))
+    ]
+    filtered = _dedup_hits_by_target(filtered)
+    if len(filtered) <= 1:
+        return filtered
+    filtered = _narrow_if_any(filtered, lambda h: _has_file_ep(h[1], idx))
+    if len(filtered) <= 1:
+        return filtered
+    fids = {h[1]: idx.node_by_id[h[1]].file_id for h in filtered if h[1] in idx.node_by_id}
+    imported_by_sibling = {
+        tid
+        for tid, fid in fids.items()
+        if any(other_fid != fid and _file_imports_file(other_fid, fid, idx) for other_fid in fids.values())
+    }
+    filtered = _narrow_if_any(filtered, lambda h: h[1] not in imported_by_sibling)
+    if len(filtered) <= 1:
+        return filtered
+    filtered = _narrow_if_any(filtered, lambda h: h[0].seq_kind != "multi")
+    if len(filtered) <= 1:
+        return filtered
+    return _narrow_if_any(filtered, lambda h: h[0].seq_kind != "single_seq")
+
+
+def _record_resolved_call(
+    caller: CodeNode,
+    call: CallSite,
+    target_id: str,
+    finfo: FileInfo,
+    sym_idx: _SymbolIndex,
+    call_edges: dict[tuple[str, str], dict],
+    call_target_map: dict[tuple[str, int, str], str],
+    resolved_leaf_imports: dict[str, set[str]],
+) -> None:
+    call_target_map[(caller.id, call.line, call.callee_expr)] = target_id
+    bucket = call_edges.setdefault(
+        (caller.id, target_id),
+        {"calls": [], "parallel": False, "parallel_kinds": set()},
+    )
+    bucket["calls"].append(
+        {"line": call.line, "args": call.args_text, "section": call.section}
+    )
+    if call.parallel:
+        bucket["parallel"] = True
+        bucket["parallel_kinds"].add(call.parallel_kind)
+    if not (call.script_ref or call.module_ref):
+        target_node = sym_idx.node_by_id.get(target_id)
+        if target_node is not None and target_node.file_id != caller.file_id:
+            dst_mod = sym_idx.file_by_id[target_node.file_id].module
+            leaf = dst_mod.rsplit(".", 1)[-1] if dst_mod else ""
+            if leaf and leaf in finfo.all_imports and leaf not in sym_idx.file_id_by_mod:
+                resolved_leaf_imports.setdefault(caller.file_id, set()).add(leaf)
+
+
 def _resolve_all_calls(
     nodes: list[CodeNode], sym_idx: _SymbolIndex
-) -> tuple[dict[tuple[str, str], dict], dict[tuple[str, int, str], str], list[dict]]:
+) -> tuple[
+    dict[tuple[str, str], dict],
+    dict[tuple[str, int, str], str],
+    list[dict],
+    dict[tuple[str, int, int], list[tuple[str, str]]],
+    dict[str, set[str]],
+]:
     """Resolve all project call sites and record high-signal unresolved calls."""
     call_edges: dict[tuple[str, str], dict] = {}
     call_target_map: dict[tuple[str, int, str], str] = {}
     unresolved: list[dict] = []
+    cmd_targets: dict[tuple[str, int, int], list[tuple[str, str]]] = {}
+    resolved_leaf_imports: dict[str, set[str]] = {}
 
     for caller in nodes:
         finfo = sym_idx.file_by_id[caller.file_id]
+        cmd_groups: dict[tuple[int, int], list[CallSite]] = {}
         for call in caller.source_calls:
+            if call.script_ref or call.module_ref:
+                cmd_groups.setdefault((call.line, call.col), []).append(call)
+                continue
             target_id, reason = _resolve_call(call, caller, finfo, sym_idx)
             if target_id is not None:
-                call_target_map[(caller.id, call.line, call.callee_expr)] = target_id
-                bucket = call_edges.setdefault(
-                    (caller.id, target_id),
-                    {"calls": [], "parallel": False, "parallel_kinds": set()},
+                _record_resolved_call(
+                    caller, call, target_id, finfo, sym_idx, call_edges, call_target_map,
+                    resolved_leaf_imports,
                 )
-                bucket["calls"].append(
-                    {
-                        "line": call.line,
-                        "args": call.args_text,
-                        "section": call.section,
-                    }
-                )
-                if call.parallel:
-                    bucket["parallel"] = True
-                    bucket["parallel_kinds"].add(call.parallel_kind)
             elif reason:
                 unresolved.append(
                     {
@@ -1162,9 +1402,23 @@ def _resolve_all_calls(
                         "reason": reason,
                     }
                 )
+        for (line, col), group in cmd_groups.items():
+            hits = [
+                (c, tid)
+                for c in group
+                if (tid := _resolve_call(c, caller, finfo, sym_idx)[0]) is not None
+            ]
+            for call, target_id in _filter_cmd_group_hits(hits, sym_idx):
+                _record_resolved_call(
+                    caller, call, target_id, finfo, sym_idx, call_edges, call_target_map,
+                    resolved_leaf_imports,
+                )
+                cmd_targets.setdefault((caller.id, line, col), []).append(
+                    (call.callee_expr, target_id)
+                )
 
     unresolved.sort(key=lambda u: (u["file"], u["line"], u["expr"]))
-    return call_edges, call_target_map, unresolved
+    return call_edges, call_target_map, unresolved, cmd_targets, resolved_leaf_imports
 
 
 def _collect_artifacts(
@@ -1268,10 +1522,14 @@ def resolve_project(
     if _promote_script_candidates(sorted_files, file_ids, sym_idx):
         raw_nodes, nodes_per_file, parse_errors = _collect_raw_nodes(sorted_files, file_ids)
         sym_idx = _build_index(sorted_files, file_ids, raw_nodes, scan_prefixes=scan_prefixes)
-    call_edges, call_target_map, unresolved = _resolve_all_calls(raw_nodes, sym_idx)
+    call_edges, call_target_map, unresolved, cmd_targets, resolved_leaf_imports = _resolve_all_calls(
+        raw_nodes, sym_idx
+    )
     artifacts, art_edges = _collect_artifacts(raw_nodes)
     edges_out = _serialize_edges(call_edges, art_edges)
-    file_edges = _collect_file_edges(sorted_files, file_ids, raw_nodes, call_edges, sym_idx)
+    file_edges = _collect_file_edges(
+        sorted_files, file_ids, raw_nodes, call_edges, sym_idx, resolved_leaf_imports
+    )
 
     files_out = [
         {
@@ -1296,4 +1554,6 @@ def resolve_project(
         parse_errors=parse_errors,
         call_target_map=call_target_map,
         internal_roots=sym_idx.internal_roots,
+        cmd_targets=cmd_targets,
+        resolved_leaf_imports=resolved_leaf_imports,
     )

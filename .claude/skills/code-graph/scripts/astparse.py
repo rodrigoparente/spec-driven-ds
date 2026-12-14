@@ -115,6 +115,10 @@ _CALLABLE_KWARGS = frozenset(
         "post_execute",
     }
 )
+_NON_CALLABLE_OP_KWARGS = frozenset(
+    {"task_id", "dag", "default_args", "task_group", "doc_md", "op_args", "op_kwargs"}
+)
+_DEP_WIRING_CALLS = frozenset({"chain", "cross_downstream", "set_downstream", "set_upstream"})
 _CODE_DEFAULT_DIRS = (
     "src",
     "notebooks/py",
@@ -141,6 +145,8 @@ _PY_MOD_RE = re.compile(
 _MODULE_KWARGS = frozenset({"module", "python_module", "module_name"})
 _SUBCMD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 _DOTTED_MOD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+_PATH_SEG_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+_SEQ_KIND_PRIORITY = {"scalar": 0, "cmd": 1, "single_seq": 2, "multi": 3}
 _BANNER_LINE_RE = re.compile(r"^#\s*[-=*#~]{3,}\s+(.+?)(?:\s+[-=*#~]{3,})?\s*$")
 _DIVIDER_RE = re.compile(r"^#\s*([\-=*#~])\1{4,}\s*$")
 _BOX_TITLE_RE = re.compile(r"^#\s+([^#=\-*~\s].+?)\s*$")
@@ -180,6 +186,9 @@ class CallSite:
     script_ref: str = ""
     module_ref: str = ""
     subcommand: str = ""
+    col: int = 0
+    seq_kind: str = ""
+    is_callable_ref: bool = False
 
 
 @dataclass(frozen=True)
@@ -863,31 +872,268 @@ def _collect_seq_refs(
     return found
 
 
-def _extract_cmd_refs(
-    node: ast.Call, constants: dict[str, str]
-) -> list[tuple[str, str, str]]:
-    found: list[tuple[str, str, str]] = []
-    exprs: list[ast.AST] = list(node.args)
-    for kw in node.keywords:
-        exprs.append(kw.value)
+def _is_operator_call_node(node: ast.Call, uses_airflow: bool) -> bool:
+    chain = _attr_chain(node.func)
+    if not chain:
+        return False
+    if _kw_arg(node, "task_id") is not None:
+        return True
+    return uses_airflow and chain[-1].endswith(("Operator", "Sensor"))
+
+
+def _contains_operator_call(node: ast.Call, uses_airflow: bool) -> bool:
+    for root in (*node.args, *(kw.value for kw in node.keywords)):
+        for sub in ast.walk(root):
+            if isinstance(sub, ast.Call) and _is_operator_call_node(sub, uses_airflow):
+                return True
+    return False
+
+
+def _regex_cmd_refs(text: str, seq_kind: str = "scalar") -> list[tuple[str, str, str, str]]:
+    found: list[tuple[str, str, str, str]] = []
+    for m in _PY_SCRIPT_RE.finditer(text):
+        found.append((m.group(1), "", _subcmd_after(text, m.end()), seq_kind))
+    for m in _PY_MOD_RE.finditer(text):
+        found.append(("", m.group(1), "", seq_kind))
+    return found
+
+
+def _dedup_cmd_refs(
+    found: list[tuple[str, str, str, str]],
+) -> list[tuple[str, str, str, str]]:
+    dedup: dict[tuple[str, str], tuple[str, str]] = {}
+    for s_ref, m_ref, sub, seq_kind in found:
+        key = (s_ref, m_ref)
+        if key not in dedup:
+            dedup[key] = (sub, seq_kind)
+            continue
+        prev_sub, prev_kind = dedup[key]
+        best_sub = prev_sub or sub
+        best_kind = (
+            seq_kind
+            if _SEQ_KIND_PRIORITY.get(seq_kind, 0) > _SEQ_KIND_PRIORITY.get(prev_kind, 0)
+            else prev_kind
+        )
+        dedup[key] = (best_sub, best_kind)
+    return [(s_ref, m_ref, sub, sk) for (s_ref, m_ref), (sub, sk) in dedup.items()]
+
+
+def _is_bare_py_token(tok: str) -> bool:
+    return bool(tok and "/" not in tok and "\\" not in tok and _PY_SCRIPT_RE.fullmatch(tok))
+
+
+def _is_path_seg_token(tok: str) -> bool:
+    return bool(tok and not tok.startswith("-") and not tok.endswith(".py") and _PATH_SEG_RE.match(tok))
+
+
+def _join_helper_path_refs(
+    call: ast.Call, constants: dict[str, str]
+) -> list[tuple[str, str, str, str]]:
+    found: list[tuple[str, str, str, str]] = []
+    segs: list[str] = []
+    for arg in call.args:
+        toks = _extract_str_tokens(arg, constants)
+        tok = toks[0].strip() if len(toks) == 1 else ""
+        if segs and _is_bare_py_token(tok):
+            prefix = "/".join(s.rstrip("/") for s in segs if s.rstrip("/"))
+            if prefix:
+                found.append((f"{prefix}/{tok}", "", "", "scalar"))
+            segs.clear()
+        elif _is_path_seg_token(tok):
+            segs.append(tok)
+        else:
+            segs.clear()
+    return found
+
+
+def _seq_ref_tag(
+    expr: ast.List | ast.Tuple | ast.Set,
+    ref_elts: int,
+    combined: list[tuple[str, str, str, str]],
+    seq_hits: list[tuple[str, str, str, str]],
+) -> str:
+    distinct_keys = {(s, m) for s, m, _, _ in combined}
+    if ref_elts >= 2 or len(distinct_keys) >= 2:
+        return "multi"
+    has_mod_flag = any(m for _, m, _, _ in seq_hits)
+    if len(expr.elts) == 1 and ref_elts == 1 and not has_mod_flag:
+        return "single_seq"
+    return "cmd"
+
+
+def _collect_seq_expr_refs(
+    expr: ast.List | ast.Tuple | ast.Set,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    seq_hits = (
+        [(s, m, sub, "cmd") for s, m, sub in _collect_seq_refs(expr, constants)]
+        if isinstance(expr, (ast.List, ast.Tuple))
+        else []
+    )
+    elt_hits: list[tuple[str, str, str, str]] = []
+    ref_elts = 0
+    for elt in expr.elts:
+        sub_hits = _collect_expr_cmd_refs(elt, constants, var_refs, uses_airflow)
+        if sub_hits:
+            ref_elts += 1
+            elt_hits.extend(sub_hits)
+    combined = [*seq_hits, *elt_hits]
+    if not combined:
+        return []
+    tag = _seq_ref_tag(expr, ref_elts, combined, seq_hits)
+    return [(s, m, sub, "multi" if sk == "multi" else tag) for s, m, sub, sk in combined]
+
+
+def _collect_comp_expr_refs(
+    expr: ast.ListComp | ast.SetComp | ast.GeneratorExp,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    found = _collect_expr_cmd_refs(expr.elt, constants, var_refs, uses_airflow)
+    for comp in expr.generators:
+        found.extend(_collect_expr_cmd_refs(comp.iter, constants, var_refs, uses_airflow))
+    if not found:
+        return []
+    distinct_keys = {(s, m) for s, m, _, _ in found}
+    tag = "multi" if len(distinct_keys) >= 2 else "single_seq"
+    return [(s, m, sub, "multi" if sk == "multi" else tag) for s, m, sub, sk in found]
+
+
+def _collect_call_expr_refs(
+    expr: ast.Call,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+    is_root: bool,
+) -> list[tuple[str, str, str, str]]:
+    if not is_root and _is_operator_call_node(expr, uses_airflow):
+        return []
+    found: list[tuple[str, str, str, str]] = []
+    if not is_root:
+        val = _eval_path_expr(expr, constants)
+        if val is not None:
+            hits = _regex_cmd_refs(val)
+            if hits:
+                return hits
+        found.extend(_join_helper_path_refs(expr, constants))
+    if isinstance(expr.func, ast.Attribute):
+        found.extend(_collect_expr_cmd_refs(expr.func.value, constants, var_refs, uses_airflow))
+    for arg in expr.args:
+        found.extend(_collect_expr_cmd_refs(arg, constants, var_refs, uses_airflow))
+    for kw in expr.keywords:
         if kw.arg in _MODULE_KWARGS:
             toks = _extract_str_tokens(kw.value, constants)
             if len(toks) == 1 and _DOTTED_MOD_RE.match(toks[0].strip()):
-                found.append(("", toks[0].strip(), ""))
-    for expr in exprs:
-        if isinstance(expr, (ast.List, ast.Tuple)):
-            found.extend(_collect_seq_refs(expr, constants))
+                found.append(("", toks[0].strip(), "", "scalar"))
+        found.extend(_collect_expr_cmd_refs(kw.value, constants, var_refs, uses_airflow))
+    return found
+
+
+def _collect_binop_cmd_refs(
+    expr: ast.BinOp,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    if isinstance(expr.op, ast.Mod):
+        return _collect_expr_cmd_refs(expr.left, constants, var_refs, uses_airflow)
+    if isinstance(expr.op, (ast.Div, ast.Add)):
         for text in _extract_str_tokens(expr, constants):
-            for m in _PY_SCRIPT_RE.finditer(text):
-                found.append((m.group(1), "", _subcmd_after(text, m.end())))
-            for m in _PY_MOD_RE.finditer(text):
-                found.append(("", m.group(1), ""))
-    dedup: dict[tuple[str, str], str] = {}
-    for s_ref, m_ref, sub in found:
-        key = (s_ref, m_ref)
-        if key not in dedup or (sub and not dedup[key]):
-            dedup[key] = sub
-    return [(s_ref, m_ref, sub) for (s_ref, m_ref), sub in dedup.items()]
+            if hits := _regex_cmd_refs(text):
+                return hits
+        return [
+            *_collect_expr_cmd_refs(expr.left, constants, var_refs, uses_airflow),
+            *_collect_expr_cmd_refs(expr.right, constants, var_refs, uses_airflow),
+        ]
+    return []
+
+
+def _collect_joined_cmd_refs(
+    expr: ast.JoinedStr,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    found = _regex_cmd_refs(_joined_str_token(expr, constants))
+    for val_node in expr.values:
+        if isinstance(val_node, ast.FormattedValue):
+            found.extend(_collect_expr_cmd_refs(val_node.value, constants, var_refs, uses_airflow))
+    return found
+
+
+def _collect_container_cmd_refs(
+    expr: ast.AST,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return _collect_seq_expr_refs(expr, constants, var_refs, uses_airflow)
+    if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return _collect_comp_expr_refs(expr, constants, var_refs, uses_airflow)
+    if isinstance(expr, ast.Dict):
+        return [ref for v in expr.values for ref in _collect_expr_cmd_refs(v, constants, var_refs, uses_airflow)]
+    if isinstance(expr, ast.IfExp):
+        return [
+            *_collect_expr_cmd_refs(expr.body, constants, var_refs, uses_airflow),
+            *_collect_expr_cmd_refs(expr.orelse, constants, var_refs, uses_airflow),
+        ]
+    return []
+
+
+def _collect_expr_cmd_refs(
+    expr: ast.AST,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]],
+    uses_airflow: bool,
+) -> list[tuple[str, str, str, str]]:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return _regex_cmd_refs(expr.value)
+    if isinstance(expr, ast.Name):
+        return _regex_cmd_refs(constants[expr.id]) if expr.id in constants else list(var_refs.get(expr.id, ()))
+    if isinstance(expr, ast.JoinedStr):
+        return _collect_joined_cmd_refs(expr, constants, var_refs, uses_airflow)
+    if isinstance(expr, ast.BinOp):
+        return _collect_binop_cmd_refs(expr, constants, var_refs, uses_airflow)
+    if isinstance(expr, ast.Call):
+        return _collect_call_expr_refs(expr, constants, var_refs, uses_airflow, is_root=False)
+    return _collect_container_cmd_refs(expr, constants, var_refs, uses_airflow)
+
+
+def _extract_cmd_refs(
+    node: ast.Call,
+    constants: dict[str, str],
+    var_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
+    uses_airflow: bool = False,
+) -> list[tuple[str, str, str, str]]:
+    found = _collect_call_expr_refs(node, constants, var_refs or {}, uses_airflow, is_root=True)
+    return _dedup_cmd_refs(found)
+
+
+def _extract_module_cmd_refs(
+    tree: ast.Module, constants: dict[str, str], uses_airflow: bool
+) -> dict[str, list[tuple[str, str, str, str]]]:
+    if not uses_airflow:
+        return {}
+    var_refs: dict[str, list[tuple[str, str, str, str]]] = {}
+    for stmt in tree.body:
+        target: ast.AST | None = None
+        value: ast.AST | None = None
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            target, value = stmt.target, stmt.value
+        if not isinstance(target, ast.Name) or value is None:
+            continue
+        if isinstance(value, ast.Call) and _is_operator_call_node(value, True):
+            continue
+        refs = _dedup_cmd_refs(_collect_expr_cmd_refs(value, constants, var_refs, True))
+        if refs:
+            var_refs[target.id] = refs
+    return var_refs
 
 
 def _kw_arg(call: ast.Call, name: str) -> ast.expr | None:
@@ -1049,16 +1295,21 @@ class _BodyScanner(ast.NodeVisitor):
         initial_var_classes: dict[str, str] | None = None,
         uses_airflow: bool = False,
         skip_nested_funcs: set[int] | None = None,
+        initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
     ) -> None:
         self.constants = dict(constants)
         self.sections = sections
         self.calls: list[CallSite] = []
         self.artifacts: list[ArtifactRef] = []
         self.var_classes: dict[str, str] = dict(initial_var_classes or {})
+        self.var_cmd_refs: dict[str, list[tuple[str, str, str, str]]] = dict(
+            initial_cmd_refs or {}
+        )
         self.pool_vars: dict[str, str] = {}
         self.uses_airflow = uses_airflow
         self._skip_nested_funcs: set[int] = set(skip_nested_funcs or ())
         self._skip_calls: set[int] = set()
+        self._cmd_ref_claimed: set[int] = set()
         self._parallel_tags: dict[int, str] = {}
 
     def _visit_nested_def(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -1071,6 +1322,7 @@ class _BodyScanner(ast.NodeVisitor):
             initial_var_classes=merged_vars,
             uses_airflow=self.uses_airflow,
             skip_nested_funcs=self._skip_nested_funcs,
+            initial_cmd_refs=self.var_cmd_refs,
         )
         for stmt in node.body:
             child.visit(stmt)
@@ -1089,6 +1341,20 @@ class _BodyScanner(ast.NodeVisitor):
     def _section(self, line: int) -> str:
         return self.sections.get(line, "")
 
+    def _record_cmd_ref_binding(self, name: str, value: ast.AST) -> None:
+        if not self.uses_airflow:
+            return
+        if isinstance(value, ast.Call) and _is_operator_call_node(value, True):
+            return
+        refs = _dedup_cmd_refs(_collect_expr_cmd_refs(value, self.constants, self.var_cmd_refs, True))
+        if not refs:
+            return
+        self.var_cmd_refs[name] = refs
+        if isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.ListComp, ast.SetComp)):
+            for sub in ast.walk(value):
+                if isinstance(sub, ast.Call) and not _is_operator_call_node(sub, True):
+                    self._cmd_ref_claimed.add(id(sub))
+
     def _record_binding(self, target: ast.AST, value: ast.AST | None, ann: ast.AST | None) -> None:
         if not isinstance(target, ast.Name):
             return
@@ -1096,6 +1362,7 @@ class _BodyScanner(ast.NodeVisitor):
             path_val = _eval_path_expr(value, self.constants)
             if path_val is not None:
                 self.constants[target.id] = path_val
+            self._record_cmd_ref_binding(target.id, value)
             if isinstance(value, ast.Call):
                 chain = _root_call_chain(value)
                 if chain:
@@ -1151,6 +1418,8 @@ class _BodyScanner(ast.NodeVisitor):
         dynamic_reason: str = "",
         args_text_override: str | None = None,
         is_operator_call: bool = False,
+        col: int = 0,
+        is_callable_ref: bool = False,
     ) -> None:
         chain = _attr_chain(target_expr)
         callee_expr = ".".join(chain) if chain else _safe_unparse(target_expr)
@@ -1174,6 +1443,8 @@ class _BodyScanner(ast.NodeVisitor):
                 is_dynamic=is_dynamic,
                 dynamic_reason=dynamic_reason,
                 is_operator_call=is_operator_call,
+                col=col,
+                is_callable_ref=is_callable_ref,
             )
         )
 
@@ -1183,10 +1454,19 @@ class _BodyScanner(ast.NodeVisitor):
         line: int,
         op_args: list[ast.expr] | None = None,
         op_kwargs: list[ast.keyword] | None = None,
+        col: int = 0,
+        is_callable_ref: bool = False,
     ) -> None:
         if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
             for elt in expr.elts:
-                self._emit_callable_expr(elt, line, op_args=op_args, op_kwargs=op_kwargs)
+                self._emit_callable_expr(
+                    elt,
+                    line,
+                    op_args=op_args,
+                    op_kwargs=op_kwargs,
+                    col=col,
+                    is_callable_ref=is_callable_ref,
+                )
             return
         if (
             isinstance(expr, ast.Call)
@@ -1197,12 +1477,28 @@ class _BodyScanner(ast.NodeVisitor):
             self._skip_calls.add(id(expr))
             merged_args = [*expr.args[1:], *(op_args or ())]
             merged_kws = [*expr.keywords, *(op_kwargs or ())]
-            self._emit_call(expr.args[0], merged_args, merged_kws, line)
+            self._emit_call(
+                expr.args[0],
+                merged_args,
+                merged_kws,
+                line,
+                col=col,
+                is_callable_ref=is_callable_ref,
+            )
             return
         if _attr_chain(expr):
-            self._emit_call(expr, list(op_args or ()), list(op_kwargs or ()), line)
+            self._emit_call(
+                expr,
+                list(op_args or ()),
+                list(op_kwargs or ()),
+                line,
+                col=col,
+                is_callable_ref=is_callable_ref,
+            )
 
-    def _emit_operator_callable_kwargs(self, node: ast.Call) -> None:
+    def _extract_op_args_kwargs(
+        self, node: ast.Call
+    ) -> tuple[list[ast.expr], list[ast.keyword]]:
         op_args_node = _kw_arg(node, "op_args")
         op_kwargs_node = _kw_arg(node, "op_kwargs")
         op_args = list(op_args_node.elts) if isinstance(op_args_node, (ast.List, ast.Tuple)) else []
@@ -1211,13 +1507,38 @@ class _BodyScanner(ast.NodeVisitor):
             for k, v in zip(op_kwargs_node.keys, op_kwargs_node.values, strict=True):
                 if isinstance(k, ast.Constant) and isinstance(k.value, str):
                     op_kwargs.append(ast.keyword(arg=k.value, value=v))
+        return op_args, op_kwargs
+
+    def _emit_operator_callable_kwargs(self, node: ast.Call) -> None:
+        op_args, op_kwargs = self._extract_op_args_kwargs(node)
+        is_op = self._is_operator_invocation(node, _attr_chain(node.func))
         for kw in node.keywords:
-            if kw.arg not in _CALLABLE_KWARGS:
-                continue
-            if kw.arg == "python_callable":
-                self._emit_callable_expr(kw.value, node.lineno, op_args=op_args, op_kwargs=op_kwargs)
-            else:
-                self._emit_callable_expr(kw.value, node.lineno)
+            if kw.arg in _CALLABLE_KWARGS:
+                if kw.arg == "python_callable":
+                    self._emit_callable_expr(
+                        kw.value, node.lineno, op_args=op_args, op_kwargs=op_kwargs, col=node.col_offset
+                    )
+                else:
+                    self._emit_callable_expr(kw.value, node.lineno, col=node.col_offset)
+            elif is_op and kw.arg and kw.arg not in _NON_CALLABLE_OP_KWARGS:
+                if (
+                    isinstance(kw.value, ast.Call)
+                    and _attr_chain(kw.value.func) in {("partial",), ("functools", "partial")}
+                    and kw.value.args
+                    and _attr_chain(kw.value.args[0])
+                ):
+                    self._emit_callable_expr(
+                        kw.value,
+                        node.lineno,
+                        op_args=op_args,
+                        op_kwargs=op_kwargs,
+                        col=node.col_offset,
+                        is_callable_ref=True,
+                    )
+                elif _attr_chain(kw.value):
+                    self._emit_call(
+                        kw.value, [], [], node.lineno, col=node.col_offset, is_callable_ref=True
+                    )
 
     def _handle_taskflow_wrapper(
         self, node: ast.Call, is_parallel: bool, p_kind: str
@@ -1388,17 +1709,34 @@ class _BodyScanner(ast.NodeVisitor):
                 is_operator_call=self._is_operator_invocation(node, chain),
             )
 
+    def _claim_nested_cmd_calls(self, node: ast.Call) -> None:
+        for root in (*node.args, *(kw.value for kw in node.keywords)):
+            for sub in ast.walk(root):
+                if isinstance(sub, ast.Call) and not _is_operator_call_node(sub, self.uses_airflow):
+                    self._cmd_ref_claimed.add(id(sub))
+
+    def _should_scan_cmd_refs(self, node: ast.Call, chain: tuple[str, ...]) -> bool:
+        if id(node) in self._cmd_ref_claimed:
+            return False
+        is_op = self._is_operator_invocation(node, chain)
+        if not (is_op or (self.uses_airflow and chain)):
+            return False
+        if chain and chain[-1] in _DEP_WIRING_CALLS:
+            return False
+        return is_op or not _contains_operator_call(node, self.uses_airflow)
+
     def _emit_cmd_refs(self, node: ast.Call, chain: tuple[str, ...]) -> None:
-        if not (self._is_operator_invocation(node, chain) or (self.uses_airflow and chain)):
+        if not self._should_scan_cmd_refs(node, chain):
             return
-        cmd_refs = _extract_cmd_refs(node, self.constants)
+        cmd_refs = _extract_cmd_refs(node, self.constants, self.var_cmd_refs, self.uses_airflow)
         if not cmd_refs:
             return
+        self._claim_nested_cmd_calls(node)
         arg_nodes: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
         args_text = _format_arg_list(node.args, node.keywords)
         arg_names = _collect_load_names(arg_nodes)
         sec = self._section(node.lineno)
-        for s_ref, m_ref, subcmd in cmd_refs:
+        for s_ref, m_ref, subcmd, seq_kind in cmd_refs:
             self.calls.append(
                 CallSite(
                     callee_expr=s_ref or m_ref,
@@ -1411,6 +1749,8 @@ class _BodyScanner(ast.NodeVisitor):
                     script_ref=s_ref,
                     module_ref=m_ref,
                     subcommand=subcmd,
+                    col=node.col_offset,
+                    seq_kind=seq_kind,
                 )
             )
 
@@ -1440,6 +1780,7 @@ def _scan_stmts(
     initial_var_classes: dict[str, str] | None = None,
     uses_airflow: bool = False,
     skip_nested_funcs: set[int] | None = None,
+    initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
 ) -> _BodyScanner:
     scanner = _BodyScanner(
         constants,
@@ -1447,18 +1788,89 @@ def _scan_stmts(
         initial_var_classes=initial_var_classes,
         uses_airflow=uses_airflow,
         skip_nested_funcs=skip_nested_funcs,
+        initial_cmd_refs=initial_cmd_refs,
     )
     for stmt in stmts:
         scanner.visit(stmt)
     return scanner
 
 
-def _first_str_arg(call: ast.Call, kw_name: str = "path") -> str:
-    if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
-        return call.args[0].value
+def _str_template_literal(expr: ast.AST) -> str:
+    if (
+        isinstance(expr, ast.BinOp)
+        and isinstance(expr.op, ast.Mod)
+        and isinstance(expr.left, ast.Constant)
+        and isinstance(expr.left.value, str)
+    ):
+        return expr.left.value
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "format"
+        and isinstance(expr.func.value, ast.Constant)
+        and isinstance(expr.func.value.value, str)
+    ):
+        return expr.func.value.value
+    return ""
+
+
+def _is_str_like_expr(expr: ast.AST, constants: dict[str, str] | None = None) -> bool:
+    if (isinstance(expr, ast.Constant) and isinstance(expr.value, str)) or isinstance(
+        expr, ast.JoinedStr
+    ):
+        return True
+    if isinstance(expr, ast.Name) and constants and expr.id in constants:
+        return True
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return _is_str_like_expr(expr.left, constants) or _is_str_like_expr(expr.right, constants)
+    return bool(_str_template_literal(expr))
+
+
+def _render_joined_str(expr: ast.JoinedStr, constants: dict[str, str] | None = None) -> str:
+    parts: list[str] = []
+    for part in expr.values:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            parts.append(part.value)
+        elif isinstance(part, ast.FormattedValue):
+            if isinstance(part.value, ast.Constant):
+                parts.append(str(part.value.value))
+            elif constants and (resolved := _eval_path_expr(part.value, constants)) is not None:
+                parts.append(resolved)
+            else:
+                parts.append(f"{{{_safe_unparse(part.value) or '…'}}}")
+    return "".join(parts)
+
+
+def _render_add_str(expr: ast.BinOp, constants: dict[str, str] | None = None) -> str:
+    if not (_is_str_like_expr(expr.left, constants) or _is_str_like_expr(expr.right, constants)):
+        return ""
+    left = _render_str_expr(expr.left, constants) or f"{{{_safe_unparse(expr.left) or '…'}}}"
+    right = _render_str_expr(expr.right, constants) or f"{{{_safe_unparse(expr.right) or '…'}}}"
+    return left + right
+
+
+def _render_str_expr(expr: ast.AST | None, constants: dict[str, str] | None = None) -> str:
+    if expr is None:
+        return ""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.Name):
+        return constants.get(expr.id, "") if constants else ""
+    if isinstance(expr, ast.JoinedStr):
+        return _render_joined_str(expr, constants)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return _render_add_str(expr, constants)
+    return _str_template_literal(expr)
+
+
+def _first_str_arg(
+    call: ast.Call, kw_name: str = "path", constants: dict[str, str] | None = None
+) -> str:
     kw = _kw_arg(call, kw_name)
-    if isinstance(kw, ast.Constant) and isinstance(kw.value, str):
-        return kw.value
+    if kw is not None:
+        return _render_str_expr(kw, constants)
+    if call.args:
+        return _render_str_expr(call.args[0], constants)
     return ""
 
 
@@ -1476,7 +1888,9 @@ def _extract_route_methods(call: ast.Call) -> str:
 
 
 def _extract_entrypoint_meta(
-    decorators: list[ast.expr], uses_airflow: bool = False
+    decorators: list[ast.expr],
+    uses_airflow: bool = False,
+    constants: dict[str, str] | None = None,
 ) -> tuple[bool, str, str]:
     """Return `(is_cli_or_api, trigger, route_label)` from a function's decorators."""
     for dec in decorators:
@@ -1486,20 +1900,20 @@ def _extract_entrypoint_meta(
             continue
         name = chain[-1]
         if name in _HTTP_DECORATORS:
-            path = _first_str_arg(call_node) if call_node else ""
+            path = _first_str_arg(call_node, constants=constants) if call_node else ""
             lbl = f"{name.upper()} {path}".strip() if path else name.upper()
             return True, "api", lbl
         if name in _ROUTE_DECORATORS:
-            path = _first_str_arg(call_node) if call_node else ""
+            path = _first_str_arg(call_node, constants=constants) if call_node else ""
             verb = _extract_route_methods(call_node) if call_node else "ROUTE"
             lbl = f"{verb} {path}".strip() if path else verb
             return True, "api", lbl
         if name in _CLI_DECORATORS:
-            cmd = _first_str_arg(call_node, "name") if call_node else ""
+            cmd = _first_str_arg(call_node, "name", constants=constants) if call_node else ""
             lbl = f"CLI {cmd}" if cmd else ""
             return True, "cli", lbl
         if name in _LIFECYCLE_DECORATORS:
-            evt = _first_str_arg(call_node, "event_type") if call_node else ""
+            evt = _first_str_arg(call_node, "event_type", constants=constants) if call_node else ""
             lbl = f"EVENT {evt}" if evt else "EVENT"
             return True, "lifecycle", lbl
         if name == "dag" and (
@@ -1507,13 +1921,17 @@ def _extract_entrypoint_meta(
             or "airflow" in chain
             or (call_node is not None and any(k.arg in _AIRFLOW_DAG_KWARGS for k in call_node.keywords))
         ):
-            dag_id = _first_str_arg(call_node, "dag_id") if call_node else ""
+            dag_id = _first_str_arg(call_node, "dag_id", constants=constants) if call_node else ""
             lbl = f"DAG {dag_id}" if dag_id else ""
             return True, "dag", lbl
     return False, "", ""
 
 
-def _task_decorator_info(decorators: list[ast.expr], uses_airflow: bool) -> tuple[str, str]:
+def _task_decorator_info(
+    decorators: list[ast.expr],
+    uses_airflow: bool,
+    constants: dict[str, str] | None = None,
+) -> tuple[str, str]:
     """Return `(airflow_role, explicit_id)` for Airflow `@task` / `@task_group` decorators."""
     for dec in decorators:
         call_node = dec if isinstance(dec, ast.Call) else None
@@ -1523,7 +1941,7 @@ def _task_decorator_info(decorators: list[ast.expr], uses_airflow: bool) -> tupl
         if chain[-1] == "task_group" and (
             uses_airflow or "airflow" in chain or call_node is not None
         ):
-            gid = _first_str_arg(call_node, "group_id") if call_node else ""
+            gid = _first_str_arg(call_node, "group_id", constants=constants) if call_node else ""
             return "task_group", gid
         is_task = chain[-1] == "task" or (
             len(chain) >= 2 and chain[-2] == "task" and chain[-1] in _TASK_DECORATOR_FLAVORS
@@ -1536,7 +1954,7 @@ def _task_decorator_info(decorators: list[ast.expr], uses_airflow: bool) -> tupl
                 and any(k.arg in {"task_id", "multiple_outputs", "retries"} for k in call_node.keywords)
             )
         ):
-            tid = _first_str_arg(call_node, "task_id") if call_node else ""
+            tid = _first_str_arg(call_node, "task_id", constants=constants) if call_node else ""
             return "task", tid
     return "", ""
 
@@ -1558,11 +1976,13 @@ def _iter_scope_calls(stmts: list[ast.stmt]) -> list[ast.Call]:
     return calls
 
 
-def _has_dag_instantiation(stmts: list[ast.stmt]) -> tuple[bool, str]:
+def _has_dag_instantiation(
+    stmts: list[ast.stmt], constants: dict[str, str] | None = None
+) -> tuple[bool, str]:
     """Return `(True, dag_id)` when `stmts` instantiates an Airflow `DAG(...)`."""
     for call in _iter_scope_calls(stmts):
         if _attr_chain(call.func)[-1:] == ("DAG",):
-            return True, _first_str_arg(call, "dag_id")
+            return True, _first_str_arg(call, "dag_id", constants=constants)
     return False, ""
 
 
@@ -1604,6 +2024,7 @@ def _build_func_def(
     uses_airflow: bool = False,
     qualname_prefix: str = "",
     enclosing_func: str = "",
+    initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
 ) -> tuple[FuncDef, list[FuncDef]]:
     params, param_text = _extract_params(node.args)
     ret = _safe_unparse(node.returns)
@@ -1617,9 +2038,11 @@ def _build_func_def(
     doc = (ast.get_docstring(node) or "").strip().split("\n\n")[0].strip()
     decs = [_safe_unparse(d) for d in node.decorator_list]
     is_cli_or_api, trigger, route_label = _extract_entrypoint_meta(
-        node.decorator_list, uses_airflow=uses_airflow
+        node.decorator_list, uses_airflow=uses_airflow, constants=constants
     )
-    airflow_role, airflow_id = _task_decorator_info(node.decorator_list, uses_airflow)
+    airflow_role, airflow_id = _task_decorator_info(
+        node.decorator_list, uses_airflow, constants=constants
+    )
     if trigger == "dag":
         airflow_role = "dag"
         if not route_label:
@@ -1627,7 +2050,7 @@ def _build_func_def(
         airflow_id = route_label.removeprefix("DAG ").strip() or node.name
 
     dag_inst_ok, dag_inst_id = (
-        _has_dag_instantiation(list(node.body))
+        _has_dag_instantiation(list(node.body), constants=constants)
         if (uses_airflow and class_name is None and not is_cli_or_api and not airflow_role)
         else (False, "")
     )
@@ -1637,8 +2060,10 @@ def _build_func_def(
     nested_out: list[FuncDef] = []
     skip_nested: set[int] = set()
     for child in _direct_nested_defs(list(node.body)):
-        c_ep, _, _ = _extract_entrypoint_meta(child.decorator_list, uses_airflow=uses_airflow)
-        c_role, _ = _task_decorator_info(child.decorator_list, uses_airflow)
+        c_ep, _, _ = _extract_entrypoint_meta(
+            child.decorator_list, uses_airflow=uses_airflow, constants=constants
+        )
+        c_role, _ = _task_decorator_info(child.decorator_list, uses_airflow, constants=constants)
         if c_ep or (allow_nested_tasks and c_role in {"task", "task_group"}):
             skip_nested.add(id(child))
             c_fn, c_sub = _build_func_def(
@@ -1652,6 +2077,7 @@ def _build_func_def(
                 uses_airflow=uses_airflow,
                 qualname_prefix=qualname,
                 enclosing_func=qualname,
+                initial_cmd_refs=initial_cmd_refs,
             )
             nested_out.append(c_fn)
             nested_out.extend(c_sub)
@@ -1664,6 +2090,7 @@ def _build_func_def(
         initial_var_classes=init_vars,
         uses_airflow=uses_airflow,
         skip_nested_funcs=skip_nested,
+        initial_cmd_refs=initial_cmd_refs,
     )
     if dag_inst_ok and (
         any(c.is_operator_call for c in scanner.calls)
@@ -1716,6 +2143,7 @@ def _build_block_ep(
     end_line: int | None = None,
     initial_var_classes: dict[str, str] | None = None,
     uses_airflow: bool = False,
+    initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
 ) -> EntrypointBlock:
     scanner = _scan_stmts(
         stmts,
@@ -1723,6 +2151,7 @@ def _build_block_ep(
         sections,
         initial_var_classes=initial_var_classes,
         uses_airflow=uses_airflow,
+        initial_cmd_refs=initial_cmd_refs,
     )
     start_ln = line if line is not None else stmts[0].lineno
     end_ln = end_line if end_line is not None else max(s.end_lineno or s.lineno for s in stmts)
@@ -1758,6 +2187,7 @@ def _collect_body_items(
     is_init: bool = False,
     file_var_classes: dict[str, str] | None = None,
     uses_airflow: bool = False,
+    initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
 ) -> tuple[list[FuncDef], list[EntrypointBlock], list[ast.stmt]]:
     functions: list[FuncDef] = []
     entrypoints: list[EntrypointBlock] = []
@@ -1774,6 +2204,7 @@ def _collect_body_items(
                 is_init=is_init,
                 file_var_classes=file_var_classes,
                 uses_airflow=uses_airflow,
+                initial_cmd_refs=initial_cmd_refs,
             )
             functions.append(fn)
             functions.extend(nested)
@@ -1789,6 +2220,7 @@ def _collect_body_items(
                         is_init=is_init,
                         file_var_classes=file_var_classes,
                         uses_airflow=uses_airflow,
+                        initial_cmd_refs=initial_cmd_refs,
                     )
                     functions.append(fn)
                     functions.extend(nested)
@@ -1805,6 +2237,7 @@ def _collect_body_items(
                     end_line=stmt.end_lineno or stmt.lineno,
                     initial_var_classes=file_var_classes,
                     uses_airflow=uses_airflow,
+                    initial_cmd_refs=initial_cmd_refs,
                 )
             )
         elif not isinstance(stmt, (ast.Import, ast.ImportFrom)) and not _is_module_docstring(
@@ -1845,6 +2278,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
     all_imports = _collect_all_import_roots(tree)
     uses_airflow = _uses_airflow(all_imports)
     constants = _extract_constants(tree)
+    module_cmd_refs = _extract_module_cmd_refs(tree, constants, uses_airflow)
     file_var_classes = _extract_module_var_classes(tree)
     class_bases, class_attr_classes = _extract_class_metadata(tree)
     functions, entrypoints, top_stmts = _collect_body_items(
@@ -1856,6 +2290,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         is_init=is_init,
         file_var_classes=file_var_classes,
         uses_airflow=uses_airflow,
+        initial_cmd_refs=module_cmd_refs,
     )
 
     script_candidate: EntrypointBlock | None = None
@@ -1870,6 +2305,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
                 ordered_sections=ordered_sections,
                 initial_var_classes=file_var_classes,
                 uses_airflow=uses_airflow,
+                initial_cmd_refs=module_cmd_refs,
             )
         )
     elif (
@@ -1877,7 +2313,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         and not is_notebook
         and not any(fn.trigger == "dag" for fn in functions)
         and top_stmts
-        and (dag_info := _has_dag_instantiation(top_stmts))[0]
+        and (dag_info := _has_dag_instantiation(top_stmts, constants=constants))[0]
     ):
         entrypoints.append(
             _build_block_ep(
@@ -1889,6 +2325,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
                 ordered_sections=ordered_sections or None,
                 initial_var_classes=file_var_classes,
                 uses_airflow=True,
+                initial_cmd_refs=module_cmd_refs,
             )
         )
     elif (
@@ -1905,6 +2342,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
             sections,
             initial_var_classes=file_var_classes,
             uses_airflow=uses_airflow,
+            initial_cmd_refs=module_cmd_refs,
         )
         if cand.calls or cand.artifacts:
             script_candidate = cand
