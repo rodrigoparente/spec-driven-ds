@@ -8,7 +8,7 @@ Themes: ``paper`` (default), ``swiss``, and ``forest``, with optional custom
 Usage:
   uv run --no-sync python .claude/skills/presentation/scripts/deck.py \
     docs/presentations/json/<name>.json [out.pptx]
-Requires `python-pptx` (installed via `uv sync --extra docs`).
+Requires `python-pptx` (installed via `uv sync --group docs`).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ try:
 except ImportError:
     if __name__ == "__main__":
         sys.exit(
-            "python-pptx is not installed. Run `uv sync --extra docs` first, then run "
+            "python-pptx is not installed. Run `uv sync --group docs` first, then run "
             "`uv run --no-sync python .claude/skills/presentation/scripts/deck.py ...`."
         )
     raise

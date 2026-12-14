@@ -2,7 +2,7 @@
 """Convert a Markdown report to a Word (.docx) document using Pandoc.
 
 Usage: uv run --no-sync python .claude/skills/report/scripts/to_docx.py docs/reports/<NN-name>.md
-Requires `pypandoc-binary` (installed via `uv sync --extra docs`).
+Requires `pypandoc-binary` (installed via `uv sync --group docs`).
 """
 
 import sys
@@ -14,7 +14,7 @@ def main(paths: list[str]) -> None:
         import pypandoc
     except ImportError:
         sys.exit(
-            "pypandoc-binary is not installed. Run `uv sync --extra docs` first, then run "
+            "pypandoc-binary is not installed. Run `uv sync --group docs` first, then run "
             "`uv run --no-sync python .claude/skills/report/scripts/to_docx.py ...`."
         )
 

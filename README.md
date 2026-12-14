@@ -40,10 +40,10 @@ $$
    uv sync
    ```
 
-   Optional — include `--extra docs` for `python-pptx` and `pypandoc-binary` (reports/decks). *Note: `uv add <pkg>` re-syncs default deps, so re-run this afterward if needed:*
+   Optional — include `--group docs` for `python-pptx` and `pypandoc-binary` (reports/decks). *Note: `uv add <pkg>` re-syncs default deps, so re-run this afterward if needed:*
 
    ```bash
-   uv sync --extra docs
+   uv sync --group docs
    ```
 
 3. Activate the `nbstripout` Git filter:
@@ -109,11 +109,11 @@ Approval (`draft` → `approved`) happens once; later spec changes are proposed 
 
 ### Optional Add-On Skills
 
-| Skill | Purpose | Deliverable | Dependency Extra |
+| Skill | Purpose | Deliverable | Dependency Group |
 |---|---|---|---|
 | `research` | Literature, method, or tool deep-dive brief | `docs/research/<NN-name>.md` | — |
-| `report` | Verified summary report from executed runs (`.docx` on request) | `docs/reports/<NN-name>.md` | `--extra docs` (`.docx` only) |
-| `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--extra docs` |
+| `report` | Verified summary report from executed runs (`.docx` on request) | `docs/reports/<NN-name>.md` | `--group docs` (`.docx` only) |
+| `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` |
 | `code-graph` | Read-only interactive AST graph of entrypoints, functions, params, calls, parallel work & step flows | `docs/code-graph/<name>.html` & `.mmd` | — |
 
 ### CRISP-ML(Q) Playbook

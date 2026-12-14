@@ -23,7 +23,7 @@ Write a focused, scannable, verified report from observed outputs in `docs/repor
 
 3. **Verify every claim.** Tie every number, lift, and comparison to a source read this turn (e.g., a `nb_summary.py` cell, `data/` log, or chart) and remove anything unsupported.
 
-4. **Optional `.docx` export** (only if requested; needs `uv sync --extra docs`): `uv run --no-sync python .claude/skills/report/scripts/to_docx.py docs/reports/<NN-name>.md`. Markdown stays the source of truth.
+4. **Optional `.docx` export** (only if requested; needs `uv sync --group docs`): `uv run --no-sync python .claude/skills/report/scripts/to_docx.py docs/reports/<NN-name>.md`. Markdown stays the source of truth.
 
 ## Handoff
 
