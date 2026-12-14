@@ -27,24 +27,48 @@ $$
 
 - **macOS / Linux / WSL:** `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`)
 
+1. Click **Use this template → Create a new repository** on GitHub, then clone your new repo:
+
+   ```bash
+   git clone <your-new-repo-url> my-ds-project
+   cd my-ds-project
+   ```
+
+2. Install base workspace tooling (JupyterLab, Jupytext, nbstripout, Ruff, Pytest):
+
+   ```bash
+   uv sync
+   ```
+
+   Optional — include `--extra docs` for `python-pptx` and `pypandoc-binary` (reports/decks). *Note: `uv add <pkg>` re-syncs default deps, so re-run this afterward if needed:*
+
+   ```bash
+   uv sync --extra docs
+   ```
+
+3. Activate the `nbstripout` Git filter:
+
+   ```bash
+   uv run nbstripout --install
+   ```
+
+4. Launch JupyterLab to run notebooks interactively:
+
+   ```bash
+   uv run jupyter lab
+   ```
+
+<details>
+<summary>Prefer a local-only start without creating a GitHub repo first?</summary>
+
 ```bash
-# 1. Clone into your new project folder with a fresh Git history
-# (Or click "Use this template" on GitHub, then clone your new repo)
-git clone https://github.com/rodrigoparente/spec-driven-ds.git my-ds-project && cd my-ds-project
-rm -rf .git && git init
-
-# 2. Install base workspace tooling (JupyterLab, Jupytext, nbstripout, Ruff, Pytest)
-uv sync
-# Optional: include --extra docs if you want python-pptx & pypandoc-binary for reports/decks
-# (Note: `uv add <pkg>` re-syncs default deps, so re-run `uv sync --extra docs` afterward if needed)
-# uv sync --extra docs
-
-# 3. Activate the nbstripout Git filter
-uv run nbstripout --install
-
-# 4. Launch JupyterLab to run notebooks interactively
-uv run jupyter lab
+git clone https://github.com/rodrigoparente/spec-driven-ds.git my-ds-project
+cd my-ds-project
+rm -rf .git
+git init
 ```
+
+</details>
 
 Open the repository in **Claude Code** and ask in plain language (or invoke `/brainstorm`, `/spec`, `/code`, `/report`, `/research`, `/presentation`, `/code-graph` directly):
 - *"Let's brainstorm how to approach dataset X / problem Y"*
