@@ -594,6 +594,7 @@ def test_mermaid_determinism_and_security(
     assert 'id="subnav"' in tpl
     assert "groupConsecutiveSteps" in tpl
     assert "fileEdgeCalledNames" in tpl
+    assert "fileDisplayName" in tpl
     assert "Project Map" in tpl
     assert "Dependencies & Config" in tpl
     assert "Entrypoints" in tpl
@@ -1159,4 +1160,220 @@ def test_production_reexports_comment_sections_and_phase_unwrapping(
 
     phase_flow = flows["phase_job.__main__"]
     assert [st["title"] for st in phase_flow["stages"]] == ["load_phase", "export_phase"]
+
+
+def test_airflow_orchestrator_absorbs_step_mains_across_operators(tmp_path):
+    """Orchestrator DAG absorbs step main.py entrypoints across Python, Bash, Pod, custom & factory ops."""
+    _write(
+        tmp_path,
+        "src/extract/client.py",
+        """
+        def fetch_raw(date_str: str):
+            return {"date": date_str}
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/extract/main.py",
+        """
+        from src.extract.client import fetch_raw
+
+        def main(ds="2026-01-01"):
+            return fetch_raw(ds)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/transform/cleaner.py",
+        """
+        def clean_rows(ds: str):
+            return ds.strip()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/transform/main.py",
+        """
+        from src.transform.cleaner import clean_rows
+
+        def main():
+            return clean_rows("2026-01-01")
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/train/trainer.py",
+        """
+        def fit_model(epochs: int):
+            return epochs
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/train/main.py",
+        """
+        from src.train.trainer import fit_model
+
+        def main():
+            return fit_model(5)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/score/scorer.py",
+        """
+        def run_scoring():
+            return [1.0]
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/score/main.py",
+        """
+        from src.score.scorer import run_scoring
+
+        def main():
+            return run_scoring()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/publish/sink.py",
+        """
+        def push_metrics():
+            return True
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/publish/main.py",
+        """
+        from src.publish.sink import push_metrics
+
+        def main():
+            return push_metrics()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/main.py",
+        """
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+        from airflow.operators.python import PythonOperator
+        from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+        from src.extract.main import main as extract_main
+
+        class CustomStepOperator:
+            def __init__(self, task_id: str, script: str):
+                self.task_id = task_id
+                self.script = script
+
+        def make_publish_task(task_id: str, script: str):
+            return BashOperator(task_id=task_id, bash_command=f"python {script}")
+
+        with DAG(dag_id="prod_pipeline") as dag:
+            extract = PythonOperator(task_id="extract", python_callable=extract_main)
+            transform = BashOperator(
+                task_id="transform",
+                bash_command="python src/transform/main.py --date {{ ds }}",
+            )
+            train = KubernetesPodOperator(
+                task_id="train",
+                name="train-pod",
+                cmds=["python", "-m", "src.train.main"],
+            )
+            score = CustomStepOperator(task_id="score", script="src/score/main.py")
+            publish = make_publish_task("publish", "src/publish/main.py")
+            notify = BashOperator(task_id="notify", bash_command="echo done")
+            extract >> transform >> train >> score >> publish >> notify
+
+        if __name__ == "__main__":
+            dag.test()
+        """,
+    )
+
+    graph = model.build(["dags", "src"], root=str(tmp_path))
+    meta = model.to_payload(graph)["meta"]
+    assert meta["entrypoints"] == 1
+    assert meta["dags"] == 1
+    assert len(graph.step_flows) == 1
+    assert graph.unresolved == []
+
+    flow = graph.step_flows[0]
+    assert flow["trigger"] == "dag"
+    assert flow["file"] == "dags/main.py"
+    assert [st["title"] for st in flow["stages"]] == [
+        "extract",
+        "transform",
+        "train",
+        "score",
+        "publish",
+        "notify",
+    ]
+    assert all(st.get("operator") for st in flow["stages"])
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    assert [st.get("fileId") for st in flow["stages"][:5]] == [
+        file_id_by_path["src/extract/main.py"],
+        file_id_by_path["src/transform/main.py"],
+        file_id_by_path["src/train/main.py"],
+        file_id_by_path["src/score/main.py"],
+        file_id_by_path["src/publish/main.py"],
+    ]
+    assert "fileId" not in flow["stages"][5]
+
+    step_callees = {s.get("calleeName") for s in flow["steps"]}
+    assert {
+        "fetch_raw",
+        "clean_rows",
+        "fit_model",
+        "run_scoring",
+        "push_metrics",
+    }.issubset(step_callees)
+
+    tiers = {f["path"]: f["tier"] for f in graph.files}
+    assert {p for p, t in tiers.items() if t == 0} == {"dags/main.py"}
+    assert {p for p, t in tiers.items() if t == 1} == {
+        "src/extract/main.py",
+        "src/transform/main.py",
+        "src/train/main.py",
+        "src/score/main.py",
+        "src/publish/main.py",
+    }
+    assert {p for p, t in tiers.items() if t == 2} == {
+        "src/extract/client.py",
+        "src/transform/cleaner.py",
+        "src/train/trainer.py",
+        "src/score/scorer.py",
+        "src/publish/sink.py",
+    }
+
+    ep_files = {f["path"] for f in graph.files if f["isEntrypointFile"]}
+    assert ep_files == {"dags/main.py"}
+
+    fe_pairs = {(e["source"], e["target"]): e["callCount"] for e in graph.file_view["edges"]}
+    for step_mod in (
+        "src/extract/main.py",
+        "src/transform/main.py",
+        "src/train/main.py",
+        "src/score/main.py",
+        "src/publish/main.py",
+    ):
+        assert fe_pairs[(file_id_by_path["dags/main.py"], file_id_by_path[step_mod])] > 0
+
 

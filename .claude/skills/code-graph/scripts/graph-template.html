@@ -521,6 +521,30 @@ const ARTIFACTS = NODES.filter((n) => n.kind === "artifact");
 const allRoutesCapable = STEP_FLOWS.length >= 2
   && STEP_FLOWS.some((f) => f.trigger === "api" || f.trigger === "cli");
 
+const _baseNameCounts = new Map();
+FILES.forEach((f) => {
+  const base = f.path.split("/").pop() || f.path;
+  _baseNameCounts.set(base, (_baseNameCounts.get(base) || 0) + 1);
+});
+const fileDisplayName = new Map();
+FILES.forEach((f) => {
+  const parts = f.path.split("/");
+  const base = parts[parts.length - 1] || f.path;
+  if((_baseNameCounts.get(base) || 0) <= 1){
+    fileDisplayName.set(f.id, base);
+    return;
+  }
+  let chosen = f.path;
+  for(let k = 2; k <= parts.length; k++){
+    const cand = parts.slice(-k).join("/");
+    const clashes = FILES.some((o) => o.id !== f.id && (o.path === cand || o.path.endsWith("/" + cand)));
+    if(!clashes){
+      chosen = cand;
+      break;
+    }
+  }
+  fileDisplayName.set(f.id, chosen);
+});
 const moduleFiles = FILES.filter((f) => f.hasDefinitions && !f.isEntrypointFile).slice().sort((a, b) => {
   return ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
 });
@@ -721,7 +745,7 @@ function renderSidebar(){
     gMod.appendChild(h("div", "nav-sec-lbl", "Modules"));
     const lMod = h("div", "nav-list");
     moduleFiles.forEach((f) => {
-      const shortName = f.path.split("/").pop() || f.path;
+      const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
       const ord = (!f.isEntrypointFile && f.execOrder) ? f.execOrder + "." : "•";
       const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
       lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
@@ -989,6 +1013,8 @@ function populateOverviewSvg(svg, hoverCard){
   let wasDragged = () => false;
 
   const shortName = (id) => {
+    const d = fileDisplayName.get(id);
+    if(d) return d;
     const f = fileById.get(id);
     if(f) return f.path.split("/").pop() || f.path;
     const a = nodeById.get(id);
@@ -1211,7 +1237,7 @@ function populateOverviewSvg(svg, hoverCard){
       g.appendChild(ot);
     }
 
-    const fname = f.path.split("/").pop() || f.path;
+    const fname = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
     const tt = sEl("text", {x:14, y:40, class:"m-title"});
     tt.textContent = clipSvg(fname, p.w - 28, '700 13.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
     g.appendChild(tt);
@@ -1534,7 +1560,11 @@ function renderStageSections(stages, stepMap, flow){
     if(st.title){
       const d = h("div", "stage-divider");
       d.appendChild(h("h3", "stage-divider-title", st.title));
-      d.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
+      const right = h("div", "step-right");
+      if(st.operator) right.appendChild(h("span", "badge neutral", st.operator));
+      if(st.fileId) right.appendChild(makeFilePill(st.fileId, () => openFileTarget(st.fileId)));
+      right.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
+      d.appendChild(right);
       paneEl.appendChild(d);
     }
     renderStepListInto(paneEl, stageSteps, flow);
@@ -1547,7 +1577,7 @@ function appendLocalFunctionsSection(flow){
   const localFns = (defsByFile.get(epFileId) || []).filter((n) => n.kind === "function");
   if(!localFns.length) return;
   const f = fileById.get(epFileId);
-  const shortName = f ? (f.path.split("/").pop() || f.path) : flow.file;
+  const shortName = fileDisplayName.get(epFileId) || (f ? (f.path.split("/").pop() || f.path) : flow.file);
   paneEl.appendChild(h("div", "sec-heading", `Local Functions in ${shortName} (${localFns.length})`));
   const box = h("div", "fn-list");
   localFns.forEach((n) => box.appendChild(makeFnAcc(n, false)));
@@ -1571,6 +1601,8 @@ function renderFlowPage(flowIdx){
     const top = h("div", "head-row");
     const left = h("div", "head-left");
     left.appendChild(h("h2", "page-title", stage.title || `Stage ${sIdx + 1}`));
+    if(stage.operator) left.appendChild(h("span", "badge neutral", stage.operator));
+    if(stage.fileId) left.appendChild(makeFilePill(stage.fileId, () => openFileTarget(stage.fileId)));
     top.appendChild(left);
 
     const actions = h("div", "head-actions");

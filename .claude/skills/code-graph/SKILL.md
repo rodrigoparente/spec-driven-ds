@@ -14,13 +14,13 @@ This skill only *renders a view*. It never modifies project source files, specs,
 
 - **Project Map:** Full-viewport pan/zoom project dependency map with tiers stacked top-to-bottom (`ENTRYPOINTS` → `MODULES` → `HELPERS` → `ARTIFACTS`) and modules ordered left-to-right within each tier, function-count edge labels, and `fn ×N` hover chips.
 - **Dependencies & Config:** Declared dependencies (`pyproject.toml` / `requirements*.txt`), third-party imports mapped to files, and top-level config key names separated into **DAG & Pipeline**, **Application**, and **Project & Tooling** configuration (secret files and raw values strictly excluded).
-- **Entrypoints:** Sequential step walkthroughs per entrypoint (`notebook`, Airflow `dag`, `__main__`/script, CLI, API); multi-stage/task/step entrypoints open a 2nd-column navigation menu (`Tasks`/`Stages`/`Steps`) and merge consecutive calls to the same function, with any local helpers collapsed below.
-- **Modules:** Non-entrypoint files defining reusable functions/classes (`def`/`class`), with 2-column collapsible function rows, parameter tables, and cross-file call links.
+- **Entrypoints:** Sequential step walkthroughs per entrypoint (`notebook`, Airflow `dag`, `__main__`/script, CLI, API); multi-stage/task/step entrypoints open a 2nd-column navigation menu (`Tasks`/`Stages`/`Steps`) and merge consecutive calls to the same function, with any local helpers collapsed below. In Airflow orchestrator DAGs, delegated step scripts (`src/*/main.py`) invoked via any operator are absorbed as DAG stages rather than listed as competing top-level entrypoints.
+- **Modules:** Non-entrypoint files defining reusable functions/classes (`def`/`class`, including absorbed step scripts), with 2-column collapsible function rows, parameter tables, parent-qualified names when basenames collide (`extract/main.py`), and cross-file call links.
 
 ## When to Use
 
 - Getting a quick mental map of a project after an AI coding turn or when returning to a repo.
-- Reading how entrypoints execute step-by-step (single or multi-notebook pipelines, Airflow DAGs using `with DAG`, `@dag`, `@task`, `@task_group`, or operators, `__main__`/bare scripts, CLI commands, or FastAPI/Flask API routes).
+- Reading how entrypoints execute step-by-step (single or multi-notebook pipelines, Airflow DAGs using `with DAG`, `@dag`, `@task`, `@task_group`, Python/Bash/Container/custom operators, or operator-factory helpers, `__main__`/bare scripts, CLI commands, or FastAPI/Flask API routes).
 - Inspecting one module at a time: function signatures, parameters, docstrings, who calls each function, and what arguments are passed.
 
 Do **NOT** use to edit project code (`code` skill).
@@ -61,11 +61,11 @@ Report only the one-line summary counts and the written `.html` / `.mmd` paths (
 
 ```text
 scripts/
-  astparse.py         file discovery, Jupytext `# %%` & comment sections, chained calls, CLI/API/Airflow decorators
-  resolve.py          cross-file symbols, multi-root/re-export resolution, calls, artifacts, DAG layers & orphans
-  dagflow.py          Airflow DAG tasks, TaskGroups, `>>`/`<<`/`chain()` edges, XCom dataflow & stage grouping
-  stepflow.py         `__main__` & phase unwrapping, stage `stepIds` grouping, transitive-reduced step dependencies
-  model.py            compose model, execution-order module ranking (`execOrder`), categorized configs, JSON & Mermaid
+  astparse.py         file discovery, Jupytext `# %%` & comment sections, command/script targets, Airflow decorators
+  resolve.py          cross-file symbols, multi-root/re-export & script/module resolution, calls, artifacts, DAG layers
+  dagflow.py          Airflow DAG tasks, any operator/factory target expansion, TaskGroups, `>>` edges, stage grouping
+  stepflow.py         two-pass flow orchestration, delegated step absorption, `__main__` & phase unwrapping
+  model.py            compose model, active-flow tiers & `execOrder` ranking, categorized configs, JSON & Mermaid
   render.py           CLI entrypoint, single-placeholder compact JSON injection, write HTML + `.mmd`
   graph-template.html static offline Project Mental Map (Sidebar + Tasks/Stages/Steps subnav + Project Map / Modules)
   test_code_graph.py  pytest suite (single/multi-notebook, Airflow Classic/TaskFlow, API, CLI, library, security, determinism)

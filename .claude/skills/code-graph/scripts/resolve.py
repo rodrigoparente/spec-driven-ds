@@ -373,6 +373,9 @@ class _SymbolIndex:
     file_by_id: dict[str, FileInfo]
     node_by_id: dict[str, CodeNode]
     file_id_by_mod: dict[str, str]
+    file_id_by_rel: dict[str, str]
+    unique_path_suffix: dict[str, str]
+    nodes_by_file: dict[str, list[CodeNode]]
     file_aliases: dict[str, set[str]]
     module_symbols: dict[tuple[str, str], str]
     module_classes: dict[tuple[str, str], dict[str, str]]
@@ -495,6 +498,23 @@ def _compute_file_aliases(
     return aliases
 
 
+def _compute_path_index(
+    sorted_files: list[FileInfo], file_ids: dict[str, str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    file_id_by_rel = {f.rel_path: file_ids[f.rel_path] for f in sorted_files}
+    suffix_owners: dict[str, set[str]] = {}
+    for f in sorted_files:
+        fid = file_ids[f.rel_path]
+        parts = f.rel_path.split("/")
+        for idx in range(len(parts)):
+            suf = "/".join(parts[idx:])
+            suffix_owners.setdefault(suf, set()).add(fid)
+    unique_path_suffix = {
+        suf: next(iter(owners)) for suf, owners in suffix_owners.items() if len(owners) == 1
+    }
+    return file_id_by_rel, unique_path_suffix
+
+
 def _build_index(
     sorted_files: list[FileInfo],
     file_ids: dict[str, str],
@@ -503,6 +523,7 @@ def _build_index(
 ) -> _SymbolIndex:
     file_by_id = {file_ids[f.rel_path]: f for f in sorted_files}
     node_by_id = {n.id: n for n in nodes}
+    file_id_by_rel, unique_path_suffix = _compute_path_index(sorted_files, file_ids)
     file_aliases = _compute_file_aliases(sorted_files, file_ids, scan_prefixes)
     file_id_by_mod: dict[str, str] = {}
     for f in sorted_files:
@@ -514,9 +535,11 @@ def _build_index(
     mod_cls: dict[tuple[str, str], dict[str, str]] = {}
     loc_syms: dict[str, dict[str, str]] = {fid: {} for fid in file_by_id}
     loc_cls: dict[str, dict[str, dict[str, str]]] = {fid: {} for fid in file_by_id}
+    nodes_by_file: dict[str, list[CodeNode]] = {fid: [] for fid in file_by_id}
     proj_methods: dict[str, set[str]] = {}
 
     for node in nodes:
+        nodes_by_file[node.file_id].append(node)
         aliases = file_aliases[node.file_id]
         loc_syms[node.file_id][node.qualname] = node.id
         for mod in aliases:
@@ -533,6 +556,9 @@ def _build_index(
         file_by_id=file_by_id,
         node_by_id=node_by_id,
         file_id_by_mod=file_id_by_mod,
+        file_id_by_rel=file_id_by_rel,
+        unique_path_suffix=unique_path_suffix,
+        nodes_by_file=nodes_by_file,
         file_aliases=file_aliases,
         module_symbols=mod_syms,
         module_classes=mod_cls,
@@ -898,11 +924,57 @@ def _match_module_remainder(
     return None
 
 
+def _pick_file_target_node(dst_fid: str, subcommand: str, idx: _SymbolIndex) -> str | None:
+    nodes = idx.nodes_by_file.get(dst_fid, [])
+    if subcommand:
+        for n in nodes:
+            if n.trigger == "cli" and (
+                n.name == subcommand or n.route_label == f"CLI {subcommand}"
+            ):
+                return n.id
+    for n in nodes:
+        if n.trigger in {"main", "script"}:
+            return n.id
+    cli_nodes = [n for n in nodes if n.trigger == "cli"]
+    if len(cli_nodes) == 1:
+        return cli_nodes[0].id
+    top_fns = [n for n in nodes if n.kind == "function" and not n.class_name]
+    for pref in ("main", "run"):
+        for n in top_fns:
+            if n.name == pref:
+                return n.id
+    if len(top_fns) == 1:
+        return top_fns[0].id
+    return None
+
+
+def _resolve_script_or_module_ref(
+    call: CallSite, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
+) -> str | None:
+    dst_fid: str | None = None
+    if call.script_ref:
+        norm = call.script_ref.replace("\\", "/").lstrip("./")
+        dst_fid = idx.file_id_by_rel.get(norm)
+        if dst_fid is None:
+            matches = [fid for rel, fid in idx.file_id_by_rel.items() if norm.endswith("/" + rel)]
+            if len(matches) == 1:
+                dst_fid = matches[0]
+        if dst_fid is None:
+            dst_fid = idx.unique_path_suffix.get(norm)
+    elif call.module_ref:
+        dst_fid = _resolve_import_file_id(call.module_ref, finfo, idx)
+    if not dst_fid or dst_fid == caller.file_id:
+        return None
+    return _pick_file_target_node(dst_fid, call.subcommand, idx)
+
+
 def _resolve_call(
     call: CallSite, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
 ) -> tuple[str | None, str]:
     if call.is_dynamic:
         return None, call.dynamic_reason
+    if call.script_ref or call.module_ref:
+        return _resolve_script_or_module_ref(call, caller, finfo, idx), ""
     eff_imports = {**finfo.imports, **caller.local_imports} if caller.local_imports else finfo.imports
     eff_mod_imports = (
         finfo.module_imports | caller.local_module_imports

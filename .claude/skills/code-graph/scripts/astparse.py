@@ -134,6 +134,13 @@ POOL_CONSTRUCTORS = frozenset({"ThreadPoolExecutor", "ProcessPoolExecutor", "Poo
 PARALLEL_SUBMIT_METHODS = frozenset({"submit", "starmap", "apply_async"})
 MAX_ARG_CHARS = 240
 _CELL_RE = re.compile(r"^# %%")
+_PY_SCRIPT_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)\b")
+_PY_MOD_RE = re.compile(
+    r"(?:(?:^|\s)python(?:\d(?:\.\d+)?)?\s+(?:[^\n]*?\s)?-m\s+|\buv\s+run\s+(?:[^\n]*?\s)?-m\s+)([A-Za-z_][A-Za-z0-9_.]*)"
+)
+_MODULE_KWARGS = frozenset({"module", "python_module", "module_name"})
+_SUBCMD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_DOTTED_MOD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
 _BANNER_LINE_RE = re.compile(r"^#\s*[-=*#~]{3,}\s+(.+?)(?:\s+[-=*#~]{3,})?\s*$")
 _DIVIDER_RE = re.compile(r"^#\s*([\-=*#~])\1{4,}\s*$")
 _BOX_TITLE_RE = re.compile(r"^#\s+([^#=\-*~\s].+?)\s*$")
@@ -170,6 +177,9 @@ class CallSite:
     is_dynamic: bool = False
     dynamic_reason: str = ""
     is_operator_call: bool = False
+    script_ref: str = ""
+    module_ref: str = ""
+    subcommand: str = ""
 
 
 @dataclass(frozen=True)
@@ -786,6 +796,100 @@ def _is_main_guard(node: ast.stmt) -> bool:
     )
 
 
+def _joined_str_token(expr: ast.JoinedStr, constants: dict[str, str]) -> str:
+    parts: list[str] = []
+    for val_node in expr.values:
+        if isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
+            parts.append(val_node.value)
+        elif isinstance(val_node, ast.FormattedValue):
+            resolved = _eval_path_expr(val_node.value, constants)
+            parts.append(resolved if resolved is not None else " ")
+    return "".join(parts)
+
+
+def _extract_str_tokens(expr: ast.AST, constants: dict[str, str]) -> list[str]:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return [expr.value]
+    if isinstance(expr, ast.Name):
+        return [constants[expr.id]] if expr.id in constants else []
+    if (isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div)) or isinstance(expr, ast.Call):
+        val = _eval_path_expr(expr, constants)
+        return [val] if val is not None else []
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left = _extract_str_tokens(expr.left, constants)
+        right = _extract_str_tokens(expr.right, constants)
+        return [left[0] + right[0]] if len(left) == 1 and len(right) == 1 else [*left, *right]
+    if isinstance(expr, ast.JoinedStr):
+        return [_joined_str_token(expr, constants)]
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return [tok for elt in expr.elts for tok in _extract_str_tokens(elt, constants)]
+    if isinstance(expr, ast.Dict):
+        return [tok for v in expr.values for tok in _extract_str_tokens(v, constants)]
+    return []
+
+
+def _subcmd_after(text: str, pos: int) -> str:
+    rest = text[pos:].lstrip()
+    if not rest:
+        return ""
+    tok = rest.split(None, 1)[0]
+    if _SUBCMD_RE.match(tok) and not tok.endswith(".py"):
+        return tok
+    return ""
+
+
+def _collect_seq_refs(
+    seq: ast.List | ast.Tuple, constants: dict[str, str]
+) -> list[tuple[str, str, str]]:
+    items = [
+        toks[0] if len(toks := _extract_str_tokens(elt, constants)) == 1 else ""
+        for elt in seq.elts
+    ]
+    found: list[tuple[str, str, str]] = []
+    for idx, tok in enumerate(items):
+        if tok == "-m" and idx + 1 < len(items) and _DOTTED_MOD_RE.match(items[idx + 1]):
+            found.append(("", items[idx + 1], ""))
+            continue
+        for m in _PY_SCRIPT_RE.finditer(tok):
+            sub = ""
+            if (
+                m.end() == len(tok)
+                and idx + 1 < len(items)
+                and _SUBCMD_RE.match(items[idx + 1])
+                and not items[idx + 1].endswith(".py")
+            ):
+                sub = items[idx + 1]
+            found.append((m.group(1), "", sub))
+    return found
+
+
+def _extract_cmd_refs(
+    node: ast.Call, constants: dict[str, str]
+) -> list[tuple[str, str, str]]:
+    found: list[tuple[str, str, str]] = []
+    exprs: list[ast.AST] = list(node.args)
+    for kw in node.keywords:
+        exprs.append(kw.value)
+        if kw.arg in _MODULE_KWARGS:
+            toks = _extract_str_tokens(kw.value, constants)
+            if len(toks) == 1 and _DOTTED_MOD_RE.match(toks[0].strip()):
+                found.append(("", toks[0].strip(), ""))
+    for expr in exprs:
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            found.extend(_collect_seq_refs(expr, constants))
+        for text in _extract_str_tokens(expr, constants):
+            for m in _PY_SCRIPT_RE.finditer(text):
+                found.append((m.group(1), "", _subcmd_after(text, m.end())))
+            for m in _PY_MOD_RE.finditer(text):
+                found.append(("", m.group(1), ""))
+    dedup: dict[tuple[str, str], str] = {}
+    for s_ref, m_ref, sub in found:
+        key = (s_ref, m_ref)
+        if key not in dedup or (sub and not dedup[key]):
+            dedup[key] = sub
+    return [(s_ref, m_ref, sub) for (s_ref, m_ref), sub in dedup.items()]
+
+
 def _kw_arg(call: ast.Call, name: str) -> ast.expr | None:
     for kw in call.keywords:
         if kw.arg == name:
@@ -1284,6 +1388,32 @@ class _BodyScanner(ast.NodeVisitor):
                 is_operator_call=self._is_operator_invocation(node, chain),
             )
 
+    def _emit_cmd_refs(self, node: ast.Call, chain: tuple[str, ...]) -> None:
+        if not (self._is_operator_invocation(node, chain) or (self.uses_airflow and chain)):
+            return
+        cmd_refs = _extract_cmd_refs(node, self.constants)
+        if not cmd_refs:
+            return
+        arg_nodes: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
+        args_text = _format_arg_list(node.args, node.keywords)
+        arg_names = _collect_load_names(arg_nodes)
+        sec = self._section(node.lineno)
+        for s_ref, m_ref, subcmd in cmd_refs:
+            self.calls.append(
+                CallSite(
+                    callee_expr=s_ref or m_ref,
+                    base_name="",
+                    attr_chain=(),
+                    args_text=args_text,
+                    arg_names=arg_names,
+                    line=node.lineno,
+                    section=sec,
+                    script_ref=s_ref,
+                    module_ref=m_ref,
+                    subcommand=subcmd,
+                )
+            )
+
     def visit_Call(self, node: ast.Call) -> None:
         if id(node) in self._skip_calls:
             return
@@ -1296,6 +1426,8 @@ class _BodyScanner(ast.NodeVisitor):
             self.generic_visit(node)
             return
 
+        chain = _attr_chain(node.func)
+        self._emit_cmd_refs(node, chain)
         p_kind = self._parallel_tags.get(id(node), "")
         self._visit_call_target(node, bool(p_kind), p_kind)
         self.generic_visit(node)
@@ -1776,6 +1908,11 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         )
         if cand.calls or cand.artifacts:
             script_candidate = cand
+
+    if any(fn.trigger == "dag" for fn in functions) or any(
+        ep.kind == "dag" for ep in entrypoints
+    ):
+        entrypoints = [ep for ep in entrypoints if ep.kind != "main"]
 
     return FileInfo(
         path=resolved,

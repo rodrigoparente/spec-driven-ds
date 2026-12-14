@@ -575,11 +575,53 @@ def _direct_called_files(
         and e["t"] in node_file
     }
     for flow in flows:
+        for stage in flow.get("stages", []):
+            sfid = stage.get("fileId")
+            if sfid:
+                direct.add(sfid)
         for step in flow.get("steps", []):
+            src_fid = step.get("sourceFileId")
+            if src_fid and src_fid not in ep_file_ids:
+                continue
             tid = step.get("targetNodeId")
             if tid in node_file:
                 direct.add(node_file[tid])
     return direct - ep_file_ids
+
+
+def _order_flow_files(
+    flows: list[dict],
+    ep_file_ids: set[str],
+    node_file: dict[str, str],
+    call_targets: dict[str, list[str]],
+) -> list[str]:
+    visited_nodes: set[str] = set()
+    ordered_fids: list[str] = []
+
+    def visit_node(nid: str) -> None:
+        if nid in visited_nodes:
+            return
+        visited_nodes.add(nid)
+        fid = node_file.get(nid)
+        if fid and fid not in ep_file_ids and fid not in ordered_fids:
+            ordered_fids.append(fid)
+        for nxt in call_targets.get(nid, []):
+            visit_node(nxt)
+
+    for flow in flows:
+        step_by_id = {s["id"]: s for s in flow.get("steps", [])}
+        for stage in flow.get("stages", []):
+            sfid = stage.get("fileId")
+            if sfid and sfid not in ep_file_ids and sfid not in ordered_fids:
+                ordered_fids.append(sfid)
+            for sid in stage.get("stepIds", []):
+                tid = step_by_id.get(sid, {}).get("targetNodeId")
+                if tid:
+                    visit_node(tid)
+        for step in flow.get("steps", []):
+            if step.get("targetNodeId"):
+                visit_node(step["targetNodeId"])
+    return ordered_fids
 
 
 def _compute_file_layout(
@@ -588,9 +630,9 @@ def _compute_file_layout(
     file_layers: dict[str, int],
 ) -> tuple[dict[str, int], dict[str, int], set[str]]:
     """Return `(tiers, exec_order, ep_file_ids)` ordered by runtime execution."""
-    ep_nodes = {n.id for n in resolved.nodes if n.kind in {"notebook", "entrypoint"}}
-    ep_file_ids = {n.file_id for n in resolved.nodes if n.id in ep_nodes}
+    ep_nodes = {f["entrypointId"] for f in flows}
     node_file = {n.id: n.file_id for n in resolved.nodes}
+    ep_file_ids = {node_file[nid] for nid in ep_nodes if nid in node_file}
     call_targets = _ordered_call_targets(resolved)
     direct_file_ids = _direct_called_files(resolved, flows, ep_nodes, ep_file_ids, node_file)
 
@@ -606,24 +648,7 @@ def _compute_file_layout(
         else:
             tiers[fid] = 2
 
-    visited_nodes: set[str] = set()
-    ordered_fids: list[str] = []
-
-    def visit_node(nid: str) -> None:
-        if nid in visited_nodes:
-            return
-        visited_nodes.add(nid)
-        fid = node_file.get(nid)
-        if fid and fid not in ep_file_ids and fid not in ordered_fids:
-            ordered_fids.append(fid)
-        for nxt in call_targets.get(nid, []):
-            visit_node(nxt)
-
-    for flow in flows:
-        for step in flow.get("steps", []):
-            if step.get("targetNodeId"):
-                visit_node(step["targetNodeId"])
-
+    ordered_fids = _order_flow_files(flows, ep_file_ids, node_file, call_targets)
     remaining = sorted(
         (f for f in resolved.files if f["id"] not in ep_file_ids and f["id"] not in ordered_fids),
         key=lambda f: (tiers[f["id"]], file_layers.get(f["id"], 0), f["path"]),
@@ -741,12 +766,17 @@ def build(
 def _build_meta(graph: CodeGraph) -> dict:
     nodes = graph.nodes
     edges = graph.edges
+    active_ep_ids = {f["entrypointId"] for f in graph.step_flows}
     return {
         "files": len(graph.files),
-        "entrypoints": sum(1 for n in nodes if n["kind"] == "entrypoint"),
+        "entrypoints": sum(
+            1 for n in nodes if n["kind"] == "entrypoint" and n["id"] in active_ep_ids
+        ),
         "notebooks": sum(1 for n in nodes if n["kind"] == "notebook"),
-        "dags": sum(1 for n in nodes if n.get("trigger") == "dag"),
-        "scripts": sum(1 for n in nodes if n.get("trigger") in {"main", "script"}),
+        "dags": sum(1 for n in nodes if n.get("trigger") == "dag" and n["id"] in active_ep_ids),
+        "scripts": sum(
+            1 for n in nodes if n.get("trigger") in {"main", "script"} and n["id"] in active_ep_ids
+        ),
         "apiRoutes": sum(1 for n in nodes if n.get("trigger") == "api"),
         "functions": sum(1 for n in nodes if n["kind"] == "function"),
         "artifacts": sum(1 for n in nodes if n["kind"] == "artifact"),

@@ -55,6 +55,7 @@ class _DagExtractCtx:
     finfo: FileInfo
     resolved: ResolvedProject
     node_by_id: dict[str, CodeNode]
+    cmd_targets_by_line: dict[tuple[str, int], list[tuple[str, str]]] = field(default_factory=dict)
     tasks: list[_DagTask] = field(default_factory=list)
     edges: list[tuple[str, str, str]] = field(default_factory=list)
     var_to_tasks: dict[str, list[str]] = field(default_factory=dict)
@@ -313,14 +314,21 @@ def _try_extract_call_task(
         return [uid]
 
     chain = _attr_chain(call.func)
-    is_op = bool(chain) and (
-        _kw_arg(call, "task_id") is not None or chain[-1].endswith(("Operator", "Sensor"))
+    if not chain or chain[-1:] in {("DAG",), ("TaskGroup",)}:
+        return []
+    direct_callee = ".".join(chain)
+    direct_tid = ctx.resolved.call_target_map.get((ctx.caller_id, call.lineno, direct_callee))
+    direct_node = ctx.node_by_id.get(direct_tid) if direct_tid else None
+    is_factory = direct_node is not None and any(
+        c.is_operator_call for c in direct_node.source_calls
     )
-    if not is_op or chain[-1:] in {("DAG",), ("TaskGroup",)}:
+    cmd_hits = ctx.cmd_targets_by_line.get((ctx.caller_id, call.lineno), [])
+    is_op = _kw_arg(call, "task_id") is not None or chain[-1].endswith(("Operator", "Sensor"))
+    if not (is_op or is_factory or cmd_hits):
         return []
 
     op_name = chain[-1]
-    task_id = _first_str_arg(call, "task_id") or op_name
+    task_id = _first_str_arg(call, "task_id") or (direct_node.name if is_factory else op_name)
     py_callee, py_tid, py_args_text, py_arg_nodes = _unwrap_python_callable(
         call, ctx.caller_id, ctx.resolved
     )
@@ -329,9 +337,13 @@ def _try_extract_call_task(
         callee_expr = py_callee
         args_text = py_args_text
         used_vars = _loaded_names(py_arg_nodes)
+    elif cmd_hits:
+        callee_expr, target_id = cmd_hits[0]
+        args_text = _operator_args_summary(call)
+        used_vars = _loaded_names(arg_nodes)
     else:
-        callee_expr = ".".join(chain)
-        target_id = ctx.resolved.call_target_map.get((ctx.caller_id, call.lineno, callee_expr))
+        callee_expr = direct_callee
+        target_id = direct_tid
         args_text = _operator_args_summary(call)
         used_vars = _loaded_names(arg_nodes)
 
@@ -591,6 +603,7 @@ def _emit_single_task_step(
     stage_title: str,
     next_num: int,
     target: CodeNode | None,
+    source_file_id: str = "",
 ) -> dict:
     sid = f"S{next_num}"
     if target is not None:
@@ -623,7 +636,55 @@ def _emit_single_task_step(
         "parallelKind": task.parallel_kind,
         "assignedInContainer": False,
         "directDeps": [],
+        "sourceFileId": source_file_id,
     }
+
+
+def _emit_expanded_body(
+    task: _DagTask,
+    stage_title: str,
+    exec_target: CodeNode,
+    target_finfo: FileInfo,
+    resolved: ResolvedProject,
+    next_num: int,
+    flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
+    link_fn: Callable[..., tuple[list[object], list[dict]]],
+    step_dicts: list[dict],
+    step_edge_vars: dict[tuple[str, str], set[str]],
+) -> tuple[list[str], list[str], int] | None:
+    if not exec_target.body_stmts:
+        return None
+    inner_steps, inner_edges = link_fn(
+        flatten_fn(exec_target.body_stmts), exec_target, target_finfo, resolved, start_num=next_num
+    )
+    if not inner_steps:
+        return None
+    inner_ids = [s.id for s in inner_steps]  # type: ignore[attr-defined]
+    for s in inner_steps:
+        d = _step_to_dict(s, [])
+        d["section"] = stage_title
+        d["sourceFileId"] = exec_target.file_id
+        if task.parallel and not d["parallel"]:
+            d["parallel"] = True
+            d["parallelKind"] = task.parallel_kind
+        step_dicts.append(d)
+    for edge in inner_edges:
+        step_edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
+    entries, exits = _boundary_uids(inner_ids, [(e["f"], e["t"], "dep") for e in inner_edges])
+    return entries, exits, next_num + len(inner_steps)
+
+
+def _build_stage_meta(stage_meta_raw: dict[str, tuple[set[str], list[str]]]) -> dict[str, dict[str, str]]:
+    stage_meta: dict[str, dict[str, str]] = {}
+    for st_title, (fids, ops) in stage_meta_raw.items():
+        info: dict[str, str] = {}
+        if len(fids) == 1:
+            info["fileId"] = next(iter(fids))
+        if ops:
+            info["operator"] = ops[0]
+        if info:
+            stage_meta[st_title] = info
+    return stage_meta
 
 
 def _expand_tasks_to_steps(
@@ -631,56 +692,95 @@ def _expand_tasks_to_steps(
     stage_of: dict[str, str],
     ep_node: CodeNode,
     finfo: FileInfo,
+    file_by_id: dict[str, FileInfo],
     resolved: ResolvedProject,
     node_by_id: dict[str, CodeNode],
     flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
     link_fn: Callable[..., tuple[list[object], list[dict]]],
-) -> tuple[list[dict], dict[str, list[str]], dict[str, list[str]], dict[tuple[str, str], set[str]]]:
+    unwrap_fn: Callable[[CodeNode, FileInfo, ResolvedProject, dict[str, CodeNode]], tuple[CodeNode, str]],
+) -> tuple[
+    list[dict],
+    dict[str, list[str]],
+    dict[str, list[str]],
+    dict[tuple[str, str], set[str]],
+    set[str],
+    dict[str, dict[str, str]],
+]:
+    step_eps_by_file: dict[str, list[CodeNode]] = {}
+    for n in resolved.nodes:
+        if n.trigger in {"main", "script", "cli"} and n.file_id != ep_node.file_id:
+            step_eps_by_file.setdefault(n.file_id, []).append(n)
+
     step_dicts: list[dict] = []
     task_entries: dict[str, list[str]] = {}
     task_exits: dict[str, list[str]] = {}
     step_edge_vars: dict[tuple[str, str], set[str]] = {}
+    absorbed_ep_ids: set[str] = set()
+    stage_meta_raw: dict[str, tuple[set[str], list[str]]] = {}
     next_num = 1
 
     for task in sorted_tasks:
         stage_title = stage_of[task.uid]
+        meta_files, meta_ops = stage_meta_raw.setdefault(stage_title, (set(), []))
+        if task.operator:
+            meta_ops.append(task.operator)
         target = node_by_id.get(task.target_node_id) if task.target_node_id else None
-        if (
-            target is not None
-            and target.file_id == ep_node.file_id
-            and target.body_stmts
-            and target.id != ep_node.id
-        ):
-            inner_steps, inner_edges = link_fn(
-                flatten_fn(target.body_stmts), target, finfo, resolved, start_num=next_num
+
+        if target is not None and target.file_id == ep_node.file_id and target.id != ep_node.id:
+            expanded = _emit_expanded_body(
+                task, stage_title, target, finfo, resolved, next_num, flatten_fn, link_fn,
+                step_dicts, step_edge_vars,
             )
-            if inner_steps:
-                inner_ids = [s.id for s in inner_steps]  # type: ignore[attr-defined]
-                for s in inner_steps:
-                    d = _step_to_dict(s, [])
-                    d["section"] = stage_title
-                    if task.parallel and not d["parallel"]:
-                        d["parallel"] = True
-                        d["parallelKind"] = task.parallel_kind
-                    step_dicts.append(d)
-                for edge in inner_edges:
-                    step_edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
-                task_entries[task.uid], task_exits[task.uid] = _boundary_uids(
-                    inner_ids, [(e["f"], e["t"], "dep") for e in inner_edges]
-                )
-                next_num += len(inner_steps)
+            if expanded is not None:
+                task_entries[task.uid], task_exits[task.uid], next_num = expanded
                 continue
 
-        sd = _emit_single_task_step(task, stage_title, next_num, target)
+        if target is not None and target.file_id != ep_node.file_id:
+            sub_eps = step_eps_by_file.get(target.file_id, [])
+            if sub_eps:
+                absorbed_ep_ids.update(n.id for n in sub_eps)
+                meta_files.add(target.file_id)
+                t_finfo = file_by_id[target.file_id]
+                exec_target = (
+                    unwrap_fn(target, t_finfo, resolved, node_by_id)[0]
+                    if target.trigger == "main"
+                    else target
+                )
+                expanded = _emit_expanded_body(
+                    task, stage_title, exec_target, t_finfo, resolved, next_num,
+                    flatten_fn, link_fn, step_dicts, step_edge_vars,
+                )
+                if expanded is not None:
+                    task_entries[task.uid], task_exits[task.uid], next_num = expanded
+                    continue
+                sd = _emit_single_task_step(
+                    task, stage_title, next_num, exec_target, source_file_id=target.file_id
+                )
+                step_dicts.append(sd)
+                task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
+                next_num += 1
+                continue
+
+        sd = _emit_single_task_step(
+            task, stage_title, next_num, target, source_file_id=ep_node.file_id
+        )
         step_dicts.append(sd)
-        task_entries[task.uid] = [sd["id"]]
-        task_exits[task.uid] = [sd["id"]]
+        task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
         next_num += 1
 
-    return step_dicts, task_entries, task_exits, step_edge_vars
+    return (
+        step_dicts,
+        task_entries,
+        task_exits,
+        step_edge_vars,
+        absorbed_ep_ids,
+        _build_stage_meta(stage_meta_raw),
+    )
 
 
-def _group_stage_runs(step_dicts: list[dict]) -> list[dict]:
+def _group_stage_runs(
+    step_dicts: list[dict], stage_meta: dict[str, dict[str, str]]
+) -> list[dict]:
     runs: list[tuple[str, list[str]]] = []
     for sd in step_dicts:
         sec = sd["section"]
@@ -688,18 +788,42 @@ def _group_stage_runs(step_dicts: list[dict]) -> list[dict]:
             runs[-1][1].append(sd["id"])
         else:
             runs.append((sec, [sd["id"]]))
-    return [{"title": title, "stepCount": len(sids), "stepIds": sids} for title, sids in runs]
+    out: list[dict] = []
+    for title, sids in runs:
+        entry: dict = {"title": title, "stepCount": len(sids), "stepIds": sids}
+        meta = stage_meta.get(title)
+        if meta:
+            if meta.get("fileId"):
+                entry["fileId"] = meta["fileId"]
+            if meta.get("operator"):
+                entry["operator"] = meta["operator"]
+        out.append(entry)
+    return out
+
+
+def _build_cmd_targets_map(resolved: ResolvedProject) -> dict[tuple[str, int], list[tuple[str, str]]]:
+    out: dict[tuple[str, int], list[tuple[str, str]]] = {}
+    for node in resolved.nodes:
+        for call in node.source_calls:
+            if not (call.script_ref or call.module_ref):
+                continue
+            tid = resolved.call_target_map.get((node.id, call.line, call.callee_expr))
+            if tid:
+                out.setdefault((node.id, call.line), []).append((call.callee_expr, tid))
+    return out
 
 
 def build_dag_flow(
     ep_node: CodeNode,
     finfo: FileInfo,
+    file_by_id: dict[str, FileInfo],
     resolved: ResolvedProject,
     node_by_id: dict[str, CodeNode],
     flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
     link_fn: Callable[..., tuple[list[object], list[dict]]],
     reduce_fn: Callable[[list[str], list[dict]], list[dict]],
-) -> tuple[list[dict], list[dict], list[dict], str] | None:
+    unwrap_fn: Callable[[CodeNode, FileInfo, ResolvedProject, dict[str, CodeNode]], tuple[CodeNode, str]],
+) -> tuple[list[dict], list[dict], list[dict], str, set[str]] | None:
     """Build Airflow DAG step flow, stages, and transitive-reduced dependencies."""
     ctx = _DagExtractCtx(
         caller_id=ep_node.id,
@@ -707,6 +831,7 @@ def build_dag_flow(
         finfo=finfo,
         resolved=resolved,
         node_by_id=node_by_id,
+        cmd_targets_by_line=_build_cmd_targets_map(resolved),
     )
     _walk_stmts(ep_node.body_stmts, ctx, "")
     if not ctx.tasks:
@@ -718,8 +843,24 @@ def build_dag_flow(
     stage_of = {t.uid: _stage_title_for_task(t, has_groups, multi_sections) for t in ctx.tasks}
     sorted_tasks = _topo_sort_tasks(ctx.tasks, ctx.edges, stage_of)
 
-    step_dicts, task_entries, task_exits, step_edge_vars = _expand_tasks_to_steps(
-        sorted_tasks, stage_of, ep_node, finfo, resolved, node_by_id, flatten_fn, link_fn
+    (
+        step_dicts,
+        task_entries,
+        task_exits,
+        step_edge_vars,
+        absorbed_ep_ids,
+        stage_meta,
+    ) = _expand_tasks_to_steps(
+        sorted_tasks,
+        stage_of,
+        ep_node,
+        finfo,
+        file_by_id,
+        resolved,
+        node_by_id,
+        flatten_fn,
+        link_fn,
+        unwrap_fn,
     )
     task_by_uid = {t.uid: t for t in ctx.tasks}
     for src_uid, dst_uid, reason in ctx.edges:
@@ -749,4 +890,10 @@ def build_dag_flow(
     for sd in step_dicts:
         sd["directDeps"] = deps_by_target.get(sd["id"], [])
 
-    return step_dicts, reduced_edges, _group_stage_runs(step_dicts), stage_kind
+    return (
+        step_dicts,
+        reduced_edges,
+        _group_stage_runs(step_dicts, stage_meta),
+        stage_kind,
+        absorbed_ep_ids,
+    )

@@ -589,6 +589,43 @@ def _serialize_standard_flow(
     return step_dicts, reduced_edges, _group_stages(step_dicts), "stages", delegated_to
 
 
+def _compose_flow_dict(
+    node: CodeNode,
+    step_dicts: list[dict],
+    reduced_edges: list[dict],
+    stages: list[dict],
+    stage_kind: str,
+    delegated_to: str,
+) -> dict:
+    if node.trigger == "dag":
+        display_title = node.route_label or f"DAG {node.name}"
+    elif node.route_label:
+        display_title = node.route_label
+    elif delegated_to:
+        display_title = f"{node.name} → {delegated_to}"
+    else:
+        display_title = node.name
+
+    return {
+        "entrypointId": node.id,
+        "name": node.name,
+        "displayTitle": display_title,
+        "kind": node.kind,
+        "trigger": node.trigger,
+        "routeLabel": node.route_label,
+        "delegatedTo": delegated_to,
+        "file": node.file,
+        "line": node.line,
+        "signature": node.signature,
+        "params": node.params,
+        "docstring": node.docstring,
+        "stageKind": stage_kind,
+        "stages": stages,
+        "steps": step_dicts,
+        "edges": reduced_edges,
+    }
+
+
 def build_stepflows(resolved: ResolvedProject) -> list[dict]:
     """Build per-entrypoint sequential Step Flow walkthroughs and stages."""
     file_by_id = {
@@ -596,60 +633,42 @@ def build_stepflows(resolved: ResolvedProject) -> list[dict]:
     }
     node_by_id = {n.id: n for n in resolved.nodes}
     flows: list[dict] = []
+    absorbed_ep_ids: set[str] = set()
+    handled_ids: set[str] = set()
 
     for node in resolved.nodes:
-        if not node.has_stepflow:
+        if not node.has_stepflow or node.trigger != "dag":
             continue
         finfo = file_by_id[node.file_id]
-        delegated_to = ""
-        dag_res = (
-            dagflow.build_dag_flow(
-                node,
-                finfo,
-                resolved,
-                node_by_id,
-                _flatten_stmts,
-                _link_step_dependencies,
-                _transitive_reduce,
-            )
-            if node.trigger == "dag"
-            else None
+        dag_res = dagflow.build_dag_flow(
+            node,
+            finfo,
+            file_by_id,
+            resolved,
+            node_by_id,
+            _flatten_stmts,
+            _link_step_dependencies,
+            _transitive_reduce,
+            _unwrap_main_delegate,
         )
         if dag_res is not None:
-            step_dicts, reduced_edges, stages, stage_kind = dag_res
-        else:
-            step_dicts, reduced_edges, stages, stage_kind, delegated_to = _serialize_standard_flow(
-                node, finfo, resolved, node_by_id
+            step_dicts, reduced_edges, stages, stage_kind, absorbed = dag_res
+            absorbed_ep_ids.update(absorbed)
+            handled_ids.add(node.id)
+            flows.append(
+                _compose_flow_dict(node, step_dicts, reduced_edges, stages, stage_kind, "")
             )
 
-        if node.trigger == "dag":
-            display_title = node.route_label or f"DAG {node.name}"
-        elif node.route_label:
-            display_title = node.route_label
-        elif delegated_to:
-            display_title = f"{node.name} → {delegated_to}"
-        else:
-            display_title = node.name
-
+    for node in resolved.nodes:
+        if not node.has_stepflow or node.id in handled_ids or node.id in absorbed_ep_ids:
+            continue
+        finfo = file_by_id[node.file_id]
+        step_dicts, reduced_edges, stages, stage_kind, delegated_to = _serialize_standard_flow(
+            node, finfo, resolved, node_by_id
+        )
         flows.append(
-            {
-                "entrypointId": node.id,
-                "name": node.name,
-                "displayTitle": display_title,
-                "kind": node.kind,
-                "trigger": node.trigger,
-                "routeLabel": node.route_label,
-                "delegatedTo": delegated_to,
-                "file": node.file,
-                "line": node.line,
-                "signature": node.signature,
-                "params": node.params,
-                "docstring": node.docstring,
-                "stageKind": stage_kind,
-                "stages": stages,
-                "steps": step_dicts,
-                "edges": reduced_edges,
-            }
+            _compose_flow_dict(node, step_dicts, reduced_edges, stages, stage_kind, delegated_to)
         )
 
+    flows.sort(key=lambda f: id_sort_key(f["entrypointId"]))
     return flows
