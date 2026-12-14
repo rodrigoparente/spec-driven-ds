@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import dagflow
-from astparse import CallSite, FileInfo, _BodyScanner
+from astparse import CallSite, FileInfo, _BodyScanner, _param_var_classes
 from resolve import CodeNode, ResolvedProject, adjacency, id_sort_key
 
 _MAX_LABEL_CHARS = 88
@@ -39,6 +39,8 @@ class _RawStep:
     phase_id: str = ""
     phase_title: str = ""
     phase_anchor_step_id: str | None = None
+    nested_in_step_id: str | None = None
+    via_scope: str = ""
 
 
 def _call_used_vars(call: CallSite) -> list[str]:
@@ -336,12 +338,176 @@ def _record_step_links(
                 edges_map.setdefault((src_id, step.id), set()).add(f"file:{Path(path_str).name}")
 
 
+def _child_stmt_lists(stmt: ast.stmt) -> list[list[ast.stmt]]:
+    if isinstance(stmt, (ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.If)):
+        orelse = getattr(stmt, "orelse", None)
+        return [stmt.body, orelse] if orelse else [stmt.body]
+    if isinstance(stmt, ast.Try) or (
+        hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
+    ):
+        blocks = [stmt.body, *[h.body for h in stmt.handlers]]  # type: ignore[attr-defined]
+        if stmt.orelse:  # type: ignore[attr-defined]
+            blocks.append(stmt.orelse)  # type: ignore[attr-defined]
+        if stmt.finalbody:  # type: ignore[attr-defined]
+            blocks.append(stmt.finalbody)  # type: ignore[attr-defined]
+        return blocks
+    return []
+
+
+def _collect_local_closures(
+    stmts: list[ast.stmt],
+    file_id: str,
+    standalone_defs: set[tuple[str, int, str]],
+) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Index local helper defs inside a body, skipping standalone extracted symbols."""
+    closures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if (file_id, stmt.lineno, stmt.name) not in standalone_defs:
+                closures[stmt.name] = stmt
+            continue
+        if isinstance(stmt, ast.ClassDef):
+            continue
+        for block in _child_stmt_lists(stmt):
+            closures.update(_collect_local_closures(block, file_id, standalone_defs))
+    return closures
+
+
+def _extract_arg_closure_names(
+    expr: ast.AST,
+    closures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+) -> list[str]:
+    candidates: list[ast.AST] = []
+    if isinstance(expr, ast.Name):
+        candidates = [expr]
+    elif isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        candidates = list(expr.elts)
+    elif isinstance(expr, ast.Dict):
+        candidates = [v for v in expr.values if v is not None]
+    elif isinstance(expr, ast.Lambda) and isinstance(expr.body, ast.Call):
+        candidates = [expr.body.func]
+    return [c.id for c in candidates if isinstance(c, ast.Name) and c.id in closures]
+
+
+def _referenced_closures(
+    stmt: ast.stmt,
+    closures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+) -> list[str]:
+    """Find local closure names passed into call arguments or keywords of `stmt`."""
+    calls = sorted(
+        (n for n in ast.walk(stmt) if isinstance(n, ast.Call)),
+        key=lambda c: (c.lineno, c.col_offset),
+    )
+    found: list[str] = []
+    seen: set[str] = set()
+    for call in calls:
+        for expr in (*call.args, *(kw.value for kw in call.keywords)):
+            for name in _extract_arg_closure_names(expr, closures):
+                if name not in seen:
+                    seen.add(name)
+                    found.append(name)
+    return found
+
+
+def _closure_param_names(args: ast.arguments) -> set[str]:
+    names = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    if args.vararg:
+        names.add(args.vararg.arg)
+    if args.kwarg:
+        names.add(args.kwarg.arg)
+    return names
+
+
+def _expand_closure_steps(
+    parent_step: _RawStep,
+    closure_def: ast.FunctionDef | ast.AsyncFunctionDef,
+    ep_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    outer_scanner: _BodyScanner,
+    outer_last_def: dict[str, set[str]],
+    last_write: dict[str, set[str]],
+    edges_map: dict[tuple[str, str], set[str]],
+    next_num: int,
+) -> tuple[list[_RawStep], int]:
+    """Emit depth-1 nested steps for a local closure passed as a callback argument."""
+    shadowed = _closure_param_names(closure_def.args)
+    nested_last_def: dict[str, set[str]] = {
+        k: set(v) for k, v in outer_last_def.items() if k not in shadowed
+    }
+    child_scanner = _BodyScanner(
+        outer_scanner.constants,
+        finfo.sections,
+        initial_var_classes={**outer_scanner.var_classes, **_param_var_classes(closure_def.args)},
+        current_scope=closure_def.name,
+    )
+    nested_steps: list[_RawStep] = []
+    for c_stmt in _flatten_stmts(closure_def.body):
+        c_produced = _extract_stmt_steps(c_stmt, ep_node, finfo, resolved, child_scanner, next_num)
+        if not c_produced:
+            _propagate_non_step_assign(c_stmt, nested_last_def)
+            continue
+        next_num += len(c_produced)
+        for c_step in c_produced:
+            tagged = replace(
+                c_step,
+                section=parent_step.section or c_step.section,
+                nested_in_step_id=parent_step.id,
+                via_scope=closure_def.name,
+            )
+            nested_steps.append(tagged)
+            _record_step_links(tagged, nested_last_def, last_write, edges_map)
+        for c_step in c_produced:
+            for var in c_step.assigned_vars:
+                nested_last_def[var] = {c_step.id}
+            for path_str in c_step.writes:
+                last_write[path_str] = {c_step.id}
+    return nested_steps, next_num
+
+
+def _emit_nested_for_stmt(
+    stmt: ast.stmt,
+    produced: list[_RawStep],
+    local_closures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+    ep_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    scanner: _BodyScanner,
+    outer_last_def: dict[str, set[str]],
+    last_write: dict[str, set[str]],
+    edges_map: dict[tuple[str, str], set[str]],
+    raw_steps: list[_RawStep],
+    next_num: int,
+) -> int:
+    refs = _referenced_closures(stmt, local_closures)
+    if not refs:
+        return next_num
+    for parent in produced:
+        parent_refs = refs if len(produced) == 1 else [r for r in refs if r in parent.used_vars]
+        for ref_name in parent_refs:
+            nested, next_num = _expand_closure_steps(
+                parent,
+                local_closures[ref_name],
+                ep_node,
+                finfo,
+                resolved,
+                scanner,
+                outer_last_def,
+                last_write,
+                edges_map,
+                next_num,
+            )
+            raw_steps.extend(nested)
+    return next_num
+
+
 def _link_step_dependencies(
     stmts: list[ast.stmt],
     ep_node: CodeNode,
     finfo: FileInfo,
     resolved: ResolvedProject,
     start_num: int = 1,
+    local_closures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] | None = None,
 ) -> tuple[list[_RawStep], list[dict]]:
     """Build step nodes and def-use / artifact edges across flattened statements."""
     last_def: dict[str, set[str]] = {}
@@ -369,6 +535,21 @@ def _link_step_dependencies(
                 last_def[var] = {step.id}
             for path_str in step.writes:
                 last_write[path_str] = {step.id}
+        if local_closures:
+            next_num = _emit_nested_for_stmt(
+                stmt,
+                produced,
+                local_closures,
+                ep_node,
+                finfo,
+                resolved,
+                scanner,
+                last_def,
+                last_write,
+                edges_map,
+                raw_steps,
+                next_num,
+            )
 
     edges_out = [
         {"f": src, "t": dst, "vars": sorted(reasons)}
@@ -480,12 +661,14 @@ def _is_same_file_step(
 
 
 def _can_merge_repeated(
-    phases: list[tuple[list[_RawStep], str, bool]], step: _RawStep
+    phases: list[tuple[list[_RawStep], str, bool]],
+    step: _RawStep,
+    has_nested: set[str],
 ) -> bool:
-    if not phases or step.parallel:
+    if not phases or step.parallel or step.id in has_nested:
         return False
     prev_steps = phases[-1][0]
-    if prev_steps[0].parallel:
+    if prev_steps[0].parallel or prev_steps[0].id in has_nested:
         return False
     key = _step_target_key(step)
     return all(_step_target_key(st) == key for st in prev_steps)
@@ -496,8 +679,9 @@ def _append_step_or_merge(
     step: _RawStep,
     *,
     claimable: bool,
+    has_nested: set[str],
 ) -> None:
-    if _can_merge_repeated(phases, step):
+    if _can_merge_repeated(phases, step, has_nested):
         prev_steps, prev_anchor, _ = phases[-1]
         prev_steps.append(step)
         phases[-1] = (prev_steps, prev_anchor, False)
@@ -528,6 +712,7 @@ def _segment_unsectioned_run(
     deps_of: dict[str, set[str]],
     exec_file_id: str,
     node_by_id: dict[str, CodeNode],
+    has_nested: set[str],
 ) -> list[tuple[list[_RawStep], str | None, str]]:
     phases: list[tuple[list[_RawStep], str, bool]] = []
     for step in run:
@@ -538,11 +723,13 @@ def _segment_unsectioned_run(
             if absorbed:
                 phases.append(([*absorbed, step], step.id, False))
             else:
-                _append_step_or_merge(phases, step, claimable=False)
+                _append_step_or_merge(phases, step, claimable=False, has_nested=has_nested)
         elif _is_same_file_step(step, exec_file_id, node_by_id):
-            _append_step_or_merge(phases, step, claimable=True)
+            _append_step_or_merge(
+                phases, step, claimable=step.id not in has_nested, has_nested=has_nested
+            )
         else:
-            _append_step_or_merge(phases, step, claimable=False)
+            _append_step_or_merge(phases, step, claimable=False, has_nested=has_nested)
     return [(p_steps, anchor_id, p_steps[-1].callee_name) for p_steps, anchor_id, _ in phases]
 
 
@@ -560,6 +747,19 @@ def _section_phase_anchor(
     return None
 
 
+def _partition_nested_steps(
+    steps: list[_RawStep],
+) -> tuple[list[_RawStep], dict[str, list[_RawStep]]]:
+    top_steps: list[_RawStep] = []
+    children_by_parent: dict[str, list[_RawStep]] = {}
+    for step in steps:
+        if step.nested_in_step_id:
+            children_by_parent.setdefault(step.nested_in_step_id, []).append(step)
+        else:
+            top_steps.append(step)
+    return top_steps, children_by_parent
+
+
 def _annotate_phases(
     steps: list[_RawStep],
     reduced_edges: list[dict],
@@ -567,18 +767,22 @@ def _annotate_phases(
     node_by_id: dict[str, CodeNode],
     phase_start: int = 1,
 ) -> tuple[list[_RawStep], int]:
+    top_steps, children_by_parent = _partition_nested_steps(steps)
     deps_of: dict[str, set[str]] = {}
     for edge in reduced_edges:
         deps_of.setdefault(edge["t"], set()).add(edge["f"])
 
-    use_sections = _use_explicit_sections(steps, exec_node)
+    use_sections = _use_explicit_sections(top_steps, exec_node)
     raw_phases: list[tuple[list[_RawStep], str | None, str]] = []
-    for sec_title, run in _split_section_runs(steps, use_sections):
+    has_nested = set(children_by_parent)
+    for sec_title, run in _split_section_runs(top_steps, use_sections):
         if sec_title:
             anchor = _section_phase_anchor(run, exec_node.file_id, node_by_id)
             raw_phases.append((run, anchor, sec_title))
         else:
-            raw_phases.extend(_segment_unsectioned_run(run, deps_of, exec_node.file_id, node_by_id))
+            raw_phases.extend(
+                _segment_unsectioned_run(run, deps_of, exec_node.file_id, node_by_id, has_nested)
+            )
 
     annotated: list[_RawStep] = []
     phase_num = phase_start
@@ -587,13 +791,12 @@ def _annotate_phases(
         phase_num += 1
         for step in p_steps:
             annotated.append(
-                replace(
-                    step,
-                    phase_id=pid,
-                    phase_title=title,
-                    phase_anchor_step_id=anchor_id,
-                )
+                replace(step, phase_id=pid, phase_title=title, phase_anchor_step_id=anchor_id)
             )
+            for child in children_by_parent.get(step.id, ()):
+                annotated.append(
+                    replace(child, phase_id=pid, phase_title=title, phase_anchor_step_id=anchor_id)
+                )
     return annotated, phase_num
 
 
@@ -606,8 +809,19 @@ def _build_body_steps(
     phase_start: int = 1,
 ) -> tuple[list[_RawStep], list[dict], int]:
     """Flatten, link, transitive-reduce, and annotate spine phases for one body."""
+    standalone_defs = {(n.file_id, n.line, n.name) for n in node_by_id.values()}
+    local_closures = _collect_local_closures(
+        exec_node.body_stmts, exec_node.file_id, standalone_defs
+    )
     flat = _flatten_stmts(exec_node.body_stmts)
-    steps, raw_edges = _link_step_dependencies(flat, exec_node, finfo, resolved, start_num=start_num)
+    steps, raw_edges = _link_step_dependencies(
+        flat,
+        exec_node,
+        finfo,
+        resolved,
+        start_num=start_num,
+        local_closures=local_closures,
+    )
     reduced_edges = _transitive_reduce([s.id for s in steps], raw_edges)
     annotated, next_phase = _annotate_phases(
         steps, reduced_edges, exec_node, node_by_id, phase_start=phase_start
@@ -674,6 +888,10 @@ def _serialize_standard_flow(
             "phaseId": s.phase_id,
             "phaseTitle": s.phase_title,
             "phaseAnchorStepId": s.phase_anchor_step_id,
+            "nestedInStepId": s.nested_in_step_id,
+            "viaScope": s.via_scope,
+            "sourceFileId": exec_node.file_id,
+            "callerNodeId": exec_node.id,
             "directDeps": deps_by_target.get(s.id, []),
         }
         for s in steps

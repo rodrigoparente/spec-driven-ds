@@ -730,6 +730,8 @@ def _step_to_dict(step: object, deps: list[dict]) -> dict:
         "phaseId": step.phase_id,  # type: ignore[attr-defined]
         "phaseTitle": step.phase_title,  # type: ignore[attr-defined]
         "phaseAnchorStepId": step.phase_anchor_step_id,  # type: ignore[attr-defined]
+        "nestedInStepId": step.nested_in_step_id,  # type: ignore[attr-defined]
+        "viaScope": step.via_scope,  # type: ignore[attr-defined]
         "directDeps": deps,
     }
 
@@ -741,6 +743,7 @@ def _emit_single_task_step(
     target: CodeNode | None,
     source_file_id: str = "",
     phase_num: int = 1,
+    caller_node_id: str = "",
 ) -> dict:
     sid = f"S{next_num}"
     if target is not None:
@@ -775,8 +778,11 @@ def _emit_single_task_step(
         "phaseId": f"P{phase_num}",
         "phaseTitle": callee,
         "phaseAnchorStepId": sid,
+        "nestedInStepId": None,
+        "viaScope": "",
         "directDeps": [],
         "sourceFileId": source_file_id,
+        "callerNodeId": caller_node_id,
     }
 
 
@@ -810,13 +816,17 @@ def _emit_expanded_body(
         d = _step_to_dict(s, [])
         d["section"] = stage_title
         d["sourceFileId"] = exec_target.file_id
+        d["callerNodeId"] = exec_target.id
         if task.parallel and not d["parallel"]:
             d["parallel"] = True
             d["parallelKind"] = task.parallel_kind
         step_dicts.append(d)
     for edge in inner_edges:
         step_edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
-    entries, exits = _boundary_uids(inner_ids, [(e["f"], e["t"], "dep") for e in inner_edges])
+    top_ids = [
+        s.id for s in inner_steps if not s.nested_in_step_id  # type: ignore[attr-defined]
+    ] or inner_ids
+    entries, exits = _boundary_uids(top_ids, [(e["f"], e["t"], "dep") for e in inner_edges])
     return entries, exits, next_num + len(inner_steps), next_phase
 
 
@@ -901,7 +911,7 @@ def _expand_tasks_to_steps(
                     continue
                 sd = _emit_single_task_step(
                     task, stage_title, next_num, exec_target,
-                    source_file_id=target.file_id, phase_num=next_phase,
+                    source_file_id=target.file_id, phase_num=next_phase, caller_node_id=ep_node.id,
                 )
                 step_dicts.append(sd)
                 task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
@@ -910,7 +920,8 @@ def _expand_tasks_to_steps(
                 continue
 
         sd = _emit_single_task_step(
-            task, stage_title, next_num, target, source_file_id=ep_node.file_id, phase_num=next_phase
+            task, stage_title, next_num, target,
+            source_file_id=ep_node.file_id, phase_num=next_phase, caller_node_id=ep_node.id,
         )
         step_dicts.append(sd)
         task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]

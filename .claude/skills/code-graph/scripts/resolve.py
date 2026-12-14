@@ -1347,7 +1347,12 @@ def _record_resolved_call(
         {"calls": [], "parallel": False, "parallel_kinds": set()},
     )
     bucket["calls"].append(
-        {"line": call.line, "args": call.args_text, "section": call.section}
+        {
+            "line": call.line,
+            "args": call.args_text,
+            "section": call.section,
+            "scope": call.scope,
+        }
     )
     if call.parallel:
         bucket["parallel"] = True
@@ -1468,7 +1473,9 @@ def _serialize_edges(
                 "f": src,
                 "t": dst,
                 "kind": "call",
-                "calls": sorted(info["calls"], key=lambda c: (c["line"], c["args"])),
+                "calls": sorted(
+                    info["calls"], key=lambda c: (c["line"], c["args"], c.get("scope", ""))
+                ),
                 "parallel": info["parallel"],
                 "parallelKinds": sorted(info["parallel_kinds"]),
             }

@@ -189,6 +189,7 @@ class CallSite:
     col: int = 0
     seq_kind: str = ""
     is_callable_ref: bool = False
+    scope: str = ""
 
 
 @dataclass(frozen=True)
@@ -1296,6 +1297,7 @@ class _BodyScanner(ast.NodeVisitor):
         uses_airflow: bool = False,
         skip_nested_funcs: set[int] | None = None,
         initial_cmd_refs: dict[str, list[tuple[str, str, str, str]]] | None = None,
+        current_scope: str = "",
     ) -> None:
         self.constants = dict(constants)
         self.sections = sections
@@ -1307,6 +1309,7 @@ class _BodyScanner(ast.NodeVisitor):
         )
         self.pool_vars: dict[str, str] = {}
         self.uses_airflow = uses_airflow
+        self.current_scope = current_scope
         self._skip_nested_funcs: set[int] = set(skip_nested_funcs or ())
         self._skip_calls: set[int] = set()
         self._cmd_ref_claimed: set[int] = set()
@@ -1316,6 +1319,7 @@ class _BodyScanner(ast.NodeVisitor):
         if id(node) in self._skip_nested_funcs:
             return
         merged_vars = {**self.var_classes, **_param_var_classes(node.args)}
+        child_scope = f"{self.current_scope}.{node.name}" if self.current_scope else node.name
         child = _BodyScanner(
             self.constants,
             self.sections,
@@ -1323,6 +1327,7 @@ class _BodyScanner(ast.NodeVisitor):
             uses_airflow=self.uses_airflow,
             skip_nested_funcs=self._skip_nested_funcs,
             initial_cmd_refs=self.var_cmd_refs,
+            current_scope=child_scope,
         )
         for stmt in node.body:
             child.visit(stmt)
@@ -1445,6 +1450,7 @@ class _BodyScanner(ast.NodeVisitor):
                 is_operator_call=is_operator_call,
                 col=col,
                 is_callable_ref=is_callable_ref,
+                scope=self.current_scope,
             )
         )
 
@@ -1670,6 +1676,7 @@ class _BodyScanner(ast.NodeVisitor):
                     section=self._section(node.lineno),
                     parallel=is_parallel,
                     parallel_kind=p_kind,
+                    scope=self.current_scope,
                 )
             )
             return
@@ -1751,6 +1758,7 @@ class _BodyScanner(ast.NodeVisitor):
                     subcommand=subcmd,
                     col=node.col_offset,
                     seq_kind=seq_kind,
+                    scope=self.current_scope,
                 )
             )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
@@ -1975,8 +1976,296 @@ def test_calls_source_order_and_html_spine_rendering(tmp_path: pathlib.Path) -> 
     html1 = (out1 / "spine.html").read_text(encoding="utf-8")
     html2 = (out2 / "spine.html").read_text(encoding="utf-8")
     assert html1 == html2
-    for marker in ("groupPhases", "phase-block", "phase-details", "sortEdgesByFirstCallLine"):
+    for marker in ("groupPhases", "phase-block", "phase-details", "expandAndSortCallsites"):
         assert marker in html1
+
+
+def test_nested_closure_scope_and_nested_steps_standalone(tmp_path: pathlib.Path) -> None:
+    """Nested closures record `CallSite.scope` and emit depth-1 nested steps under parent calls."""
+    _write(
+        tmp_path,
+        "src/dispatch.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run_batch(items, handler):
+            return [handler(x) for x in items]
+
+        def run_pool(items, handler):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(handler, items))
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/leaf.py",
+        """
+        def check_item(item):
+            return bool(item)
+
+        def transform_item(item, cfg):
+            return (item, cfg)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/job.py",
+        """
+        from functools import partial
+        from src.dispatch import run_batch, run_pool
+        from src.leaf import check_item, transform_item
+
+        def build_cfg():
+            return {"mode": "fast"}
+
+        def prepare_items():
+            return [1, 2, 3]
+
+        def execute():
+            cfg = build_cfg()
+            items = prepare_items()
+
+            def _handle_one(item, cfg_arg):
+                def _inner_probe(x):
+                    return check_item(x)
+
+                ok = _inner_probe(item)
+                return transform_item(ok, cfg_arg)
+
+            def _self_ref():
+                check_item(1)
+                return run_batch([], handler=_self_ref)
+
+            a = run_batch(items, handler=partial(_handle_one, cfg_arg=cfg))
+            b = run_pool(a, _self_ref)
+            return b
+
+        if __name__ == "__main__":
+            execute()
+        """,
+    )
+
+    graph = model.build(["src"], root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes}
+    exec_id = by_name["execute"]["id"]
+    check_id = by_name["check_item"]["id"]
+    tr_id = by_name["transform_item"]["id"]
+
+    check_edge = next(e for e in graph.edges if e["f"] == exec_id and e["t"] == check_id)
+    assert sorted(c["scope"] for c in check_edge["calls"]) == ["_handle_one._inner_probe", "_self_ref"]
+    tr_edge = next(e for e in graph.edges if e["f"] == exec_id and e["t"] == tr_id)
+    assert tr_edge["calls"][0]["scope"] == "_handle_one"
+
+    flow = next(f for f in graph.step_flows if f["file"] == "src/job.py")
+    assert flow["delegatedTo"] == "execute"
+    steps = flow["steps"]
+
+    parent_batch = next(s for s in steps if s["calleeName"] == "run_batch" and not s["nestedInStepId"])
+    parent_pool = next(s for s in steps if s["calleeName"] == "run_pool" and not s["nestedInStepId"])
+
+    nested_batch = [s for s in steps if s["nestedInStepId"] == parent_batch["id"]]
+    assert [s["calleeName"] for s in nested_batch] == ["transform_item"]
+    assert nested_batch[0]["viaScope"] == "_handle_one"
+    assert nested_batch[0]["phaseId"] == parent_batch["phaseId"]
+    assert nested_batch[0]["phaseAnchorStepId"] == parent_batch["phaseAnchorStepId"]
+    assert nested_batch[0]["callerNodeId"] == exec_id
+    # `item` was shadowed by `_handle_one`'s parameter; `cfg` is captured, `transform_item` uses `cfg_arg`.
+    assert nested_batch[0]["directDeps"] == []
+
+    nested_pool = [s for s in steps if s["nestedInStepId"] == parent_pool["id"]]
+    assert [s["calleeName"] for s in nested_pool] == ["check_item", "run_batch"]
+    assert all(s["viaScope"] == "_self_ref" for s in nested_pool)
+    assert all(s["phaseId"] == parent_pool["phaseId"] for s in nested_pool)
+
+
+def test_nested_closure_steps_in_dag_delegated_script(tmp_path: pathlib.Path) -> None:
+    """Delegated script closures emit nested steps inside DAG stages without corrupting DAG boundaries."""
+    _write(
+        tmp_path,
+        "src/common/runner.py",
+        """
+        def map_records(records, fn):
+            return [fn(r) for r in records]
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/common/leaf_ops.py",
+        """
+        def score_record(rec):
+            return rec
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/jobs/stage_worker.py",
+        """
+        from src.common.runner import map_records
+        from src.common.leaf_ops import score_record
+
+        def main():
+            recs = [1, 2]
+
+            def _per_record(rec):
+                return score_record(rec)
+
+            return map_records(recs, worker_cb=_per_record)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/pipeline_dag.py",
+        """
+        from airflow.decorators import dag, task
+
+        class RunScriptOp:
+            def __init__(self, task_id, script_path):
+                self.task_id = task_id
+
+        @dag(dag_id="demo_nested_dag")
+        def build_dag():
+            @task
+            def tail_check():
+                return True
+
+            step_a = RunScriptOp(task_id="worker_stage", script_path="src/jobs/stage_worker.py")
+            step_b = tail_check()
+            step_a >> step_b
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    assert len(graph.step_flows) == 1
+    flow = graph.step_flows[0]
+    steps = flow["steps"]
+
+    parent = next(s for s in steps if s["calleeName"] == "map_records")
+    nested = [s for s in steps if s.get("nestedInStepId") == parent["id"]]
+    assert [s["calleeName"] for s in nested] == ["score_record"]
+    assert nested[0]["viaScope"] == "_per_record"
+    assert nested[0]["phaseId"] == parent["phaseId"]
+    assert nested[0]["sourceFileId"] == parent["sourceFileId"]
+    assert nested[0]["callerNodeId"] == parent["callerNodeId"]
+
+    tail = next(s for s in steps if "tail_check" in s["calleeName"])
+    tail_dep_ids = {d["stepId"] for d in tail["directDeps"]}
+    assert parent["id"] in tail_dep_ids
+    assert nested[0]["id"] not in tail_dep_ids
+
+
+def test_html_callsite_chips_context_badges_and_nested_steps(tmp_path: pathlib.Path) -> None:
+    """Rendered HTML includes per-callsite chips, context highlighting, step badges, and nested steps."""
+    _write(
+        tmp_path,
+        "src/shared.py",
+        """
+        def check_code(code):
+            return bool(code)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/wrapper.py",
+        """
+        def run_items(items, cb):
+            return [cb(i) for i in items]
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/alpha/entry.py",
+        """
+        from src.shared import check_code
+        from src.wrapper import run_items
+
+        def main():
+            check_code("a1")
+
+            def _cb(x):
+                return check_code(x)
+
+            run_items(["a2"], fn=_cb)
+            check_code("a3")
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/beta/entry.py",
+        """
+        from src.shared import check_code
+
+        def main():
+            check_code("b1")
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+
+    out1 = tmp_path / "o1"
+    out2 = tmp_path / "o2"
+    render.main(["--root", str(tmp_path), "--name", "ui_check", "--out-dir", str(out1)])
+    render.main(["--root", str(tmp_path), "--name", "ui_check", "--out-dir", str(out2)])
+
+    html1 = (out1 / "ui_check.html").read_text(encoding="utf-8")
+    html2 = (out2 / "ui_check.html").read_text(encoding="utf-8")
+    assert html1 == html2
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    for marker in (
+        "expandAndSortCallsites",
+        "findStepHit",
+        "buildStepNavCtx",
+        "makeContextBanner",
+        "makeCallsiteChip",
+        "makeNestedStepsWrap",
+        "ctx-banner",
+        "ctx-active",
+        "step-badge",
+        "chip-loc",
+        "chip-scope",
+        "step-nested-wrap",
+    ):
+        assert marker in tpl
+
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "fetch(",
+        "XMLHttpRequest",
+        "makeNestedTree",
+        "times total",
+    ):
+        assert forbidden not in tpl
+
+    payload_raw = html1.split('<script type="application/json" id="graph-data">', 1)[1].split(
+        "</script>", 1
+    )[0]
+    data = json.loads(payload_raw)
+    shared_node = next(n for n in data["nodes"] if n["name"] == "check_code")
+    inc_edges = [e for e in data["edges"] if e["t"] == shared_node["id"] and e["kind"] == "call"]
+    all_calls = [c for e in inc_edges for c in e["calls"]]
+    assert len(all_calls) == 4
+    assert any(c.get("scope") == "_cb" for c in all_calls)
+
+    alpha_flow = next(f for f in data["stepFlows"] if f["file"] == "src/alpha/entry.py")
+    nested_steps = [s for s in alpha_flow["steps"] if s.get("nestedInStepId")]
+    assert len(nested_steps) == 1
+    assert nested_steps[0]["calleeName"] == "check_code"
+    assert nested_steps[0]["viaScope"] == "_cb"
+    assert nested_steps[0]["sourceFileId"]
+    assert nested_steps[0]["callerNodeId"]
+
 
 
 
