@@ -292,11 +292,14 @@ def test_stepflow_stages_labels_and_reduction(sample_project: pathlib.Path) -> N
     assert "ancestry" not in nb_flow
     step_by_id = {s["id"]: s for s in nb_flow["steps"]}
     assert [st["title"] for st in nb_flow["stages"]] == [
+        "Pipeline Overview",
         "Load & Clean",
         "Feature Engineering",
         "Train & Export",
     ]
-    feat_stage = nb_flow["stages"][1]
+    assert nb_flow["stages"][0]["stepCount"] == 0
+    assert nb_flow["stages"][0]["stepIds"] == []
+    feat_stage = nb_flow["stages"][2]
     assert "rows" not in feat_stage
     assert feat_stage["stepCount"] == 3
     assert [step_by_id[sid]["calleeName"] for sid in feat_stage["stepIds"]] == [
@@ -2265,6 +2268,208 @@ def test_html_callsite_chips_context_badges_and_nested_steps(tmp_path: pathlib.P
     assert nested_steps[0]["viaScope"] == "_cb"
     assert nested_steps[0]["sourceFileId"]
     assert nested_steps[0]["callerNodeId"]
+
+
+def test_notebook_lists_all_sections_including_empty_ones(tmp_path: pathlib.Path) -> None:
+    """Notebooks emit every markdown/cell header stage in order, even sections with 0 calls."""
+    _write(
+        tmp_path,
+        "src/ops.py",
+        """
+        def fetch_data():
+            return [1, 2, 3]
+
+        def compute_score(xs):
+            return sum(xs)
+
+        def save_report(val):
+            return str(val)
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/01_explore.py",
+        """
+        # %% [markdown]
+        # # 1. Setup & Fetch
+
+        # %%
+        from src.ops import compute_score, fetch_data, save_report
+        raw = fetch_data()
+
+        # %% [markdown]
+        # # 2. Quick Inspect
+
+        # %%
+        print(len(raw))
+
+        # %% [markdown]
+        # # 3. Notes Only
+
+        # %%
+        label = "preview"
+
+        # %% [markdown]
+        # # 4. Score
+
+        # %%
+        total = compute_score(raw)
+
+        # %% [markdown]
+        # # 5. Sanity Checks
+
+        # %%
+        assert total >= 0
+
+        # %% [markdown]
+        # # 6. Save
+
+        # %%
+        out = save_report(total)
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/02_pure_eda.py",
+        """
+        # %% [markdown]
+        # # Intro
+
+        # %%
+        x = 1
+
+        # %% [markdown]
+        # # Middle
+
+        # %%
+        y = x + 1
+
+        # %% [markdown]
+        # # Wrap-up
+
+        # %%
+        print(y)
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+
+    exp = flows["01_explore.py"]
+    assert exp["stageKind"] == "stages"
+    assert [(st["title"], st["stepCount"]) for st in exp["stages"]] == [
+        ("1. Setup & Fetch", 1),
+        ("2. Quick Inspect", 0),
+        ("3. Notes Only", 0),
+        ("4. Score", 1),
+        ("5. Sanity Checks", 0),
+        ("6. Save", 1),
+    ]
+
+    eda = flows["02_pure_eda.py"]
+    assert eda["stageKind"] == "stages"
+    assert eda["steps"] == []
+    assert [(st["title"], st["stepCount"], st["stepIds"]) for st in eda["stages"]] == [
+        ("Intro", 0, []),
+        ("Middle", 0, []),
+        ("Wrap-up", 0, []),
+    ]
+
+
+def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.Path) -> None:
+    """Rendered HTML includes ordered Calls list, click-pinned Project Map, wide menus, and empty stages."""
+    _write(
+        tmp_path,
+        "src/steps.py",
+        """
+        def prepare_input(val):
+            return val
+
+        def validate_item(val):
+            return bool(val)
+
+        def finalize_output(flag):
+            return flag
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/orchestrator.py",
+        """
+        from src.steps import finalize_output, prepare_input, validate_item
+
+        def process_very_long_pipeline_function_name(seed):
+            def _inner_validator(v):
+                return validate_item(v)
+
+            prepped = prepare_input(seed)
+            ok = _inner_validator(prepped)
+            return finalize_output(ok)
+
+        if __name__ == "__main__":
+            process_very_long_pipeline_function_name("x")
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/01_notes_and_code.py",
+        """
+        # %% [markdown]
+        # # Intro Notes
+
+        # %%
+        flag = True
+
+        # %% [markdown]
+        # # Execute Helper
+
+        # %%
+        from src.steps import finalize_output
+        finalize_output(flag)
+        """,
+    )
+
+    out1 = tmp_path / "r1"
+    out2 = tmp_path / "r2"
+    render.main(["--root", str(tmp_path), "--name", "ux_v2", "--out-dir", str(out1)])
+    render.main(["--root", str(tmp_path), "--name", "ux_v2", "--out-dir", str(out2)])
+
+    html1 = (out1 / "ux_v2.html").read_text(encoding="utf-8")
+    html2 = (out2 / "ux_v2.html").read_text(encoding="utf-8")
+    assert html1 == html2
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert tpl.count("%%GRAPH_DATA%%") == 1
+    for marker in (
+        "makeFnCallsSection",
+        "makeFnCallRow",
+        "fn-call-list",
+        "fn-call-row",
+        "applyBoxHighlight",
+        "clearOverviewPin",
+        "ov-hc-actions",
+        "col-resizer",
+        "bindColResizer",
+        "stage-empty",
+    ):
+        assert marker in tpl
+
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "fetch(",
+        "XMLHttpRequest",
+        "makeNestedTree",
+        "times total",
+    ):
+        assert forbidden not in tpl
+    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+
 
 
 

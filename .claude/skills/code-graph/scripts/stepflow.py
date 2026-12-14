@@ -618,8 +618,10 @@ def _unwrap_main_delegate(
     return target, target.name
 
 
-def _use_explicit_sections(steps: list[_RawStep], exec_node: CodeNode) -> bool:
-    if exec_node.kind == "notebook" and any(s.section for s in steps):
+def _use_explicit_sections(
+    steps: list[_RawStep], exec_node: CodeNode, ordered_sections: list[str] | None = None
+) -> bool:
+    if exec_node.kind == "notebook" and (ordered_sections or any(s.section for s in steps)):
         return True
     return len({s.section for s in steps}) >= 2
 
@@ -766,13 +768,14 @@ def _annotate_phases(
     exec_node: CodeNode,
     node_by_id: dict[str, CodeNode],
     phase_start: int = 1,
+    ordered_sections: list[str] | None = None,
 ) -> tuple[list[_RawStep], int]:
     top_steps, children_by_parent = _partition_nested_steps(steps)
     deps_of: dict[str, set[str]] = {}
     for edge in reduced_edges:
         deps_of.setdefault(edge["t"], set()).add(edge["f"])
 
-    use_sections = _use_explicit_sections(top_steps, exec_node)
+    use_sections = _use_explicit_sections(top_steps, exec_node, ordered_sections)
     raw_phases: list[tuple[list[_RawStep], str | None, str]] = []
     has_nested = set(children_by_parent)
     for sec_title, run in _split_section_runs(top_steps, use_sections):
@@ -824,9 +827,46 @@ def _build_body_steps(
     )
     reduced_edges = _transitive_reduce([s.id for s in steps], raw_edges)
     annotated, next_phase = _annotate_phases(
-        steps, reduced_edges, exec_node, node_by_id, phase_start=phase_start
+        steps,
+        reduced_edges,
+        exec_node,
+        node_by_id,
+        phase_start=phase_start,
+        ordered_sections=finfo.ordered_sections,
     )
     return annotated, reduced_edges, next_phase
+
+
+def _group_notebook_stages(step_dicts: list[dict], ordered_sections: list[str]) -> list[dict]:
+    """Emit every notebook heading stage in document order, including 0-step sections."""
+    runs: list[tuple[str, list[str]]] = []
+    for step in step_dicts:
+        sec = step.get("section", "")
+        if runs and runs[-1][0] == sec:
+            runs[-1][1].append(step["id"])
+        else:
+            runs.append((sec, [step["id"]]))
+
+    stages: list[dict] = []
+    r_idx = 0
+    if runs and runs[0][0] == "":
+        sids = runs[0][1]
+        stages.append({"title": "", "stepCount": len(sids), "stepIds": sids})
+        r_idx = 1
+
+    for sec_title in ordered_sections:
+        if r_idx < len(runs) and runs[r_idx][0] == sec_title:
+            sids = runs[r_idx][1]
+            stages.append({"title": sec_title, "stepCount": len(sids), "stepIds": sids})
+            r_idx += 1
+        else:
+            stages.append({"title": sec_title, "stepCount": 0, "stepIds": []})
+
+    while r_idx < len(runs):
+        sec, sids = runs[r_idx]
+        stages.append({"title": sec, "stepCount": len(sids), "stepIds": sids})
+        r_idx += 1
+    return stages
 
 
 def _group_stages(step_dicts: list[dict]) -> list[dict]:
@@ -856,7 +896,9 @@ def _serialize_standard_flow(
 ) -> tuple[list[dict], list[dict], list[dict], str, str]:
     exec_node, delegated_to = _unwrap_main_delegate(node, finfo, resolved, node_by_id)
     steps, reduced_edges, _ = _build_body_steps(exec_node, finfo, resolved, node_by_id)
-    stage_kind = "stages" if _use_explicit_sections(steps, exec_node) else "phases"
+    stage_kind = (
+        "stages" if _use_explicit_sections(steps, exec_node, finfo.ordered_sections) else "phases"
+    )
 
     num_by_id = {s.id: s.num for s in steps}
     deps_by_target: dict[str, list[dict]] = {}
@@ -896,7 +938,12 @@ def _serialize_standard_flow(
         }
         for s in steps
     ]
-    return step_dicts, reduced_edges, _group_stages(step_dicts), stage_kind, delegated_to
+    stages = (
+        _group_notebook_stages(step_dicts, finfo.ordered_sections)
+        if exec_node.kind == "notebook" and finfo.ordered_sections
+        else _group_stages(step_dicts)
+    )
+    return step_dicts, reduced_edges, stages, stage_kind, delegated_to
 
 
 def _compose_flow_dict(

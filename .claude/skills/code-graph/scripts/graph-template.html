@@ -62,13 +62,20 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 /* ---------- adaptive shell ---------- */
 .shell{display:flex;height:100vh;width:100%}
 #sidebar{
-  flex:0 0 240px;background:var(--surface-subtle);border-right:1px solid var(--border);
+  flex:0 0 clamp(280px,22vw,360px);min-width:240px;max-width:46vw;overflow-x:hidden;
+  background:var(--surface-subtle);border-right:1px solid var(--border);
   display:flex;flex-direction:column;height:100vh;overflow-y:auto;overscroll-behavior:contain;
 }
 #subnav{
-  flex:0 0 264px;background:var(--surface-mid);border-right:1px solid var(--border);
+  flex:0 0 clamp(300px,24vw,400px);min-width:240px;max-width:46vw;overflow-x:hidden;
+  background:var(--surface-mid);border-right:1px solid var(--border);
   display:flex;flex-direction:column;height:100vh;overflow-y:auto;overscroll-behavior:contain;
 }
+.col-resizer{
+  flex:0 0 5px;cursor:col-resize;background:transparent;position:relative;
+  transition:background .12s;user-select:none;touch-action:none;
+}
+.col-resizer:hover,.col-resizer.dragging{background:var(--accent-border)}
 #content{
   flex:1 1 auto;min-width:0;height:100vh;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);
 }
@@ -85,7 +92,7 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 /* ---------- left sidebar (#sidebar) ---------- */
 .sb-top{padding:16px 14px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
 .sb-brand{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-.sb-title{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;word-break:break-word}
+.sb-title{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .sb-sub{font-size:12px;color:var(--text-secondary);margin-top:2px;font-variant-numeric:tabular-nums}
 #search{
   width:100%;border:1px solid var(--border);background:var(--bg);border-radius:6px;
@@ -100,9 +107,9 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 }
 .nav-list{display:flex;flex-direction:column;gap:2px}
 .nav-item{
-  width:100%;border:1px solid transparent;background:transparent;border-radius:6px;
+  width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:6px;
   padding:7px 9px;font-size:13px;cursor:pointer;text-align:left;color:var(--text-secondary);
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  display:flex;align-items:flex-start;justify-content:space-between;gap:8px;
   transition:background .12s,color .12s,border-color .12s;
 }
 .nav-item:hover{background:var(--surface-hover);color:var(--text)}
@@ -110,22 +117,23 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
   background:var(--accent-bg);border-color:var(--accent-border);
   color:var(--accent);font-weight:600;
 }
-.nav-left{display:flex;align-items:center;gap:7px;min-width:0}
-.nav-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-left{display:flex;align-items:flex-start;gap:7px;flex:1 1 auto;min-width:0}
+.nav-txt{min-width:0;overflow-wrap:anywhere;word-break:break-word;line-height:1.35}
 .nav-ord{
   font-size:11.5px;font-weight:600;color:var(--text-muted);flex:0 0 auto;
-  min-width:14px;text-align:center;font-variant-numeric:tabular-nums;
+  min-width:14px;text-align:center;font-variant-numeric:tabular-nums;margin-top:2px;
 }
 .nav-item[aria-current="page"] .nav-ord{color:var(--accent)}
-.nav-cnt{font-size:11.5px;color:var(--text-muted);flex:0 0 auto;font-variant-numeric:tabular-nums}
+.nav-cnt{font-size:11.5px;color:var(--text-muted);flex:0 0 auto;font-variant-numeric:tabular-nums;margin-top:2px}
 .mod-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--tag-dot,var(--text-muted))}
+.nav-left .mod-dot{margin-top:6px}
 .mod-dot.lg{width:9px;height:9px}
 
 /* ---------- 2nd column stage subnav (#subnav, Entrypoints only) ---------- */
 .sub-head{padding:16px 16px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
 .sub-head-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.sub-title{margin:0;font-size:14px;font-weight:700;word-break:break-word;line-height:1.3}
-.sub-path{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;color:var(--text-muted);word-break:break-word}
+.sub-title{margin:0;font-size:14px;font-weight:700;overflow-wrap:anywhere;word-break:break-word;line-height:1.3;min-width:0}
+.sub-path{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;color:var(--text-muted);overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .sub-list{padding:14px 10px 28px;display:flex;flex-direction:column;gap:8px}
 .sub-sec-lbl{
   font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
@@ -134,10 +142,10 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 .sub-all-wrap{padding-bottom:10px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
 .sub-stages{display:flex;flex-direction:column;gap:6px}
 .sub-item{
-  width:100%;border:1px solid transparent;border-left:3px solid transparent;
+  width:100%;min-width:0;border:1px solid transparent;border-left:3px solid transparent;
   background:transparent;border-radius:6px;padding:10px 11px;
   cursor:pointer;text-align:left;color:var(--text-secondary);
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
   transition:background .12s,color .12s,border-color .12s;
 }
 .sub-item:hover{background:var(--surface-hover);color:var(--text)}
@@ -145,7 +153,8 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
   background:var(--accent-bg);border-color:var(--accent-border);
   border-left-color:var(--accent);color:var(--text);font-weight:600;
 }
-.sub-item-title{font-size:13px;line-height:1.35;word-break:break-word}
+.sub-item-title{flex:1 1 auto;min-width:0;font-size:13px;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
+.sub-item.is-empty .sub-item-title{color:var(--text-muted)}
 .sub-item[aria-current="true"] .sub-item-title{color:var(--accent)}
 
 /* ---------- buttons, pills & semantic badges ---------- */
@@ -218,11 +227,25 @@ svg#module-map.grabbing{cursor:grabbing}
   padding:12px 14px;width:min(360px,calc(100% - 40px));box-shadow:var(--card-shadow);
   display:flex;flex-direction:column;gap:9px;
 }
-.ov-hc-title{font-size:13px;font-weight:700;color:var(--text);word-break:break-word}
+.ov-hover-card.pinned{
+  pointer-events:auto;border-color:var(--accent-border);
+  max-height:calc(100% - 96px);overflow-y:auto;
+}
+.ov-hc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.ov-hc-title{font-size:13px;font-weight:700;color:var(--text);word-break:break-word;min-width:0}
 .ov-hc-meta{font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .ov-hc-sec{display:flex;flex-direction:column;gap:4px}
 .ov-hc-sec-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
 .ov-hc-item{font-size:12px;color:var(--text-secondary);line-height:1.4;word-break:break-word}
+.ov-hc-link{
+  border:0;background:transparent;padding:2px 0;margin:0;cursor:pointer;text-align:left;
+  font-size:12px;color:var(--text-secondary);line-height:1.4;word-break:break-word;
+}
+.ov-hc-link:hover{color:var(--accent);text-decoration:underline}
+.ov-hc-actions{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding-top:6px;border-top:1px solid var(--border-subtle);
+}
 .ov-hc-fns{display:flex;flex-wrap:wrap;gap:5px}
 .ov-hc-chip{
   font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11px;
@@ -269,6 +292,7 @@ svg#module-map.grabbing{cursor:grabbing}
 .m-box rect.box{fill:var(--surface);stroke:var(--border);stroke-width:1.5;transition:stroke .14s,stroke-width .14s,fill .14s}
 .m-box.art-box rect.box{stroke:var(--warn);stroke-dasharray:5 3}
 .m-box:hover rect.box,.m-box:focus-visible rect.box{stroke:var(--accent);stroke-width:2.2;fill:var(--surface-hover)}
+.m-box.selected rect.box{stroke:var(--accent);stroke-width:2.5;fill:var(--surface-hover)}
 .m-box:focus{outline:none}
 .m-accent-bar{fill:var(--accent)}
 .m-accent-bar.api{fill:var(--api)}
@@ -284,14 +308,14 @@ svg#module-map.grabbing{cursor:grabbing}
 .m-sub{font-size:11.5px;fill:var(--text-secondary)}
 .m-foot{font-size:10.5px;fill:var(--text-muted)}
 .m-open-cue{font-size:11px;font-weight:600;fill:var(--accent);opacity:0;transition:opacity .14s}
-.m-box:hover .m-open-cue,.m-box:focus-visible .m-open-cue{opacity:1}
+.m-box:hover .m-open-cue,.m-box:focus-visible .m-open-cue,.m-box.selected .m-open-cue{opacity:1}
 
 /* ---------- editorial page headers ---------- */
 .page-head{padding:0 0 18px;margin-bottom:22px;border-bottom:1px solid var(--border)}
 .head-eyebrow{font-size:12px;font-weight:600;color:var(--text-muted);margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .head-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
-.page-title{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.25;word-break:break-word}
+.page-title{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.25;overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .page-doc{margin:8px 0 0;color:var(--text-secondary);font-size:14px;line-height:1.6;max-width:70ch}
 .head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .head-meta{margin-top:14px;display:flex;flex-direction:column;gap:8px}
@@ -302,8 +326,10 @@ svg#module-map.grabbing{cursor:grabbing}
   background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
 }
+.stage-divider.is-empty{opacity:.82}
 .stage-divider:first-child{margin-top:0}
 .stage-divider-title{margin:0;font-size:15.5px;font-weight:700;color:var(--text)}
+.stage-empty{margin:6px 0 4px 4px}
 .step-list{display:flex;flex-direction:column;gap:6px}
 .step-row{
   padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;
@@ -413,7 +439,7 @@ svg#module-map.grabbing{cursor:grabbing}
 .fn-sig-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .fn-caret{color:var(--text-muted);font-weight:700;display:inline-block;transition:transform .14s,color .12s}
 .fn-acc[open] .fn-caret{transform:rotate(90deg);color:var(--accent)}
-.fn-sig{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13.5px;word-break:break-word}
+.fn-sig{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13.5px;overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .fn-sig-name{font-weight:700;color:var(--text)}
 .fn-sig-rest{font-weight:400;color:var(--text-secondary)}
 .fn-short-doc{margin:4px 0 0 18px;font-size:13px;color:var(--text-secondary);max-width:70ch}
@@ -422,6 +448,28 @@ svg#module-map.grabbing{cursor:grabbing}
   margin:4px 0 16px;padding:16px 20px;
   background:var(--surface-subtle);border:1px solid var(--border-subtle);border-radius:8px;
   display:flex;flex-direction:column;gap:12px;
+}
+.fn-calls-sec{display:flex;flex-direction:column;gap:6px}
+.fn-call-list{
+  display:flex;flex-direction:column;
+  border:1px solid var(--border-subtle);border-radius:7px;background:var(--surface);overflow:hidden;
+}
+.fn-call-row{
+  padding:9px 12px;border-bottom:1px solid var(--border-subtle);
+  display:flex;flex-direction:column;gap:4px;transition:background .1s;
+}
+.fn-call-row:last-child{border-bottom:0}
+.fn-call-row:hover{background:var(--surface-subtle)}
+.fn-call-row.is-nested{
+  padding-left:28px;
+  background:color-mix(in srgb,var(--surface-subtle) 55%,var(--surface));
+  border-left:2px dashed var(--accent-border);
+}
+.fn-call-row.ctx-active{background:var(--accent-bg);box-shadow:inset 3px 0 0 var(--accent)}
+.fn-call-doc{margin-left:35px;font-size:12.5px;color:var(--text-secondary);line-height:1.45}
+.fn-call-args{
+  margin-left:35px;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  font-size:12px;color:var(--text-muted);word-break:break-word;
 }
 .param-tbl,.env-tbl{width:100%;max-width:860px;border-collapse:collapse;font-size:12.5px}
 .param-tbl th,.param-tbl td,.env-tbl th,.env-tbl td{border-bottom:1px solid var(--border-subtle);padding:8px 10px;text-align:left;vertical-align:top}
@@ -503,9 +551,10 @@ svg#module-map.grabbing{cursor:grabbing}
   body{overflow:auto}
   .shell{flex-direction:column;height:auto}
   .mob-bar{display:flex}
-  #sidebar{display:none;width:100%;height:auto;border-right:0;border-bottom:1px solid var(--border)}
+  #sidebar{display:none;flex:none!important;width:100%!important;max-width:100%;height:auto;border-right:0;border-bottom:1px solid var(--border)}
   #sidebar.open{display:flex}
-  #subnav{flex:none;width:100%;height:auto;max-height:240px;border-right:0;border-bottom:1px solid var(--border)}
+  #subnav{flex:none!important;width:100%!important;max-width:100%;height:auto;max-height:240px;border-right:0;border-bottom:1px solid var(--border)}
+  .col-resizer{display:none!important}
   #content{height:auto}
   #content.overview-mode{height:76vh}
   .content-inner{padding:20px 16px 52px}
@@ -535,8 +584,10 @@ svg#module-map.grabbing{cursor:grabbing}
     </div>
     <div class="sb-nav" id="sb-nav"></div>
   </nav>
+  <div class="col-resizer" id="resizer-sidebar" title="Drag to resize menu"></div>
 
   <aside id="subnav" class="hidden" aria-label="Stage navigation"></aside>
+  <div class="col-resizer hidden" id="resizer-subnav" title="Drag to resize stage menu"></div>
 
   <main id="content">
     <div id="main-pane"></div>
@@ -649,10 +700,12 @@ STEP_FLOWS.forEach((flow, flowIdx) => {
   const epNode = nodeById.get(flow.entrypointId);
   const flowFileId = (epNode && epNode.fileId) || fileIdByPath.get(flow.file) || "";
   const stages = flow.stages || [];
+  const stepById = new Map((flow.steps || []).map((s) => [s.id, s]));
   (flow.steps || []).forEach((st) => {
     if(!st.targetNodeId || !st.line) return;
     const sIdx = stages.findIndex((sg) => (sg.stepIds || []).includes(st.id));
     const stageIdx = flow.stageKind === "phases" ? "all" : (sIdx >= 0 ? sIdx : defaultStageIdx(flow));
+    const parentStep = st.nestedInStepId ? stepById.get(st.nestedInStepId) : null;
     const hit = {
       flowIdx,
       stageIdx,
@@ -660,6 +713,8 @@ STEP_FLOWS.forEach((flow, flowIdx) => {
       stepNum: st.num,
       flowTitle: flow.displayTitle || flow.name,
       viaScope: st.viaScope || "",
+      nestedInStepId: st.nestedInStepId || null,
+      parentLine: (parentStep && parentStep.line) || st.line,
     };
     const callerId = st.callerNodeId || flow.entrypointId || "";
     const srcFid = st.sourceFileId || flowFileId;
@@ -679,8 +734,10 @@ function findStepHit(callerId, callerFileId, targetId, line){
     const byFile = stepHitsByFileTargetLine.get(`${callerFileId}|${targetId}|${line}`);
     if(byFile && byFile.length) return byFile[0];
   }
-  const byTarget = stepHitsByTargetLine.get(`${targetId}|${line}`);
-  if(byTarget && byTarget.length === 1) return byTarget[0];
+  if(!callerId && !callerFileId){
+    const byTarget = stepHitsByTargetLine.get(`${targetId}|${line}`);
+    if(byTarget && byTarget.length === 1) return byTarget[0];
+  }
   return null;
 }
 
@@ -689,9 +746,12 @@ let navContext = null;
 let searchTerm = "";
 let fitOverview = null;
 let zoomOverview = null;
+let clearOverviewPin = null;
 
 const navEl = document.getElementById("sb-nav");
 const subnavEl = document.getElementById("subnav");
+const resizerSidebar = document.getElementById("resizer-sidebar");
+const resizerSubnav = document.getElementById("resizer-subnav");
 const contentEl = document.getElementById("content");
 const paneEl = document.getElementById("main-pane");
 const searchInput = document.getElementById("search");
@@ -976,6 +1036,7 @@ function makeSubBtn(title, countText, active, onClick){
 function renderSubnav(){
   clearEl(subnavEl);
   subnavEl.classList.add("hidden");
+  resizerSubnav.classList.add("hidden");
   if(searchTerm) return;
 
   if(view.kind === "flow"){
@@ -986,6 +1047,7 @@ function renderSubnav(){
     if(!multi && (flow.steps || []).length < 2) return;
 
     subnavEl.classList.remove("hidden");
+    resizerSubnav.classList.remove("hidden");
     const head = h("div", "sub-head");
     const ht = h("div", "sub-head-top");
     ht.appendChild(h("span", "badge " + epBadgeClass(flow.kind, flow.trigger), flow.trigger || flow.kind));
@@ -1010,7 +1072,10 @@ function renderSubnav(){
       list.appendChild(h("div", "sub-sec-lbl", secLabel));
       const sec = h("div", "sub-stages");
       stages.forEach((st, sIdx) => {
-        sec.appendChild(makeSubBtn(st.title || `Stage ${sIdx + 1}`, st.stepCount, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx})));
+        const cnt = st.stepCount ?? (st.stepIds || []).length;
+        const btn = makeSubBtn(st.title || `Stage ${sIdx + 1}`, cnt, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx}));
+        if(cnt === 0) btn.classList.add("is-empty");
+        sec.appendChild(btn);
       });
       list.appendChild(sec);
     } else {
@@ -1038,6 +1103,7 @@ function renderSubnav(){
 
   if(view.kind === "allRoutes" && STEP_FLOWS.length){
     subnavEl.classList.remove("hidden");
+    resizerSubnav.classList.remove("hidden");
     const activeIdx = Math.max(0, Math.min(STEP_FLOWS.length - 1, view.routeIdx || 0));
     const head = h("div", "sub-head");
     head.appendChild(h("h2", "sub-title", "Routes & Commands"));
@@ -1103,7 +1169,7 @@ function buildLegend(){
   if(META.parallelCalls){
     leg.appendChild(h("span", "leg-item", "⚡ parallel"));
   }
-  leg.appendChild(h("span", "leg-item", "Hover edge/card for details · click to open"));
+  leg.appendChild(h("span", "leg-item", "Click card/edge to pin highlight · double-click or panel button to open · Esc to clear"));
   return leg;
 }
 
@@ -1207,6 +1273,7 @@ function populateOverviewSvg(svg, hoverCard){
   const nbs = new Map([...fvFiles.map((f) => [f.id, new Set([f.id])]), ...ARTIFACTS.map((a) => [a.id, new Set([a.id])])]);
   const pillLayer = sEl("g", {id:"ov-pills"});
   let wasDragged = () => false;
+  let pinned = null;
 
   const shortName = (id) => {
     const d = fileDisplayName.get(id);
@@ -1217,18 +1284,39 @@ function populateOverviewSvg(svg, hoverCard){
     return a ? a.file : id;
   };
 
-  function showHoverCardForEdge(edgeRec){
+  function makeDismissBtn(){
+    const btn = h("button", "ctx-dismiss", "×");
+    btn.title = "Clear highlight (Esc)";
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); clearPin(); });
+    return btn;
+  }
+
+  function showHoverCardForEdge(edgeRec, isPinned){
     clearEl(hoverCard);
     hoverCard.classList.remove("hidden");
+    hoverCard.classList.toggle("pinned", Boolean(isPinned));
+    const head = h("div", "ov-hc-head");
     if(edgeRec.isArtifact){
       const title = edgeRec.artMode === "read"
         ? `${shortName(edgeRec.dst)} reads ${shortName(edgeRec.src)}`
         : `${shortName(edgeRec.src)} writes ${shortName(edgeRec.dst)}`;
-      hoverCard.appendChild(h("div", "ov-hc-title", title));
+      head.appendChild(h("div", "ov-hc-title", title));
+      if(isPinned) head.appendChild(makeDismissBtn());
+      hoverCard.appendChild(head);
       hoverCard.appendChild(h("div", "ov-hc-meta", edgeRec.artMode === "read" ? "Reads file artifact" : "Writes file artifact"));
+      if(isPinned){
+        const acts = h("div", "ov-hc-actions");
+        const artId = nodeById.get(edgeRec.dst)?.kind === "artifact" ? edgeRec.dst : edgeRec.src;
+        const openArt = h("button", "btn sm", "Inspect Artifact →");
+        openArt.addEventListener("click", () => navigate({kind:"artifacts"}, "fn-acc-" + artId));
+        acts.appendChild(openArt);
+        hoverCard.appendChild(acts);
+      }
       return;
     }
-    hoverCard.appendChild(h("div", "ov-hc-title", `${shortName(edgeRec.src)} calls ${shortName(edgeRec.dst)}`));
+    head.appendChild(h("div", "ov-hc-title", `${shortName(edgeRec.src)} calls ${shortName(edgeRec.dst)}`));
+    if(isPinned) head.appendChild(makeDismissBtn());
+    hoverCard.appendChild(head);
     const fns = edgeRec.calledFnItems || [];
     if(fns.length){
       const wrap = h("div", "ov-hc-fns");
@@ -1246,45 +1334,90 @@ function populateOverviewSvg(svg, hoverCard){
     } else {
       hoverCard.appendChild(h("div", "ov-hc-meta", "Module import dependency"));
     }
+    if(isPinned){
+      const acts = h("div", "ov-hc-actions");
+      const openDst = h("button", "btn sm", `Open ${shortName(edgeRec.dst)} →`);
+      openDst.addEventListener("click", () => openEdgeTarget(edgeRec));
+      const openSrc = h("button", "btn sm", `Open ${shortName(edgeRec.src)} →`);
+      openSrc.addEventListener("click", () => openFileTarget(edgeRec.src));
+      acts.appendChild(openDst);
+      acts.appendChild(openSrc);
+      hoverCard.appendChild(acts);
+    }
   }
 
-  function appendConnGroup(parent, title, items, pickId){
+  function appendConnGroup(parent, title, items, pickId, isPinned){
     if(!items.length) return;
     const sec = h("div", "ov-hc-sec");
     sec.appendChild(h("div", "ov-hc-sec-lbl", title));
     items.forEach((e) => {
       const fns = e.calledFnItems || [];
       const desc = fns.length ? `${fns.length} function${fns.length === 1 ? "" : "s"}` : "imports";
-      sec.appendChild(h("div", "ov-hc-item", `${shortName(pickId(e))} — ${desc}`));
+      const nid = pickId(e);
+      if(isPinned){
+        const link = h("button", "ov-hc-link", `${shortName(nid)} — ${desc}`);
+        link.title = "Pin highlight on " + shortName(nid);
+        link.addEventListener("click", () => pinBox(nid));
+        sec.appendChild(link);
+      } else {
+        sec.appendChild(h("div", "ov-hc-item", `${shortName(nid)} — ${desc}`));
+      }
     });
     parent.appendChild(sec);
   }
 
-  function showHoverCardForBox(id){
+  function showHoverCardForBox(id, isPinned){
     const f = fileById.get(id);
     if(!f){
       const art = nodeById.get(id);
       if(!art) return;
       clearEl(hoverCard);
       hoverCard.classList.remove("hidden");
-      hoverCard.appendChild(h("div", "ov-hc-title", art.file));
+      hoverCard.classList.toggle("pinned", Boolean(isPinned));
+      const head = h("div", "ov-hc-head");
+      head.appendChild(h("div", "ov-hc-title", art.file));
+      if(isPinned) head.appendChild(makeDismissBtn());
+      hoverCard.appendChild(head);
       const rCnt = (art.readFiles || []).length, wCnt = (art.writeFiles || []).length;
       hoverCard.appendChild(h("div", "ov-hc-meta", `${wCnt} writer${wCnt === 1 ? "" : "s"} · ${rCnt} reader${rCnt === 1 ? "" : "s"}`));
+      if(isPinned){
+        const acts = h("div", "ov-hc-actions");
+        const openBtn = h("button", "btn sm", "Inspect Artifact →");
+        openBtn.addEventListener("click", () => navigate({kind:"artifacts"}, "fn-acc-" + art.id));
+        acts.appendChild(openBtn);
+        hoverCard.appendChild(acts);
+      }
       return;
     }
     const outs = edgeEls.filter((e) => e.src === id && !e.isArtifact);
     const ins = edgeEls.filter((e) => e.dst === id && !e.isArtifact);
     clearEl(hoverCard);
     hoverCard.classList.remove("hidden");
-    hoverCard.appendChild(h("div", "ov-hc-title", f.path));
+    hoverCard.classList.toggle("pinned", Boolean(isPinned));
+    const head = h("div", "ov-hc-head");
+    head.appendChild(h("div", "ov-hc-title", f.path));
+    if(isPinned) head.appendChild(makeDismissBtn());
+    hoverCard.appendChild(head);
     hoverCard.appendChild(h("div", "ov-hc-meta", f.docstring || (f.hasDefinitions ? `${f.defCount} function${f.defCount === 1 ? "" : "s"}` : "Entrypoint")));
-    appendConnGroup(hoverCard, "Calls", outs, (e) => e.dst);
-    appendConnGroup(hoverCard, "Called by", ins, (e) => e.src);
+    appendConnGroup(hoverCard, "Calls", outs, (e) => e.dst, isPinned);
+    appendConnGroup(hoverCard, "Called by", ins, (e) => e.src, isPinned);
+    if(isPinned){
+      const acts = h("div", "ov-hc-actions");
+      const openBtn = h("button", "btn sm", f.isEntrypointFile ? "Open Entrypoint →" : "Open Module →");
+      openBtn.addEventListener("click", () => openFileTarget(f.id));
+      acts.appendChild(openBtn);
+      hoverCard.appendChild(acts);
+    }
   }
 
   function clearHover(){
     hoverCard.classList.add("hidden");
-    boxEls.forEach((el) => el.classList.remove("dim"));
+    hoverCard.classList.remove("pinned");
+    boxEls.forEach((el) => {
+      el.classList.remove("dim", "selected");
+      const cue = el.querySelector(".m-open-cue");
+      if(cue) cue.textContent = cue.dataset.defaultLabel || "Click to pin";
+    });
     edgeEls.forEach((e) => {
       e.el.classList.remove("hi","dim");
       e.el.setAttribute("marker-end", `url(#${e.marker})`);
@@ -1292,8 +1425,20 @@ function populateOverviewSvg(svg, hoverCard){
     });
   }
 
-  function highlightGraph(activeBoxes, edgePred){
-    boxEls.forEach((el, id) => el.classList.toggle("dim", !activeBoxes.has(id)));
+  function clearPin(){
+    pinned = null;
+    clearHover();
+  }
+  clearOverviewPin = () => { if(pinned) clearPin(); };
+
+  function highlightGraph(activeBoxes, edgePred, selectedBoxId){
+    boxEls.forEach((el, id) => {
+      el.classList.toggle("dim", !activeBoxes.has(id));
+      const isSel = selectedBoxId === id;
+      el.classList.toggle("selected", isSel);
+      const cue = el.querySelector(".m-open-cue");
+      if(cue) cue.textContent = isSel ? "Pinned · dbl-click to open" : (cue.dataset.defaultLabel || "Click to pin");
+    });
     edgeEls.forEach((e) => {
       const hit = edgePred(e);
       e.el.classList.toggle("hi", hit);
@@ -1306,16 +1451,26 @@ function populateOverviewSvg(svg, hoverCard){
     });
   }
 
-  function setBoxHover(activeId){
+  function applyBoxHighlight(activeId, isPinned){
     if(!activeId){ clearHover(); return; }
-    highlightGraph(nbs.get(activeId) || new Set([activeId]), (e) => e.src === activeId || e.dst === activeId);
-    showHoverCardForBox(activeId);
+    highlightGraph(nbs.get(activeId) || new Set([activeId]), (e) => e.src === activeId || e.dst === activeId, isPinned ? activeId : null);
+    showHoverCardForBox(activeId, isPinned);
   }
 
-  function setEdgeHover(edgeRec){
+  function applyEdgeHighlight(edgeRec, isPinned){
     if(!edgeRec){ clearHover(); return; }
-    highlightGraph(new Set([edgeRec.src, edgeRec.dst]), (e) => e === edgeRec);
-    showHoverCardForEdge(edgeRec);
+    highlightGraph(new Set([edgeRec.src, edgeRec.dst]), (e) => e === edgeRec, null);
+    showHoverCardForEdge(edgeRec, isPinned);
+  }
+
+  function pinBox(id){
+    pinned = {kind:"box", id};
+    applyBoxHighlight(id, true);
+  }
+
+  function pinEdge(edgeRec){
+    pinned = {kind:"edge", edgeRec};
+    applyEdgeHighlight(edgeRec, true);
   }
 
   function openEdgeTarget(edgeRec){
@@ -1378,9 +1533,15 @@ function populateOverviewSvg(svg, hoverCard){
       isArtifact: Boolean(info.isArtifact), artMode: info.artMode || ""
     };
     const bindEdgeEvents = (el) => {
-      el.addEventListener("pointerenter", () => setEdgeHover(edgeRec));
-      el.addEventListener("pointerleave", () => setEdgeHover(null));
-      el.addEventListener("click", () => { if(!wasDragged()) openEdgeTarget(edgeRec); });
+      el.addEventListener("pointerenter", () => { if(!pinned) applyEdgeHighlight(edgeRec, false); });
+      el.addEventListener("pointerleave", () => { if(!pinned) clearHover(); });
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if(wasDragged()) return;
+        if(pinned && pinned.kind === "edge" && pinned.edgeRec === edgeRec) clearPin();
+        else pinEdge(edgeRec);
+      });
+      el.addEventListener("dblclick", (ev) => { ev.stopPropagation(); openEdgeTarget(edgeRec); });
     };
     bindEdgeEvents(hit);
     if(pillEl) bindEdgeEvents(pillEl);
@@ -1459,7 +1620,8 @@ function populateOverviewSvg(svg, hoverCard){
 
     const isEpTarget = f.isEntrypointFile && matchingFlows.length > 0;
     const cue = sEl("text", {x:p.w - 14, y:76, "text-anchor":"end", class:"m-open-cue"});
-    cue.textContent = isEpTarget ? "View steps →" : "View module →";
+    cue.textContent = "Click to pin";
+    cue.dataset.defaultLabel = "Click to pin";
     g.appendChild(cue);
 
     const openTarget = () => {
@@ -1470,10 +1632,26 @@ function populateOverviewSvg(svg, hoverCard){
         navigate({kind:"module", fileId:f.id});
       }
     };
-    g.addEventListener("pointerenter", () => setBoxHover(f.id));
-    g.addEventListener("pointerleave", () => setBoxHover(null));
-    g.addEventListener("click", () => { if(!wasDragged()) openTarget(); });
-    g.addEventListener("keydown", (ev) => { if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); openTarget(); } });
+    g.addEventListener("pointerenter", () => { if(!pinned) applyBoxHighlight(f.id, false); });
+    g.addEventListener("pointerleave", () => { if(!pinned) clearHover(); });
+    g.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if(wasDragged()) return;
+      if(pinned && pinned.kind === "box" && pinned.id === f.id) clearPin();
+      else pinBox(f.id);
+    });
+    g.addEventListener("dblclick", (ev) => { ev.stopPropagation(); openTarget(); });
+    g.addEventListener("keydown", (ev) => {
+      if(ev.key === " "){
+        ev.preventDefault();
+        if(pinned && pinned.kind === "box" && pinned.id === f.id) clearPin();
+        else pinBox(f.id);
+      } else if(ev.key === "Enter"){
+        ev.preventDefault();
+        if(pinned && pinned.kind === "box" && pinned.id === f.id) openTarget();
+        else pinBox(f.id);
+      }
+    });
     vp.appendChild(g);
     boxEls.set(f.id, g);
   });
@@ -1484,18 +1662,39 @@ function populateOverviewSvg(svg, hoverCard){
     const tip = sEl("title"); tip.textContent = a.file; g.appendChild(tip);
     g.appendChild(sEl("rect", {class:"box", width:p.w, height:p.h, rx:8}));
     const kt = sEl("text", {x:12, y:19, class:"m-kind art"}); kt.textContent = "artifact"; g.appendChild(kt);
-    const cue = sEl("text", {x:p.w - 12, y:19, "text-anchor":"end", class:"m-open-cue"}); cue.textContent = "Inspect →"; g.appendChild(cue);
+    const cue = sEl("text", {x:p.w - 12, y:19, "text-anchor":"end", class:"m-open-cue"});
+    cue.textContent = "Click to pin";
+    cue.dataset.defaultLabel = "Click to pin";
+    g.appendChild(cue);
     const st = sEl("text", {x:12, y:39, class:"m-title"});
     st.textContent = clipSvg(a.file, p.w - 24, '700 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
     g.appendChild(st);
-    g.addEventListener("pointerenter", () => setBoxHover(a.id));
-    g.addEventListener("pointerleave", () => setBoxHover(null));
-    g.addEventListener("click", () => { if(!wasDragged()) navigate({kind:"artifacts"}, "fn-acc-" + a.id); });
-    g.addEventListener("keydown", (ev) => { if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); navigate({kind:"artifacts"}, "fn-acc-" + a.id); } });
+    const openArt = () => navigate({kind:"artifacts"}, "fn-acc-" + a.id);
+    g.addEventListener("pointerenter", () => { if(!pinned) applyBoxHighlight(a.id, false); });
+    g.addEventListener("pointerleave", () => { if(!pinned) clearHover(); });
+    g.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if(wasDragged()) return;
+      if(pinned && pinned.kind === "box" && pinned.id === a.id) clearPin();
+      else pinBox(a.id);
+    });
+    g.addEventListener("dblclick", (ev) => { ev.stopPropagation(); openArt(); });
+    g.addEventListener("keydown", (ev) => {
+      if(ev.key === " "){
+        ev.preventDefault();
+        if(pinned && pinned.kind === "box" && pinned.id === a.id) clearPin();
+        else pinBox(a.id);
+      } else if(ev.key === "Enter"){
+        ev.preventDefault();
+        if(pinned && pinned.kind === "box" && pinned.id === a.id) openArt();
+        else pinBox(a.id);
+      }
+    });
     vp.appendChild(g);
     boxEls.set(a.id, g);
   });
 
+  svg.addEventListener("click", () => { if(!wasDragged() && pinned) clearPin(); });
   svg.appendChild(vp);
   return {w: mapW, h: mapH, vp, setDragChecker: (fn) => { wasDragged = fn; }};
 }
@@ -1951,7 +2150,7 @@ function renderStageSections(stages, stepMap, flow){
   stages.forEach((st) => {
     const stageSteps = collectStageSteps(st, stepMap);
     if(st.title){
-      const d = h("div", "stage-divider");
+      const d = h("div", "stage-divider" + (stageSteps.length ? "" : " is-empty"));
       d.appendChild(h("h3", "stage-divider-title", st.title));
       const right = h("div", "step-right");
       if(st.operator) right.appendChild(h("span", "badge neutral", st.operator));
@@ -1960,7 +2159,11 @@ function renderStageSections(stages, stepMap, flow){
       d.appendChild(right);
       paneEl.appendChild(d);
     }
-    renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
+    if(stageSteps.length){
+      renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
+    } else if(st.title){
+      paneEl.appendChild(h("p", "empty stage-empty", "No project function calls or literal I/O in this section."));
+    }
   });
 }
 
@@ -2017,7 +2220,11 @@ function renderFlowPage(flowIdx){
     }
     paneEl.appendChild(head);
 
-    renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
+    if(stageSteps.length){
+      renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
+    } else {
+      paneEl.appendChild(h("p", "empty stage-empty", "No project function calls or literal I/O in this section."));
+    }
 
     const pager = h("div", "stage-pager");
     const pFoot = h("button", "btn sm", sIdx > 0 ? `← ${stages[sIdx - 1].title || "Prev Stage"}` : "← First Stage");
@@ -2120,13 +2327,28 @@ function expandAndSortCallsites(edges, direction, currentNode){
   });
 
   return items.sort((a, b) => {
-    const sa = a.stepHit ? a.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
-    const sb = b.stepHit ? b.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
-    if(sa !== sb) return sa - sb;
-    if(a.fileExecOrder !== b.fileExecOrder) return a.fileExecOrder - b.fileExecOrder;
-    const la = a.line || Number.MAX_SAFE_INTEGER;
-    const lb = b.line || Number.MAX_SAFE_INTEGER;
-    if(la !== lb) return la - lb;
+    if(direction === "out" && currentNode && currentNode.kind !== "artifact"){
+      const aNested = Boolean(a.stepHit && a.stepHit.nestedInStepId);
+      const bNested = Boolean(b.stepHit && b.stepHit.nestedInStepId);
+      const ea = (aNested && a.stepHit.parentLine) ? a.stepHit.parentLine : (a.line || Number.MAX_SAFE_INTEGER);
+      const eb = (bNested && b.stepHit.parentLine) ? b.stepHit.parentLine : (b.line || Number.MAX_SAFE_INTEGER);
+      if(ea !== eb) return ea - eb;
+      if(aNested !== bNested) return aNested ? 1 : -1;
+      const sa = a.stepHit ? a.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
+      const sb = b.stepHit ? b.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
+      if(sa !== sb) return sa - sb;
+      const la = a.line || Number.MAX_SAFE_INTEGER;
+      const lb = b.line || Number.MAX_SAFE_INTEGER;
+      if(la !== lb) return la - lb;
+    } else {
+      const sa = a.stepHit ? a.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
+      const sb = b.stepHit ? b.stepHit.stepNum : Number.MAX_SAFE_INTEGER;
+      if(sa !== sb) return sa - sb;
+      if(a.fileExecOrder !== b.fileExecOrder) return a.fileExecOrder - b.fileExecOrder;
+      const la = a.line || Number.MAX_SAFE_INTEGER;
+      const lb = b.line || Number.MAX_SAFE_INTEGER;
+      if(la !== lb) return la - lb;
+    }
     const nameCmp = String(a.peer.name || "").localeCompare(String(b.peer.name || ""));
     if(nameCmp !== 0) return nameCmp;
     return String(a.peer.id || "").localeCompare(String(b.peer.id || ""));
@@ -2189,8 +2411,31 @@ function makeContextBanner(ctx, accDet){
   return banner;
 }
 
+function buildCallsiteNavCtx(item){
+  const {direction, peer, callerNode, targetNode, line, stepHit, call} = item;
+  const callerShort = fileDisplayName.get(callerNode.fileId) || (callerNode.file || "");
+  const targetShort = fileDisplayName.get(targetNode.fileId) || (targetNode.file || "");
+  const hit = stepHit || {};
+  return {
+    from: callerNode.id,
+    to: targetNode.id,
+    targetFocusId: peer.id,
+    direction: direction === "out" ? "call" : "caller",
+    line,
+    stepNum: hit.stepNum || null,
+    stepId: hit.stepId || null,
+    flowIdx: typeof hit.flowIdx === "number" ? hit.flowIdx : null,
+    stageIdx: hit.stageIdx ?? null,
+    fromName: callerNode.name,
+    fromFile: callerShort,
+    toName: targetNode.name,
+    toFile: targetShort,
+    scope: (call && call.scope) || "",
+  };
+}
+
 function makeCallsiteChip(item, activeCtx){
-  const {edge, call, direction, peer, callerNode, targetNode, line, stepHit} = item;
+  const {edge, call, direction, peer, callerNode, line, stepHit} = item;
   const wrap = h("span", "chip-group" + (isMatchingCtxChip(item, activeCtx) ? " ctx-active" : ""));
   const peerFileShort = fileDisplayName.get(peer.fileId) || (peer.file ? peer.file.split("/").pop() : "");
   const scope = call.scope || "";
@@ -2214,27 +2459,7 @@ function makeCallsiteChip(item, activeCtx){
   ].filter(Boolean);
   btn.title = tipParts.join(" · ");
 
-  btn.addEventListener("click", () => {
-    const callerShort = fileDisplayName.get(callerNode.fileId) || (callerNode.file || "");
-    const targetShort = fileDisplayName.get(targetNode.fileId) || (targetNode.file || "");
-    const hit = stepHit || {};
-    jumpToNode(peer.id, {
-      from: callerNode.id,
-      to: targetNode.id,
-      targetFocusId: peer.id,
-      direction: direction === "out" ? "call" : "caller",
-      line,
-      stepNum: hit.stepNum || null,
-      stepId: hit.stepId || null,
-      flowIdx: typeof hit.flowIdx === "number" ? hit.flowIdx : null,
-      stageIdx: hit.stageIdx ?? null,
-      fromName: callerNode.name,
-      fromFile: callerShort,
-      toName: targetNode.name,
-      toFile: targetShort,
-      scope,
-    });
-  });
+  btn.addEventListener("click", () => jumpToNode(peer.id, buildCallsiteNavCtx(item)));
   wrap.appendChild(btn);
 
   if(stepHit){
@@ -2247,6 +2472,64 @@ function makeCallsiteChip(item, activeCtx){
     wrap.appendChild(badge);
   }
   return wrap;
+}
+
+function makeFnCallRow(item, idx, activeCtx){
+  const {edge, call, peer, callerNode, line, stepHit} = item;
+  const scope = call.scope || "";
+  const isNested = Boolean(scope || (stepHit && stepHit.nestedInStepId));
+  const isCtx = isMatchingCtxChip(item, activeCtx);
+  const row = h("div", "fn-call-row" + (isNested ? " is-nested" : "") + (isCtx ? " ctx-active" : ""));
+
+  const top = h("div", "step-top");
+  const main = h("div", "step-main");
+  const ordTxt = (isNested ? "↳ " : "") + `${idx + 1}.`;
+  main.appendChild(h("span", "step-num", ordTxt));
+  const fnBtn = h("button", "fn-link", peer.name);
+  fnBtn.title = `Inspect ${peer.name} in ${peer.file || ""}`;
+  fnBtn.addEventListener("click", () => jumpToNode(peer.id, buildCallsiteNavCtx(item)));
+  main.appendChild(fnBtn);
+  if(edge.parallel){
+    const pk = (edge.parallelKinds && edge.parallelKinds[0]) || "parallel";
+    main.appendChild(h("span", "badge par", "⚡ " + pk));
+  }
+  if(scope) main.appendChild(h("span", "chip-scope", `in ${scope}`));
+  top.appendChild(main);
+
+  const right = h("div", "step-right");
+  if(peer.fileId && peer.fileId !== callerNode.fileId){
+    right.appendChild(makeFilePill(peer.fileId, () => jumpToNode(peer.id, buildCallsiteNavCtx(item))));
+  } else if(peer.fileId){
+    const shortName = fileDisplayName.get(peer.fileId) || "";
+    if(shortName) right.appendChild(h("span", "chip-loc", shortName));
+  }
+  if(stepHit){
+    const badge = h("button", "step-badge", "#" + stepHit.stepNum);
+    badge.title = `Jump to step #${stepHit.stepNum} in ${stepHit.flowTitle}`;
+    badge.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      jumpToStep(stepHit);
+    });
+    right.appendChild(badge);
+  }
+  if(line) right.appendChild(h("span", "line-num", `L${line}`));
+  top.appendChild(right);
+  row.appendChild(top);
+
+  if(peer.docstring) row.appendChild(h("div", "fn-call-doc", peer.docstring));
+  if(call.args && call.args !== "()" && edge.kind === "call"){
+    row.appendChild(h("div", "fn-call-args", call.args));
+  }
+  return row;
+}
+
+function makeFnCallsSection(outItems, activeCtx){
+  const sec = h("div", "fn-calls-sec");
+  sec.appendChild(h("span", "rel-lbl", "Calls"));
+  const list = h("div", "fn-call-list");
+  outItems.forEach((item, idx) => list.appendChild(makeFnCallRow(item, idx, activeCtx)));
+  sec.appendChild(list);
+  return sec;
 }
 
 function makeFnAcc(n, startOpen){
@@ -2303,12 +2586,16 @@ function makeFnAcc(n, startOpen){
     body.appendChild(row);
   }
   if(outItems.length){
-    const row = h("div", "rel-row");
-    row.appendChild(h("span", "rel-lbl", n.kind === "artifact" ? "Read by" : "Calls"));
-    const chips = h("div", "rel-chips");
-    outItems.forEach((item) => chips.appendChild(makeCallsiteChip(item, activeCtx)));
-    row.appendChild(chips);
-    body.appendChild(row);
+    if(n.kind === "artifact"){
+      const row = h("div", "rel-row");
+      row.appendChild(h("span", "rel-lbl", "Read by"));
+      const chips = h("div", "rel-chips");
+      outItems.forEach((item) => chips.appendChild(makeCallsiteChip(item, activeCtx)));
+      row.appendChild(chips);
+      body.appendChild(row);
+    } else {
+      body.appendChild(makeFnCallsSection(outItems, activeCtx));
+    }
   }
   if(!n.params.length && !incItems.length && !outItems.length && !n.hasStepFlow){
     body.appendChild(h("p", "empty", "No parameters or static call edges recorded."));
@@ -2666,6 +2953,7 @@ function renderMain(){
   paneEl.className = "content-inner";
   fitOverview = null;
   zoomOverview = null;
+  clearOverviewPin = null;
 
   if(searchTerm){ renderSearchPage(); return; }
   if(view.kind === "overview") renderOverview();
@@ -2686,6 +2974,40 @@ function initHeader(){
   if(STEP_FLOWS.length) parts.push(`${STEP_FLOWS.length} entry${STEP_FLOWS.length === 1 ? "point" : "points"}`);
   document.getElementById("sb-sub").textContent = parts.join(" · ");
   syncThemeBtn();
+}
+
+function bindColResizer(handle, targetEl){
+  if(!handle || !targetEl) return;
+  let dragging = false;
+  let startX = 0;
+  let startW = 0;
+  handle.addEventListener("pointerdown", (ev) => {
+    if(ev.button !== 0 || window.innerWidth <= 960) return;
+    ev.preventDefault();
+    dragging = true;
+    startX = ev.clientX;
+    startW = targetEl.getBoundingClientRect().width;
+    handle.classList.add("dragging");
+    try{ handle.setPointerCapture(ev.pointerId); }catch(_){}
+  });
+  handle.addEventListener("pointermove", (ev) => {
+    if(!dragging) return;
+    const maxW = Math.max(320, Math.floor(window.innerWidth * 0.46));
+    const nextW = Math.max(240, Math.min(maxW, Math.round(startW + (ev.clientX - startX))));
+    targetEl.style.flex = `0 0 ${nextW}px`;
+    if(fitOverview) fitOverview();
+  });
+  const endResize = (ev) => {
+    if(!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    try{
+      if(ev && handle.hasPointerCapture(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+    }catch(_){}
+    if(fitOverview) fitOverview();
+  };
+  handle.addEventListener("pointerup", endResize);
+  handle.addEventListener("pointercancel", endResize);
 }
 
 themeBtn.addEventListener("click", () => {
@@ -2711,12 +3033,15 @@ document.addEventListener("keydown", (ev) => {
   const k = ev.key.toLowerCase();
   if(ev.key === "/"){ ev.preventDefault(); searchInput.focus(); }
   else if(ev.key === "Escape" && searchTerm){ clearSearch(false); }
+  else if(ev.key === "Escape" && clearOverviewPin){ clearOverviewPin(); }
   else if(k === "f" && fitOverview) fitOverview();
   else if((ev.key === "+" || ev.key === "=") && zoomOverview) zoomOverview(1.25);
   else if(ev.key === "-" && zoomOverview) zoomOverview(0.8);
 });
 window.addEventListener("resize", () => { if(fitOverview) fitOverview(); });
 
+bindColResizer(resizerSidebar, sidebar);
+bindColResizer(resizerSubnav, subnavEl);
 initHeader();
 renderSidebar();
 renderSubnav();

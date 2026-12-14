@@ -22,7 +22,7 @@ All project shapes map into one uniform model:
 | `entrypoint` (`main`) | `if __name__ == "__main__":` blocks |
 | `entrypoint` (`script`) | Top-level calls/I/O in a plain `.py` file with no notebook markers, DAGs, `__main__`, or CLI/API decorators — promoted **only** when it calls project functions or touches literal artifacts |
 
-- `# %% [markdown]` headings and `# %% <title>` cell titles map line numbers to `section` names in notebooks.
+- `# %% [markdown]` headings and `# %% <title>` cell titles map line numbers to `section` names in notebooks, and `FileInfo.ordered_sections` preserves every notebook header section in document order (so `_group_notebook_stages` emits empty `{title, stepCount: 0, stepIds: []}` stages when a section has no project calls or literal I/O).
 - In plain `.py` files, production comment section headers (`# --- Title ---`, `# === Title ===`, multi-line box banners, `# region Title` / `# endregion`, and `# Step 1: Title` / `# Stage 2: ...`) map line numbers to `section` names.
 - Module-level docstrings (`ast.get_docstring(tree)`) and function docstrings (first paragraph) are extracted for immediate readability.
 

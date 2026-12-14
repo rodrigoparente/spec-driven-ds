@@ -270,6 +270,7 @@ class FileInfo:
     var_classes: dict[str, str] = field(default_factory=dict)
     class_bases: dict[str, list[str]] = field(default_factory=dict)
     class_attr_classes: dict[str, dict[str, str]] = field(default_factory=dict)
+    ordered_sections: list[str] = field(default_factory=list)
 
 
 def _is_test_path(path: Path, root: Path) -> bool:
@@ -2278,6 +2279,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
             is_notebook,
             sections=sections,
             parse_error=f"SyntaxError line {exc.lineno}: {exc.msg}",
+            ordered_sections=ordered_sections,
         )
 
     is_init = resolved.name == "__init__.py"
@@ -2378,4 +2380,5 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         var_classes=file_var_classes,
         class_bases=class_bases,
         class_attr_classes=class_attr_classes,
+        ordered_sections=ordered_sections,
     )
