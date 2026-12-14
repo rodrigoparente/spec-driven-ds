@@ -311,11 +311,35 @@ svg#module-map.grabbing{cursor:grabbing}
 }
 .step-row:last-child{border-bottom:0}
 .step-row:hover{background:var(--surface-subtle)}
-.step-row.flash,.step-call-item.flash,.fn-acc.flash{animation:flashRing 1.4s ease}
+.step-row.flash,.step-call-item.flash,.phase-detail-item.flash,.fn-acc.flash{animation:flashRing 1.4s ease}
 @keyframes flashRing{
   0%{background:var(--accent-bg)}
   100%{background:transparent}
 }
+.phase-block{
+  border:1px solid var(--border-subtle);border-radius:8px;padding:10px 14px;background:var(--surface);
+}
+.phase-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding-bottom:7px;margin-bottom:4px;border-bottom:1px solid var(--border-subtle);
+}
+.phase-title{
+  font-size:12px;font-weight:700;color:var(--text-secondary);
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;word-break:break-word;
+}
+.phase-block .step-row{padding:6px 4px;border-bottom:0}
+.phase-details{
+  margin:6px 0 2px 35px;padding:6px 0 2px 12px;border-left:2px solid var(--border-subtle);
+  display:flex;flex-direction:column;gap:4px;
+}
+.phase-detail-item{
+  padding:4px 6px;border-radius:5px;scroll-margin-top:16px;
+  display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  font-size:12.5px;color:var(--text-secondary);transition:background .1s;
+}
+.phase-detail-item:hover{background:var(--surface-subtle)}
+.phase-detail-item .fn-link{font-size:12.5px;font-weight:600;color:var(--text-secondary)}
+.phase-detail-item .fn-link:hover{color:var(--accent)}
 .step-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .step-main{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
 .step-num{font-size:12px;font-weight:700;color:var(--accent);min-width:26px;font-variant-numeric:tabular-nums}
@@ -625,6 +649,7 @@ function flowHasMultiStages(flow){
 
 function defaultStageIdx(flow){
   if(!flowHasMultiStages(flow)) return 0;
+  if(flow.stageKind === "phases") return "all";
   const st = flow.stages || [];
   return st.every((s) => (s.stepCount || (s.stepIds || []).length) <= 1) ? "all" : 0;
 }
@@ -805,13 +830,16 @@ function renderSubnav(){
     if(multi){
       const stages = flow.stages || [];
       const isTasks = flow.stageKind === "tasks";
+      const isPhases = flow.stageKind === "phases";
       const activeStage = view.stageIdx === "all" ? "all" : Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
 
       const allWrap = h("div", "sub-all-wrap");
-      allWrap.appendChild(makeSubBtn(isTasks ? "All Tasks" : "All Stages", flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
+      const allLabel = isTasks ? "All Tasks" : (isPhases ? "All Phases" : "All Stages");
+      allWrap.appendChild(makeSubBtn(allLabel, flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
       list.appendChild(allWrap);
 
-      list.appendChild(h("div", "sub-sec-lbl", isTasks ? `Tasks (${stages.length})` : `Stages (${stages.length})`));
+      const secLabel = isTasks ? `Tasks (${stages.length})` : (isPhases ? `Phases (${stages.length})` : `Stages (${stages.length})`);
+      list.appendChild(h("div", "sub-sec-lbl", secLabel));
       const sec = h("div", "sub-stages");
       stages.forEach((st, sIdx) => {
         sec.appendChild(makeSubBtn(st.title || `Stage ${sIdx + 1}`, st.stepCount, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx})));
@@ -1398,10 +1426,14 @@ function collectStageSteps(stage, stepMap){
     .sort((a, b) => a.num - b.num);
 }
 
+function stepTargetKey(st){
+  return (st.targetNodeId ? "node:" + st.targetNodeId : "callee:" + st.calleeName) + "|" + (st.parallel ? "1" : "0");
+}
+
 function groupConsecutiveSteps(steps){
   const groups = [];
   steps.forEach((st) => {
-    const key = (st.targetNodeId ? "node:" + st.targetNodeId : "callee:" + st.calleeName) + "|" + (st.parallel ? "1" : "0");
+    const key = stepTargetKey(st);
     const last = groups[groups.length - 1];
     if(last && last.key === key){
       last.steps.push(st);
@@ -1410,6 +1442,26 @@ function groupConsecutiveSteps(steps){
     }
   });
   return groups;
+}
+
+function groupPhases(steps){
+  const phases = [];
+  steps.forEach((st) => {
+    const key = st.phaseId || ("step:" + st.id);
+    const last = phases[phases.length - 1];
+    if(last && last.id === key){
+      last.steps.push(st);
+    } else {
+      phases.push({
+        id: key,
+        hasPhase: Boolean(st.phaseId),
+        title: st.phaseTitle || st.section || "",
+        anchorStepId: st.phaseAnchorStepId || null,
+        steps: [st],
+      });
+    }
+  });
+  return phases;
 }
 
 function splitGroupDeps(steps){
@@ -1544,13 +1596,104 @@ function makeStepGroupRow(group, flow){
   return row;
 }
 
-function renderStepListInto(container, steps, flow){
+function makePhaseDetailItem(group, flow){
+  const first = group.steps[0];
+  const last = group.steps[group.steps.length - 1];
+  const target = group.targetNodeId ? nodeById.get(group.targetNodeId) : null;
+  const item = h("div", "phase-detail-item");
+  item.id = "step-anchor-" + first.id;
+
+  const left = h("div", "step-call-left");
+  const numLbl = group.steps.length > 1 ? `#${first.num}–${last.num}` : `#${first.num}`;
+  left.appendChild(h("span", "step-num", numLbl));
+  if(target){
+    const fnBtn = h("button", "fn-link", first.calleeName);
+    fnBtn.title = "Inspect in Modules";
+    fnBtn.addEventListener("click", () => jumpToNode(target.id));
+    left.appendChild(fnBtn);
+  } else {
+    left.appendChild(h("span", "", first.calleeName));
+  }
+  if(group.steps.length > 1) left.appendChild(h("span", "badge neutral", `×${group.steps.length}`));
+  if(group.steps.length === 1 && first.args && first.args !== "()"){
+    left.appendChild(h("span", "step-args", first.args));
+  }
+  if(group.steps.length === 1) appendAssignBadges(left, first);
+  item.appendChild(left);
+
+  const right = h("div", "step-call-right");
+  if(group.steps.length === 1){
+    appendArtifactsAndDeps(right, first.reads, first.writes, first.directDeps, flow);
+  } else {
+    const {sharedDeps} = splitGroupDeps(group.steps);
+    appendArtifactsAndDeps(right, [], [], sharedDeps, flow);
+  }
+  right.appendChild(h("span", "line-num", `L${first.line}`));
+  item.appendChild(right);
+  return item;
+}
+
+function makePhaseBlock(phase, flow, showTitle){
+  if(!phase.anchorStepId){
+    const wrap = h("div", "step-list");
+    groupConsecutiveSteps(phase.steps).forEach((grp) => wrap.appendChild(makeStepGroupRow(grp, flow)));
+    return wrap;
+  }
+  const anchorStep = phase.steps.find((s) => s.id === phase.anchorStepId) || phase.steps[phase.steps.length - 1];
+  const anchorKey = stepTargetKey(anchorStep);
+  const anchorSteps = phase.steps.filter((s) => stepTargetKey(s) === anchorKey);
+  const detailSteps = phase.steps.filter((s) => stepTargetKey(s) !== anchorKey);
+
+  const block = h("div", "phase-block");
+  if(showTitle && phase.title){
+    const head = h("div", "phase-head");
+    head.appendChild(h("span", "phase-title", phase.title));
+    if(detailSteps.length){
+      head.appendChild(h("span", "nav-cnt", `+${detailSteps.length} prep`));
+    }
+    block.appendChild(head);
+  }
+  const anchorWrap = h("div", "phase-anchor");
+  groupConsecutiveSteps(anchorSteps).forEach((grp) => anchorWrap.appendChild(makeStepGroupRow(grp, flow)));
+  block.appendChild(anchorWrap);
+
+  if(detailSteps.length){
+    const details = h("div", "phase-details");
+    groupConsecutiveSteps(detailSteps).forEach((grp) => details.appendChild(makePhaseDetailItem(grp, flow)));
+    block.appendChild(details);
+  }
+  return block;
+}
+
+function renderStepListInto(container, steps, flow, opts){
   const list = h("div", "step-list");
-  groupConsecutiveSteps(steps).forEach((grp) => list.appendChild(makeStepGroupRow(grp, flow)));
+  const phases = groupPhases(steps);
+  const showTitle = !(opts && opts.showPhaseTitle === false);
+  const hasStructuredPhases = phases.some((p) => p.hasPhase);
+  if(hasStructuredPhases){
+    phases.forEach((ph) => {
+      if(ph.anchorStepId){
+        list.appendChild(makePhaseBlock(ph, flow, showTitle));
+      } else {
+        groupConsecutiveSteps(ph.steps).forEach((grp) => list.appendChild(makeStepGroupRow(grp, flow)));
+      }
+    });
+  } else {
+    groupConsecutiveSteps(steps).forEach((grp) => list.appendChild(makeStepGroupRow(grp, flow)));
+  }
   container.appendChild(list);
 }
 
 function renderStageSections(stages, stepMap, flow){
+  if(flow.stageKind === "phases"){
+    const allSteps = flow.steps || [];
+    if(!allSteps.length){
+      paneEl.appendChild(h("p", "empty", "No project function calls or literal I/O detected inside this entrypoint."));
+      return;
+    }
+    renderStepListInto(paneEl, allSteps, flow, {showPhaseTitle: true});
+    return;
+  }
   if(!stages.length){
     paneEl.appendChild(h("p", "empty", "No project function calls or literal I/O detected inside this entrypoint."));
     return;
@@ -1567,7 +1710,7 @@ function renderStageSections(stages, stepMap, flow){
       d.appendChild(right);
       paneEl.appendChild(d);
     }
-    renderStepListInto(paneEl, stageSteps, flow);
+    renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
   });
 }
 
@@ -1624,7 +1767,7 @@ function renderFlowPage(flowIdx){
     }
     paneEl.appendChild(head);
 
-    renderStepListInto(paneEl, stageSteps, flow);
+    renderStepListInto(paneEl, stageSteps, flow, {showPhaseTitle: flow.stageKind === "tasks"});
 
     const pager = h("div", "stage-pager");
     const pFoot = h("button", "btn sm", sIdx > 0 ? `← ${stages[sIdx - 1].title || "Prev Stage"}` : "← First Stage");
@@ -1696,6 +1839,22 @@ function renderAllRoutesPage(){
 /* ==========================================================================
    5. View 3 — Modules (clean 2-column collapsible function rows)
    ========================================================================== */
+function firstCallLine(e){
+  const c0 = (e && e.calls && e.calls[0]) || null;
+  return (c0 && typeof c0.line === "number" && c0.line > 0) ? c0.line : Number.MAX_SAFE_INTEGER;
+}
+
+function sortEdgesByFirstCallLine(edges, pickNodeId){
+  return edges.slice().sort((a, b) => {
+    const la = firstCallLine(a), lb = firstCallLine(b);
+    if(la !== lb) return la - lb;
+    const na = nodeById.get(pickNodeId(a)), nb = nodeById.get(pickNodeId(b));
+    const nameCmp = String((na && na.name) || "").localeCompare(String((nb && nb.name) || ""));
+    if(nameCmp !== 0) return nameCmp;
+    return String(pickNodeId(a) || "").localeCompare(String(pickNodeId(b) || ""));
+  });
+}
+
 function makeFnAcc(n, startOpen){
   const det = h("details", "fn-acc");
   det.id = "fn-acc-" + n.id;
@@ -1742,7 +1901,7 @@ function makeFnAcc(n, startOpen){
     const row = h("div", "rel-row");
     row.appendChild(h("span", "rel-lbl", n.kind === "artifact" ? "Written by" : "Called by"));
     const chips = h("div", "rel-chips");
-    inc.forEach((e) => {
+    sortEdgesByFirstCallLine(inc, (e) => e.f).forEach((e) => {
       const src = nodeById.get(e.f); if(!src) return;
       const c0 = (e.calls || [])[0] || {};
       const extra = (e.calls || []).length > 1 ? ` ×${e.calls.length}` : "";
@@ -1758,7 +1917,7 @@ function makeFnAcc(n, startOpen){
     const row = h("div", "rel-row");
     row.appendChild(h("span", "rel-lbl", n.kind === "artifact" ? "Read by" : "Calls"));
     const chips = h("div", "rel-chips");
-    out.forEach((e) => {
+    sortEdgesByFirstCallLine(out, (e) => e.t).forEach((e) => {
       const dst = nodeById.get(e.t); if(!dst) return;
       const c0 = (e.calls || [])[0] || {};
       const extra = (e.calls || []).length > 1 ? ` ×${e.calls.length}` : "";
@@ -2032,7 +2191,7 @@ function renderSearchPage(){
   const stepHits = [];
   STEP_FLOWS.forEach((f, fIdx) => {
     (f.steps || []).forEach((s) => {
-      if([s.label, s.calleeName, s.args, s.section, ...(s.assignedVars || [])].join(" ").toLowerCase().includes(q)){
+      if([s.label, s.calleeName, s.args, s.section, s.phaseTitle || "", ...(s.assignedVars || [])].join(" ").toLowerCase().includes(q)){
         stepHits.push({flow:f, flowIdx:fIdx, step:s});
       }
     });
@@ -2089,7 +2248,7 @@ function renderSearchPage(){
       b.appendChild(r);
       b.addEventListener("click", () => {
         const sIdx = findStageIdxForStep(flow, step.id);
-        navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx >= 0 ? sIdx : 0}, "step-anchor-" + step.id);
+        navigate({kind:"flow", idx:flowIdx, stageIdx:flow.stageKind === "phases" ? "all" : (sIdx >= 0 ? sIdx : 0)}, "step-anchor-" + step.id);
       });
       paneEl.appendChild(b);
     });

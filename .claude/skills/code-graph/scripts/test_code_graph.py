@@ -1639,4 +1639,345 @@ def test_flat_import_resolution_safety_and_edge_cases(tmp_path: pathlib.Path) ->
     assert callees["verdict"] is not None
 
 
+def _write_spine_sample_modules(base: pathlib.Path) -> None:
+    _write(base, "src/cfg_loader.py", "def parse_cli_cfg(raw):\n    return {'limit': 10}\n")
+    _write(base, "src/env_mod.py", "def configure_env(cfg):\n    return cfg\n")
+    _write(
+        base,
+        "src/rules_mod.py",
+        """
+        def filter_items(rows):
+            return rows
+
+        def cap_items(rows):
+            return rows
+        """,
+    )
+    _write(base, "src/worker_mod.py", "def process_item(item):\n    return item\n")
+
+
+def test_main_unwrap_with_bootstrap_and_spine_phases(tmp_path: pathlib.Path) -> None:
+    """__main__ with cross-file bootstrap unwraps terminal main() into identical spine phases as CLI."""
+    _write_spine_sample_modules(tmp_path)
+    _write(
+        tmp_path,
+        "src/batch_job.py",
+        """
+        import argparse
+        from concurrent.futures import ThreadPoolExecutor
+        from src.cfg_loader import parse_cli_cfg
+        from src.env_mod import configure_env
+        from src.rules_mod import cap_items, filter_items
+        from src.worker_mod import process_item
+
+        def _load_candidates(cfg):
+            return [cfg]
+
+        def _normalize_local(rows):
+            return rows
+
+        def _log_banner():
+            return "ready"
+
+        def main(cfg):
+            configure_env(cfg)
+            _log_banner()
+            cands = _load_candidates(cfg)
+            norm = _normalize_local(cands)
+            pending = filter_items(norm)
+            capped = cap_items(pending)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(process_item, capped))
+
+        if __name__ == "__main__":
+            parser = argparse.ArgumentParser()
+            args = parser.parse_args()
+            cfg = parse_cli_cfg(args)
+            main(cfg)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/cli_job.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        from src.env_mod import configure_env
+        from src.rules_mod import cap_items, filter_items
+        from src.worker_mod import process_item
+
+        def _load_candidates(cfg):
+            return [cfg]
+
+        def _normalize_local(rows):
+            return rows
+
+        def _log_banner():
+            return "ready"
+
+        @app.command()
+        def run_cli(cfg):
+            configure_env(cfg)
+            _log_banner()
+            cands = _load_candidates(cfg)
+            norm = _normalize_local(cands)
+            pending = filter_items(norm)
+            capped = cap_items(pending)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(process_item, capped))
+        """,
+    )
+
+    graph = model.build(["src"], root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+    main_flow = flows["batch_job.__main__"]
+    cli_flow = flows["run_cli"]
+
+    assert main_flow["delegatedTo"] == "main"
+    assert main_flow["stageKind"] == "phases"
+    assert cli_flow["stageKind"] == "phases"
+
+    expected_titles = ["configure_env", "_log_banner", "filter_items", "cap_items", "process_item"]
+    assert [st["title"] for st in main_flow["stages"]] == expected_titles
+    assert [st["title"] for st in cli_flow["stages"]] == expected_titles
+    assert [st["stepCount"] for st in main_flow["stages"]] == [1, 1, 3, 1, 1]
+    assert [st["stepCount"] for st in cli_flow["stages"]] == [1, 1, 3, 1, 1]
+
+    by_callee = {s["calleeName"]: s for s in main_flow["steps"]}
+    filter_phase = by_callee["filter_items"]["phaseId"]
+    assert by_callee["_load_candidates"]["phaseId"] == filter_phase
+    assert by_callee["_normalize_local"]["phaseId"] == filter_phase
+    assert by_callee["_load_candidates"]["phaseAnchorStepId"] == by_callee["filter_items"]["id"]
+    assert by_callee["_log_banner"]["phaseId"] != filter_phase
+    assert by_callee["process_item"]["parallel"] is True
+
+
+def test_dag_delegated_script_uses_shared_spine_phases(tmp_path: pathlib.Path) -> None:
+    """DAG custom operator delegating to bootstrap+main() script preserves task stage + spine phases."""
+    _write_spine_sample_modules(tmp_path)
+    _write(
+        tmp_path,
+        "src/step_job.py",
+        """
+        import argparse
+        from concurrent.futures import ThreadPoolExecutor
+        from src.cfg_loader import parse_cli_cfg
+        from src.env_mod import configure_env
+        from src.rules_mod import cap_items, filter_items
+        from src.worker_mod import process_item
+
+        def _load_candidates(cfg):
+            return [cfg]
+
+        def _normalize_local(rows):
+            return rows
+
+        def main(cfg):
+            configure_env(cfg)
+            cands = _load_candidates(cfg)
+            norm = _normalize_local(cands)
+            pending = filter_items(norm)
+            capped = cap_items(pending)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(process_item, capped))
+
+        if __name__ == "__main__":
+            parser = argparse.ArgumentParser()
+            args = parser.parse_args()
+            cfg = parse_cli_cfg(args)
+            main(cfg)
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/pipeline_dag.py",
+        """
+        from airflow import DAG
+        from custom_pkg import FictionalStepOperator, make_path
+
+        with DAG(dag_id="fictional_dag") as dag:
+            run_step = FictionalStepOperator(
+                task_id="run_step",
+                script_uri=make_path("src/step_job.py"),
+            )
+        """,
+    )
+
+    graph = model.build(["dags", "src"], root=str(tmp_path))
+    meta = model.to_payload(graph)["meta"]
+    assert meta["entrypoints"] == 1
+    assert meta["dags"] == 1
+    assert meta["scripts"] == 0
+    assert len(graph.step_flows) == 1
+
+    flow = graph.step_flows[0]
+    assert flow["stageKind"] == "tasks"
+    assert len(flow["stages"]) == 1
+    stage = flow["stages"][0]
+    assert stage["title"] == "run_step"
+    assert stage["operator"] == "FictionalStepOperator"
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    assert stage["fileId"] == file_id_by_path["src/step_job.py"]
+
+    phase_runs: list[tuple[str, str]] = []
+    for st in flow["steps"]:
+        if not phase_runs or phase_runs[-1][0] != st["phaseId"]:
+            phase_runs.append((st["phaseId"], st["phaseTitle"]))
+    assert [title for _, title in phase_runs] == [
+        "configure_env",
+        "filter_items",
+        "cap_items",
+        "process_item",
+    ]
+    by_callee = {s["calleeName"]: s for s in flow["steps"]}
+    assert by_callee["_load_candidates"]["phaseId"] == by_callee["filter_items"]["phaseId"]
+    assert by_callee["_normalize_local"]["phaseId"] == by_callee["filter_items"]["phaseId"]
+
+
+def test_spine_negative_cases_unwrap_local_chain_and_recursion(tmp_path: pathlib.Path) -> None:
+    """Two locals or non-terminal local do not unwrap; pure local chains & recursion stay safe."""
+    _write(tmp_path, "src/sink_mod.py", "def emit_result(val):\n    return val\n")
+    _write(
+        tmp_path,
+        "src/two_locals.py",
+        """
+        def setup_local():
+            return 1
+
+        def run_local(x):
+            return x + 1
+
+        if __name__ == "__main__":
+            v = setup_local()
+            run_local(v)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/non_terminal.py",
+        """
+        from src.sink_mod import emit_result
+
+        def run_local():
+            return 1
+
+        if __name__ == "__main__":
+            res = run_local()
+            emit_result(res)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/local_chain.py",
+        """
+        def step_one():
+            return [1]
+
+        def step_two(xs):
+            return [x + 1 for x in xs]
+
+        def step_three(xs):
+            return sum(xs)
+
+        def main():
+            a = step_one()
+            b = step_two(a)
+            return step_three(b)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/recursive_job.py",
+        """
+        def main(n: int = 3):
+            if n <= 0:
+                return 0
+            return main(n - 1)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+
+    graph = model.build(["src"], root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+
+    assert flows["two_locals.__main__"]["delegatedTo"] == ""
+    assert [s["calleeName"] for s in flows["two_locals.__main__"]["steps"]] == [
+        "setup_local",
+        "run_local",
+    ]
+    assert flows["non_terminal.__main__"]["delegatedTo"] == ""
+    assert [s["calleeName"] for s in flows["non_terminal.__main__"]["steps"]] == [
+        "run_local",
+        "emit_result",
+    ]
+
+    local_flow = flows["local_chain.__main__"]
+    assert local_flow["delegatedTo"] == "main"
+    assert [st["title"] for st in local_flow["stages"]] == ["step_one", "step_two", "step_three"]
+    assert [s["calleeName"] for s in local_flow["steps"]] == ["step_one", "step_two", "step_three"]
+
+    rec_flow = flows["recursive_job.__main__"]
+    assert rec_flow["delegatedTo"] == "main"
+    assert [s["calleeName"] for s in rec_flow["steps"]] == ["main"]
+
+
+def test_calls_source_order_and_html_spine_rendering(tmp_path: pathlib.Path) -> None:
+    """Edges carry source call lines for Calls sorting, and HTML renders deterministic phases."""
+    _write(
+        tmp_path,
+        "src/ops.py",
+        """
+        def alpha():
+            return 1
+
+        def beta():
+            return 2
+
+        def zeta():
+            return 3
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/caller.py",
+        """
+        from src.ops import alpha, beta, zeta
+
+        def orchestrate():
+            z = zeta()
+            a = alpha()
+            b = beta()
+            return z, a, b
+
+        if __name__ == "__main__":
+            orchestrate()
+        """,
+    )
+
+    graph = model.build(["src"], root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes}
+    orch_id = by_name["orchestrate"]["id"]
+    out_edges = [e for e in graph.edges if e["f"] == orch_id and e["kind"] == "call"]
+    ordered_targets = [
+        next(n["name"] for n in graph.nodes if n["id"] == e["t"])
+        for e in sorted(out_edges, key=lambda e: e["calls"][0]["line"])
+    ]
+    assert ordered_targets == ["zeta", "alpha", "beta"]
+
+    out1 = tmp_path / "h1"
+    out2 = tmp_path / "h2"
+    render.main(["--root", str(tmp_path), "--name", "spine", "--out-dir", str(out1)])
+    render.main(["--root", str(tmp_path), "--name", "spine", "--out-dir", str(out2)])
+    html1 = (out1 / "spine.html").read_text(encoding="utf-8")
+    html2 = (out2 / "spine.html").read_text(encoding="utf-8")
+    assert html1 == html2
+    for marker in ("groupPhases", "phase-block", "phase-details", "sortEdgesByFirstCallLine"):
+        assert marker in html1
+
+
+
 

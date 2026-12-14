@@ -727,6 +727,9 @@ def _step_to_dict(step: object, deps: list[dict]) -> dict:
         "parallel": step.parallel,  # type: ignore[attr-defined]
         "parallelKind": step.parallel_kind,  # type: ignore[attr-defined]
         "assignedInContainer": step.assigned_in_container,  # type: ignore[attr-defined]
+        "phaseId": step.phase_id,  # type: ignore[attr-defined]
+        "phaseTitle": step.phase_title,  # type: ignore[attr-defined]
+        "phaseAnchorStepId": step.phase_anchor_step_id,  # type: ignore[attr-defined]
         "directDeps": deps,
     }
 
@@ -737,6 +740,7 @@ def _emit_single_task_step(
     next_num: int,
     target: CodeNode | None,
     source_file_id: str = "",
+    phase_num: int = 1,
 ) -> dict:
     sid = f"S{next_num}"
     if target is not None:
@@ -768,6 +772,9 @@ def _emit_single_task_step(
         "parallel": task.parallel,
         "parallelKind": task.parallel_kind,
         "assignedInContainer": False,
+        "phaseId": f"P{phase_num}",
+        "phaseTitle": callee,
+        "phaseAnchorStepId": sid,
         "directDeps": [],
         "sourceFileId": source_file_id,
     }
@@ -779,16 +786,22 @@ def _emit_expanded_body(
     exec_target: CodeNode,
     target_finfo: FileInfo,
     resolved: ResolvedProject,
+    node_by_id: dict[str, CodeNode],
     next_num: int,
-    flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
-    link_fn: Callable[..., tuple[list[object], list[dict]]],
+    next_phase: int,
+    build_body_fn: Callable[..., tuple[list[object], list[dict], int]],
     step_dicts: list[dict],
     step_edge_vars: dict[tuple[str, str], set[str]],
-) -> tuple[list[str], list[str], int] | None:
+) -> tuple[list[str], list[str], int, int] | None:
     if not exec_target.body_stmts:
         return None
-    inner_steps, inner_edges = link_fn(
-        flatten_fn(exec_target.body_stmts), exec_target, target_finfo, resolved, start_num=next_num
+    inner_steps, inner_edges, next_phase = build_body_fn(
+        exec_target,
+        target_finfo,
+        resolved,
+        node_by_id,
+        start_num=next_num,
+        phase_start=next_phase,
     )
     if not inner_steps:
         return None
@@ -804,7 +817,7 @@ def _emit_expanded_body(
     for edge in inner_edges:
         step_edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
     entries, exits = _boundary_uids(inner_ids, [(e["f"], e["t"], "dep") for e in inner_edges])
-    return entries, exits, next_num + len(inner_steps)
+    return entries, exits, next_num + len(inner_steps), next_phase
 
 
 def _build_stage_meta(stage_meta_raw: dict[str, tuple[set[str], list[str]]]) -> dict[str, dict[str, str]]:
@@ -828,8 +841,7 @@ def _expand_tasks_to_steps(
     file_by_id: dict[str, FileInfo],
     resolved: ResolvedProject,
     node_by_id: dict[str, CodeNode],
-    flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
-    link_fn: Callable[..., tuple[list[object], list[dict]]],
+    build_body_fn: Callable[..., tuple[list[object], list[dict], int]],
     unwrap_fn: Callable[[CodeNode, FileInfo, ResolvedProject, dict[str, CodeNode]], tuple[CodeNode, str]],
 ) -> tuple[
     list[dict],
@@ -851,6 +863,7 @@ def _expand_tasks_to_steps(
     absorbed_ep_ids: set[str] = set()
     stage_meta_raw: dict[str, tuple[set[str], list[str]]] = {}
     next_num = 1
+    next_phase = 1
 
     for task in sorted_tasks:
         stage_title = stage_of[task.uid]
@@ -861,11 +874,11 @@ def _expand_tasks_to_steps(
 
         if target is not None and target.file_id == ep_node.file_id and target.id != ep_node.id:
             expanded = _emit_expanded_body(
-                task, stage_title, target, finfo, resolved, next_num, flatten_fn, link_fn,
-                step_dicts, step_edge_vars,
+                task, stage_title, target, finfo, resolved, node_by_id,
+                next_num, next_phase, build_body_fn, step_dicts, step_edge_vars,
             )
             if expanded is not None:
-                task_entries[task.uid], task_exits[task.uid], next_num = expanded
+                task_entries[task.uid], task_exits[task.uid], next_num, next_phase = expanded
                 continue
 
         if target is not None and target.file_id != ep_node.file_id:
@@ -880,26 +893,29 @@ def _expand_tasks_to_steps(
                     else target
                 )
                 expanded = _emit_expanded_body(
-                    task, stage_title, exec_target, t_finfo, resolved, next_num,
-                    flatten_fn, link_fn, step_dicts, step_edge_vars,
+                    task, stage_title, exec_target, t_finfo, resolved, node_by_id,
+                    next_num, next_phase, build_body_fn, step_dicts, step_edge_vars,
                 )
                 if expanded is not None:
-                    task_entries[task.uid], task_exits[task.uid], next_num = expanded
+                    task_entries[task.uid], task_exits[task.uid], next_num, next_phase = expanded
                     continue
                 sd = _emit_single_task_step(
-                    task, stage_title, next_num, exec_target, source_file_id=target.file_id
+                    task, stage_title, next_num, exec_target,
+                    source_file_id=target.file_id, phase_num=next_phase,
                 )
                 step_dicts.append(sd)
                 task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
                 next_num += 1
+                next_phase += 1
                 continue
 
         sd = _emit_single_task_step(
-            task, stage_title, next_num, target, source_file_id=ep_node.file_id
+            task, stage_title, next_num, target, source_file_id=ep_node.file_id, phase_num=next_phase
         )
         step_dicts.append(sd)
         task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
         next_num += 1
+        next_phase += 1
 
     return (
         step_dicts,
@@ -956,8 +972,7 @@ def build_dag_flow(
     file_by_id: dict[str, FileInfo],
     resolved: ResolvedProject,
     node_by_id: dict[str, CodeNode],
-    flatten_fn: Callable[[list[ast.stmt]], list[ast.stmt]],
-    link_fn: Callable[..., tuple[list[object], list[dict]]],
+    build_body_fn: Callable[..., tuple[list[object], list[dict], int]],
     reduce_fn: Callable[[list[str], list[dict]], list[dict]],
     unwrap_fn: Callable[[CodeNode, FileInfo, ResolvedProject, dict[str, CodeNode]], tuple[CodeNode, str]],
 ) -> tuple[list[dict], list[dict], list[dict], str, set[str]] | None:
@@ -996,8 +1011,7 @@ def build_dag_flow(
         file_by_id,
         resolved,
         node_by_id,
-        flatten_fn,
-        link_fn,
+        build_body_fn,
         unwrap_fn,
     )
     task_by_uid = {t.uid: t for t in ctx.tasks}

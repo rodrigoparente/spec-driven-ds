@@ -36,6 +36,9 @@ class _RawStep:
     parallel: bool
     parallel_kind: str
     assigned_in_container: bool = False
+    phase_id: str = ""
+    phase_title: str = ""
+    phase_anchor_step_id: str | None = None
 
 
 def _call_used_vars(call: CallSite) -> list[str]:
@@ -399,144 +402,235 @@ def _transitive_reduce(step_ids: list[str], edges: list[dict]) -> list[dict]:
     return [e for e in edges if not reaches_indirect(e["f"], e["t"])]
 
 
+def _is_local_delegate_target(target: CodeNode | None, ep_node: CodeNode) -> bool:
+    return (
+        target is not None
+        and target.file_id == ep_node.file_id
+        and target.id != ep_node.id
+        and (target.kind == "function" or target.trigger == "cli")
+    )
+
+
 def _unwrap_main_delegate(
     ep_node: CodeNode,
     finfo: FileInfo,
     resolved: ResolvedProject,
     node_by_id: dict[str, CodeNode],
 ) -> tuple[CodeNode, str]:
-    """If `__main__` simply delegates to one local function (e.g. `main()`), unwrap it."""
+    """Unwrap `__main__` when its sole same-file function call is the terminal resolved step."""
     if ep_node.trigger != "main":
         return ep_node, ""
     flat = _flatten_stmts(ep_node.body_stmts)
     steps, _ = _link_step_dependencies(flat, ep_node, finfo, resolved)
-    if len(steps) != 1 or not steps[0].target_node_id:
+    resolved_steps = [s for s in steps if s.target_node_id]
+    if not resolved_steps:
         return ep_node, ""
-    target = node_by_id.get(steps[0].target_node_id)
-    if target is None or target.file_id != ep_node.file_id or not target.body_stmts:
+    local_steps = [
+        s for s in resolved_steps
+        if _is_local_delegate_target(node_by_id.get(s.target_node_id or ""), ep_node)
+    ]
+    if len(local_steps) != 1 or local_steps[0].id != resolved_steps[-1].id:
+        return ep_node, ""
+    target = node_by_id.get(local_steps[0].target_node_id or "")
+    if target is None or not target.body_stmts:
         return ep_node, ""
     return target, target.name
 
 
-def _is_expandable_phase(
-    target: CodeNode | None,
-    exec_node: CodeNode,
-    finfo: FileInfo,
-    resolved: ResolvedProject,
-) -> bool:
-    if (
-        target is None
-        or target.file_id != exec_node.file_id
-        or target.kind != "function"
-        or target.id == exec_node.id
-        or not target.body_stmts
-    ):
-        return False
-    is_rec = any(
-        resolved.call_target_map.get((target.id, c.line, c.callee_expr)) == target.id
-        for c in target.source_calls
-    )
-    if is_rec:
-        return False
-    inner, _ = _link_step_dependencies(_flatten_stmts(target.body_stmts), target, finfo, resolved)
-    return len(inner) >= 1
+def _use_explicit_sections(steps: list[_RawStep], exec_node: CodeNode) -> bool:
+    if exec_node.kind == "notebook" and any(s.section for s in steps):
+        return True
+    return len({s.section for s in steps}) >= 2
 
 
-def _find_phase_targets(
-    steps: list[_RawStep],
-    exec_node: CodeNode,
-    finfo: FileInfo,
-    resolved: ResolvedProject,
-    node_by_id: dict[str, CodeNode],
-) -> dict[str, CodeNode]:
-    phase_targets: dict[str, CodeNode] = {}
-    seen_target_ids: set[str] = set()
+def _split_section_runs(
+    steps: list[_RawStep], use_sections: bool
+) -> list[tuple[str, list[_RawStep]]]:
+    if not use_sections:
+        return [("", list(steps))] if steps else []
+    runs: list[tuple[str, list[_RawStep]]] = []
     for step in steps:
-        tid = step.target_node_id
-        if not tid or tid in seen_target_ids:
-            continue
-        target = node_by_id.get(tid)
-        if _is_expandable_phase(target, exec_node, finfo, resolved):
-            assert target is not None
-            phase_targets[step.id] = target
-            seen_target_ids.add(tid)
-    return phase_targets
-
-
-def _expand_local_phases(
-    steps: list[_RawStep],
-    raw_edges: list[dict],
-    exec_node: CodeNode,
-    finfo: FileInfo,
-    resolved: ResolvedProject,
-    node_by_id: dict[str, CodeNode],
-) -> tuple[list[_RawStep], list[dict]]:
-    """Expand local phase functions into stage-grouped substeps when no sections exist."""
-    if exec_node.kind == "notebook" or any(s.section for s in steps):
-        return steps, raw_edges
-
-    phase_targets = _find_phase_targets(steps, exec_node, finfo, resolved, node_by_id)
-    if len(phase_targets) < 2:
-        return steps, raw_edges
-
-    new_steps: list[_RawStep] = []
-    step_entries: dict[str, list[str]] = {}
-    step_exits: dict[str, list[str]] = {}
-    edge_vars: dict[tuple[str, str], set[str]] = {}
-    next_num = 1
-
-    for step in steps:
-        target = phase_targets.get(step.id)
-        if target is not None:
-            inner, inner_edges = _link_step_dependencies(
-                _flatten_stmts(target.body_stmts), target, finfo, resolved, start_num=next_num
-            )
-            new_steps.extend(replace(s, section=target.name) for s in inner)
-            for edge in inner_edges:
-                edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
-            step_entries[step.id] = [inner[0].id]
-            step_exits[step.id] = [inner[-1].id]
-            next_num += len(inner)
+        if runs and runs[-1][0] == step.section:
+            runs[-1][1].append(step)
         else:
-            sid = f"S{next_num}"
-            new_steps.append(
-                replace(step, id=sid, num=next_num, section=step.callee_name or "Setup")
+            runs.append((step.section, [step]))
+    return runs
+
+
+def _step_target_key(step: _RawStep) -> tuple[str | None, str]:
+    return (step.target_node_id, "" if step.target_node_id else step.callee_name)
+
+
+def _is_cross_file_step(
+    step: _RawStep, exec_file_id: str, node_by_id: dict[str, CodeNode]
+) -> bool:
+    if not step.target_node_id:
+        return False
+    target = node_by_id.get(step.target_node_id)
+    return target is not None and target.file_id != exec_file_id
+
+
+def _is_same_file_step(
+    step: _RawStep, exec_file_id: str, node_by_id: dict[str, CodeNode]
+) -> bool:
+    if not step.target_node_id:
+        return False
+    target = node_by_id.get(step.target_node_id)
+    return target is not None and target.file_id == exec_file_id
+
+
+def _can_merge_repeated(
+    phases: list[tuple[list[_RawStep], str, bool]], step: _RawStep
+) -> bool:
+    if not phases or step.parallel:
+        return False
+    prev_steps = phases[-1][0]
+    if prev_steps[0].parallel:
+        return False
+    key = _step_target_key(step)
+    return all(_step_target_key(st) == key for st in prev_steps)
+
+
+def _append_step_or_merge(
+    phases: list[tuple[list[_RawStep], str, bool]],
+    step: _RawStep,
+    *,
+    claimable: bool,
+) -> None:
+    if _can_merge_repeated(phases, step):
+        prev_steps, prev_anchor, _ = phases[-1]
+        prev_steps.append(step)
+        phases[-1] = (prev_steps, prev_anchor, False)
+    else:
+        phases.append(([step], step.id, claimable))
+
+
+def _absorb_same_file_prefix(
+    phases: list[tuple[list[_RawStep], str, bool]],
+    anchor: _RawStep,
+    deps_of: dict[str, set[str]],
+) -> list[_RawStep]:
+    needed = set(deps_of.get(anchor.id, ()))
+    absorbed_rev: list[_RawStep] = []
+    while phases:
+        prev_steps, _, claimable = phases[-1]
+        if not claimable or prev_steps[0].id not in needed:
+            break
+        phases.pop()
+        absorbed_rev.append(prev_steps[0])
+        needed.update(deps_of.get(prev_steps[0].id, ()))
+    absorbed_rev.reverse()
+    return absorbed_rev
+
+
+def _segment_unsectioned_run(
+    run: list[_RawStep],
+    deps_of: dict[str, set[str]],
+    exec_file_id: str,
+    node_by_id: dict[str, CodeNode],
+) -> list[tuple[list[_RawStep], str | None, str]]:
+    phases: list[tuple[list[_RawStep], str, bool]] = []
+    for step in run:
+        if step.parallel:
+            phases.append(([step], step.id, False))
+        elif _is_cross_file_step(step, exec_file_id, node_by_id):
+            absorbed = _absorb_same_file_prefix(phases, step, deps_of)
+            if absorbed:
+                phases.append(([*absorbed, step], step.id, False))
+            else:
+                _append_step_or_merge(phases, step, claimable=False)
+        elif _is_same_file_step(step, exec_file_id, node_by_id):
+            _append_step_or_merge(phases, step, claimable=True)
+        else:
+            _append_step_or_merge(phases, step, claimable=False)
+    return [(p_steps, anchor_id, p_steps[-1].callee_name) for p_steps, anchor_id, _ in phases]
+
+
+def _section_phase_anchor(
+    run: list[_RawStep], exec_file_id: str, node_by_id: dict[str, CodeNode]
+) -> str | None:
+    if len(run) == 1:
+        return run[0].id
+    if (
+        _is_cross_file_step(run[-1], exec_file_id, node_by_id)
+        and not run[-1].parallel
+        and all(_is_same_file_step(s, exec_file_id, node_by_id) and not s.parallel for s in run[:-1])
+    ):
+        return run[-1].id
+    return None
+
+
+def _annotate_phases(
+    steps: list[_RawStep],
+    reduced_edges: list[dict],
+    exec_node: CodeNode,
+    node_by_id: dict[str, CodeNode],
+    phase_start: int = 1,
+) -> tuple[list[_RawStep], int]:
+    deps_of: dict[str, set[str]] = {}
+    for edge in reduced_edges:
+        deps_of.setdefault(edge["t"], set()).add(edge["f"])
+
+    use_sections = _use_explicit_sections(steps, exec_node)
+    raw_phases: list[tuple[list[_RawStep], str | None, str]] = []
+    for sec_title, run in _split_section_runs(steps, use_sections):
+        if sec_title:
+            anchor = _section_phase_anchor(run, exec_node.file_id, node_by_id)
+            raw_phases.append((run, anchor, sec_title))
+        else:
+            raw_phases.extend(_segment_unsectioned_run(run, deps_of, exec_node.file_id, node_by_id))
+
+    annotated: list[_RawStep] = []
+    phase_num = phase_start
+    for p_steps, anchor_id, title in raw_phases:
+        pid = f"P{phase_num}"
+        phase_num += 1
+        for step in p_steps:
+            annotated.append(
+                replace(
+                    step,
+                    phase_id=pid,
+                    phase_title=title,
+                    phase_anchor_step_id=anchor_id,
+                )
             )
-            step_entries[step.id] = [sid]
-            step_exits[step.id] = [sid]
-            next_num += 1
+    return annotated, phase_num
 
-    for edge in raw_edges:
-        for s_id in step_exits.get(edge["f"], ()):
-            for d_id in step_entries.get(edge["t"], ()):
-                if s_id != d_id:
-                    edge_vars.setdefault((s_id, d_id), set()).update(edge["vars"])
 
-    merged_edges = [
-        {"f": src, "t": dst, "vars": sorted(reasons)}
-        for (src, dst), reasons in sorted(
-            edge_vars.items(),
-            key=lambda item: (id_sort_key(item[0][0]), id_sort_key(item[0][1])),
-        )
-    ]
-    return new_steps, merged_edges
+def _build_body_steps(
+    exec_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    node_by_id: dict[str, CodeNode],
+    start_num: int = 1,
+    phase_start: int = 1,
+) -> tuple[list[_RawStep], list[dict], int]:
+    """Flatten, link, transitive-reduce, and annotate spine phases for one body."""
+    flat = _flatten_stmts(exec_node.body_stmts)
+    steps, raw_edges = _link_step_dependencies(flat, exec_node, finfo, resolved, start_num=start_num)
+    reduced_edges = _transitive_reduce([s.id for s in steps], raw_edges)
+    annotated, next_phase = _annotate_phases(
+        steps, reduced_edges, exec_node, node_by_id, phase_start=phase_start
+    )
+    return annotated, reduced_edges, next_phase
 
 
 def _group_stages(step_dicts: list[dict]) -> list[dict]:
-    """Group consecutive steps by source section into stage step ID lists."""
+    """Group consecutive steps by phase (or section fallback) into stage step ID lists."""
     if not step_dicts:
         return []
-    runs: list[tuple[str, list[str]]] = []
+    runs: list[tuple[str, str, list[str]]] = []
     for step in step_dicts:
-        sec = step["section"]
-        if runs and runs[-1][0] == sec:
-            runs[-1][1].append(step["id"])
+        key = step.get("phaseId") or step.get("section", "")
+        title = step.get("phaseTitle") or step.get("section", "")
+        if runs and runs[-1][0] == key:
+            runs[-1][2].append(step["id"])
         else:
-            runs.append((sec, [step["id"]]))
+            runs.append((key, title, [step["id"]]))
 
     return [
         {"title": title, "stepCount": len(step_ids), "stepIds": step_ids}
-        for title, step_ids in runs
+        for _, title, step_ids in runs
     ]
 
 
@@ -547,13 +641,8 @@ def _serialize_standard_flow(
     node_by_id: dict[str, CodeNode],
 ) -> tuple[list[dict], list[dict], list[dict], str, str]:
     exec_node, delegated_to = _unwrap_main_delegate(node, finfo, resolved, node_by_id)
-    flat = _flatten_stmts(exec_node.body_stmts)
-    steps, raw_edges = _link_step_dependencies(flat, exec_node, finfo, resolved)
-    steps, raw_edges = _expand_local_phases(
-        steps, raw_edges, exec_node, finfo, resolved, node_by_id
-    )
-    step_ids = [s.id for s in steps]
-    reduced_edges = _transitive_reduce(step_ids, raw_edges)
+    steps, reduced_edges, _ = _build_body_steps(exec_node, finfo, resolved, node_by_id)
+    stage_kind = "stages" if _use_explicit_sections(steps, exec_node) else "phases"
 
     num_by_id = {s.id: s.num for s in steps}
     deps_by_target: dict[str, list[dict]] = {}
@@ -582,11 +671,14 @@ def _serialize_standard_flow(
             "parallel": s.parallel,
             "parallelKind": s.parallel_kind,
             "assignedInContainer": s.assigned_in_container,
+            "phaseId": s.phase_id,
+            "phaseTitle": s.phase_title,
+            "phaseAnchorStepId": s.phase_anchor_step_id,
             "directDeps": deps_by_target.get(s.id, []),
         }
         for s in steps
     ]
-    return step_dicts, reduced_edges, _group_stages(step_dicts), "stages", delegated_to
+    return step_dicts, reduced_edges, _group_stages(step_dicts), stage_kind, delegated_to
 
 
 def _compose_flow_dict(
@@ -646,8 +738,7 @@ def build_stepflows(resolved: ResolvedProject) -> list[dict]:
             file_by_id,
             resolved,
             node_by_id,
-            _flatten_stmts,
-            _link_step_dependencies,
+            _build_body_steps,
             _transitive_reduce,
             _unwrap_main_delegate,
         )
