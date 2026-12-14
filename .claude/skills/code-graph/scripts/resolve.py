@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,44 @@ from pathlib import Path
 from astparse import ArtifactRef, CallSite, EntrypointBlock, FileInfo, FuncDef
 
 _ID_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
+_STDLIB_NAMES = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
+_SOURCE_ROOT_PREFIXES = (
+    "src",
+    "dags",
+    "plugins",
+    "include",
+    "app",
+    "lib",
+    "pipelines",
+    "workflows",
+)
+_EXTERNAL_RECEIVER_NAMES = frozenset(
+    {
+        "logger",
+        "log",
+        "ti",
+        "task_instance",
+        "dag",
+        "conn",
+        "cursor",
+        "cur",
+        "session",
+        "db",
+        "engine",
+        "spark",
+        "s3",
+        "gcs",
+        "bq",
+        "request",
+        "req",
+        "response",
+        "resp",
+        "context",
+        "ctx",
+        "kwargs",
+        "super",
+    }
+)
 
 
 def id_sort_key(node_id: str) -> tuple[str, int, str]:
@@ -135,6 +174,130 @@ _GENERIC_METHODS = frozenset(
         "tolist",
         "numpy",
         "item",
+        # Airflow / DB / HTTP / I/O / Logging / Spark / Standard Python methods
+        "execute",
+        "run",
+        "poke",
+        "pre_execute",
+        "post_execute",
+        "get_conn",
+        "get_hook",
+        "get_records",
+        "get_first",
+        "get_pandas_df",
+        "xcom_pull",
+        "xcom_push",
+        "set_downstream",
+        "set_upstream",
+        "override",
+        "expand",
+        "expand_kwargs",
+        "partial",
+        "query",
+        "commit",
+        "rollback",
+        "cursor",
+        "fetchall",
+        "fetchone",
+        "fetchmany",
+        "connect",
+        "send",
+        "request",
+        "post",
+        "put",
+        "delete",
+        "patch",
+        "json",
+        "raise_for_status",
+        "upload",
+        "download",
+        "upload_file",
+        "download_file",
+        "put_object",
+        "get_object",
+        "list_objects",
+        "load",
+        "dump",
+        "loads",
+        "dumps",
+        "save",
+        "open",
+        "flush",
+        "exists",
+        "is_file",
+        "is_dir",
+        "mkdir",
+        "unlink",
+        "glob",
+        "rglob",
+        "resolve",
+        "log",
+        "info",
+        "debug",
+        "warning",
+        "warn",
+        "error",
+        "exception",
+        "critical",
+        "start",
+        "stop",
+        "setup",
+        "teardown",
+        "cleanup",
+        "reset",
+        "clear",
+        "add",
+        "remove",
+        "discard",
+        "insert",
+        "count",
+        "index",
+        "sort",
+        "reverse",
+        "setdefault",
+        "encode",
+        "decode",
+        "startswith",
+        "endswith",
+        "match",
+        "search",
+        "sub",
+        "findall",
+        "compile",
+        "build",
+        "create",
+        "parse",
+        "check",
+        "verify",
+        "process",
+        "handle",
+        "render",
+        "export",
+        "publish",
+        "notify",
+        "fetch",
+        "extract",
+        "select",
+        "filter",
+        "where",
+        "order_by",
+        "limit",
+        "distinct",
+        "rename",
+        "drop",
+        "assign",
+        "astype",
+        "concat",
+        "to_sql",
+        "to_csv",
+        "to_parquet",
+        "to_json",
+        "to_frame",
+        "describe",
+        "show",
+        "collect",
+        "cache",
+        "persist",
     }
 )
 
@@ -169,6 +332,11 @@ class CodeNode:
     source_calls: list[CallSite] = field(default_factory=list)
     source_artifacts: list[ArtifactRef] = field(default_factory=list)
     body_stmts: list[ast.stmt] = field(default_factory=list)
+    local_imports: dict[str, str] = field(default_factory=dict)
+    local_module_imports: set[str] = field(default_factory=set)
+    airflow_role: str = ""
+    airflow_id: str = ""
+    enclosing_func: str = ""
 
 
 @dataclass
@@ -195,6 +363,7 @@ class ResolvedProject:
     unresolved: list[dict]
     parse_errors: list[dict]
     call_target_map: dict[tuple[str, int, str], str]
+    internal_roots: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -202,12 +371,15 @@ class _SymbolIndex:
     """Cross-file lookup maps built from all discovered files."""
 
     file_by_id: dict[str, FileInfo]
+    node_by_id: dict[str, CodeNode]
     file_id_by_mod: dict[str, str]
+    file_aliases: dict[str, set[str]]
     module_symbols: dict[tuple[str, str], str]
     module_classes: dict[tuple[str, str], dict[str, str]]
     local_symbols: dict[str, dict[str, str]]
     local_classes: dict[str, dict[str, dict[str, str]]]
     project_methods: dict[str, set[str]]
+    internal_roots: set[str]
 
 
 def _func_to_node(node_id: str, file_id: str, file_info: FileInfo, fn: FuncDef) -> CodeNode:
@@ -248,12 +420,18 @@ def _func_to_node(node_id: str, file_id: str, file_info: FileInfo, fn: FuncDef) 
         source_calls=list(fn.calls),
         source_artifacts=list(fn.artifacts),
         body_stmts=list(fn.body_stmts),
+        local_imports=dict(fn.local_imports),
+        local_module_imports=set(fn.local_module_imports),
+        airflow_role=fn.airflow_role,
+        airflow_id=fn.airflow_id,
+        enclosing_func=fn.enclosing_func,
     )
 
 
 def _ep_to_node(node_id: str, file_id: str, file_info: FileInfo, ep: EntrypointBlock) -> CodeNode:
     kind = "notebook" if ep.kind == "notebook" else "entrypoint"
     sig = f"{ep.name} [{ep.kind}]"
+    route_lbl = f"DAG {ep.name}" if ep.kind == "dag" else ""
     return CodeNode(
         id=node_id,
         kind=kind,
@@ -274,25 +452,63 @@ def _ep_to_node(node_id: str, file_id: str, file_info: FileInfo, ep: EntrypointB
         parallel_calls=sum(1 for c in ep.calls if c.parallel),
         has_stepflow=True,
         trigger=ep.kind,
-        route_label="",
+        route_label=route_lbl,
         var_classes=dict(ep.var_classes),
         source_calls=list(ep.calls),
         source_artifacts=list(ep.artifacts),
         body_stmts=list(ep.body_stmts),
+        airflow_role="dag" if ep.kind == "dag" else "",
+        airflow_id=ep.name if ep.kind == "dag" else "",
     )
+
+
+def _compute_file_aliases(
+    sorted_files: list[FileInfo],
+    file_ids: dict[str, str],
+    scan_prefixes: list[str] | None,
+) -> dict[str, set[str]]:
+    dot_prefixes = list(_SOURCE_ROOT_PREFIXES)
+    for raw in scan_prefixes or ():
+        clean = raw.strip("/").replace("/", ".")
+        if clean and clean not in dot_prefixes:
+            dot_prefixes.append(clean)
+
+    aliases: dict[str, set[str]] = {}
+    suffix_owners: dict[str, set[str]] = {}
+    for f in sorted_files:
+        fid = file_ids[f.rel_path]
+        base_mods = {m for m in (f.module, f.short_module) if m}
+        for pfx in dot_prefixes:
+            for mod in list(base_mods):
+                if mod.startswith(pfx + "."):
+                    base_mods.add(mod[len(pfx) + 1 :])
+        aliases[fid] = base_mods
+        for mod in base_mods:
+            parts = mod.split(".")
+            for idx in range(1, len(parts) - 1):
+                suffix = ".".join(parts[idx:])
+                suffix_owners.setdefault(suffix, set()).add(fid)
+
+    for suffix, owners in suffix_owners.items():
+        if len(owners) == 1:
+            aliases[next(iter(owners))].add(suffix)
+    return aliases
 
 
 def _build_index(
     sorted_files: list[FileInfo],
     file_ids: dict[str, str],
     nodes: list[CodeNode],
+    scan_prefixes: list[str] | None = None,
 ) -> _SymbolIndex:
     file_by_id = {file_ids[f.rel_path]: f for f in sorted_files}
+    node_by_id = {n.id: n for n in nodes}
+    file_aliases = _compute_file_aliases(sorted_files, file_ids, scan_prefixes)
     file_id_by_mod: dict[str, str] = {}
     for f in sorted_files:
         fid = file_ids[f.rel_path]
-        for mod in {f.module, f.short_module} - {""}:
-            file_id_by_mod[mod] = fid
+        for mod in sorted(file_aliases[fid]):
+            file_id_by_mod.setdefault(mod, fid)
 
     mod_syms: dict[tuple[str, str], str] = {}
     mod_cls: dict[tuple[str, str], dict[str, str]] = {}
@@ -301,139 +517,384 @@ def _build_index(
     proj_methods: dict[str, set[str]] = {}
 
     for node in nodes:
-        finfo = file_by_id[node.file_id]
+        aliases = file_aliases[node.file_id]
         loc_syms[node.file_id][node.qualname] = node.id
-        for mod in {finfo.module, finfo.short_module} - {""}:
-            mod_syms[(mod, node.qualname)] = node.id
+        for mod in aliases:
+            mod_syms.setdefault((mod, node.qualname), node.id)
         if node.class_name:
             method = node.qualname.split(".", 1)[-1]
             loc_cls[node.file_id].setdefault(node.class_name, {})[method] = node.id
             proj_methods.setdefault(method, set()).add(node.id)
-            for mod in {finfo.module, finfo.short_module} - {""}:
+            for mod in aliases:
                 mod_cls.setdefault((mod, node.class_name), {})[method] = node.id
 
+    internal_roots = {mod.split(".", 1)[0] for mod in file_id_by_mod if mod}
     return _SymbolIndex(
         file_by_id=file_by_id,
+        node_by_id=node_by_id,
         file_id_by_mod=file_id_by_mod,
+        file_aliases=file_aliases,
         module_symbols=mod_syms,
         module_classes=mod_cls,
         local_symbols=loc_syms,
         local_classes=loc_cls,
         project_methods=proj_methods,
+        internal_roots=internal_roots,
     )
 
 
-def _lookup_dotted_target(dotted: str, idx: _SymbolIndex) -> str | None:
-    """Resolve `pkg.mod.fn` or `pkg.mod.Class` (to `__init__`)."""
-    if "." not in dotted:
+def _candidate_modules(mod: str, finfo: FileInfo | None, idx: _SymbolIndex) -> list[str]:
+    if not mod:
+        return []
+    cands = [mod]
+    if finfo is not None and "." in finfo.module and mod.split(".", 1)[0] not in _STDLIB_NAMES:
+        pkg = finfo.module.rsplit(".", 1)[0]
+        sib = f"{pkg}.{mod}"
+        if sib != mod and sib in idx.file_id_by_mod:
+            cands.append(sib)
+    return cands
+
+
+def _pick_class_entry(
+    file_id: str, cls_name: str, idx: _SymbolIndex, prefer_exec: bool = False
+) -> str | None:
+    methods = _class_methods_by_location(file_id, cls_name, idx)
+    if prefer_exec:
+        return methods.get("execute") or methods.get("poke") or methods.get("__init__")
+    return methods.get("__init__")
+
+
+def _resolve_sym_in_mod(
+    mod: str,
+    sym: str,
+    idx: _SymbolIndex,
+    prefer_exec: bool = False,
+    depth: int = 0,
+) -> str | None:
+    if (mod, sym) in idx.module_symbols:
+        return idx.module_symbols[(mod, sym)]
+    if (mod, sym) in idx.module_classes:
+        owner_fid = idx.file_id_by_mod.get(mod)
+        if owner_fid:
+            return _pick_class_entry(owner_fid, sym, idx, prefer_exec=prefer_exec)
+        return idx.module_classes[(mod, sym)].get("__init__")
+    if depth >= 5:
         return None
-    mod_part, sym = dotted.rsplit(".", 1)
-    if (mod_part, sym) in idx.module_symbols:
-        return idx.module_symbols[(mod_part, sym)]
-    if (mod_part, sym) in idx.module_classes:
-        return idx.module_classes[(mod_part, sym)].get("__init__")
+    owner_fid = idx.file_id_by_mod.get(mod)
+    if not owner_fid:
+        return None
+    owner_finfo = idx.file_by_id[owner_fid]
+    reexport = owner_finfo.imports.get(sym, "")
+    if reexport and "." in reexport:
+        next_mod, next_sym = reexport.rsplit(".", 1)
+        for cand_mod in _candidate_modules(next_mod, owner_finfo, idx):
+            hit = _resolve_sym_in_mod(
+                cand_mod, next_sym, idx, prefer_exec=prefer_exec, depth=depth + 1
+            )
+            if hit:
+                return hit
     return None
 
 
-def _lookup_class_methods(
-    class_expr: str, file_id: str, finfo: FileInfo, idx: _SymbolIndex
-) -> dict[str, str]:
-    """Return `{method_name: node_id}` if `class_expr` refers to a project class."""
+def _resolve_class_in_mod(
+    mod: str, cls_name: str, idx: _SymbolIndex, depth: int = 0
+) -> tuple[str, str] | None:
+    if (mod, cls_name) in idx.module_classes:
+        owner_fid = idx.file_id_by_mod.get(mod)
+        if owner_fid:
+            return owner_fid, cls_name
+    if depth >= 5:
+        return None
+    owner_fid = idx.file_id_by_mod.get(mod)
+    if not owner_fid:
+        return None
+    owner_finfo = idx.file_by_id[owner_fid]
+    reexport = owner_finfo.imports.get(cls_name, "")
+    if reexport and "." in reexport:
+        next_mod, next_cls = reexport.rsplit(".", 1)
+        for cand_mod in _candidate_modules(next_mod, owner_finfo, idx):
+            hit = _resolve_class_in_mod(cand_mod, next_cls, idx, depth=depth + 1)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _resolve_class_location(
+    class_expr: str,
+    file_id: str,
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    eff_mod_imports: set[str],
+) -> tuple[str, str] | None:
     if "." not in class_expr:
         if class_expr in idx.local_classes[file_id]:
-            return idx.local_classes[file_id][class_expr]
-        imported = finfo.imports.get(class_expr, "")
+            return file_id, class_expr
+        imported = eff_imports.get(class_expr, "")
         if "." in imported:
             mod, cls_name = imported.rsplit(".", 1)
-            return idx.module_classes.get((mod, cls_name), {})
-        return {}
+            for cand_mod in _candidate_modules(mod, finfo, idx):
+                hit = _resolve_class_in_mod(cand_mod, cls_name, idx)
+                if hit is not None:
+                    return hit
+        return None
     mod_prefix, cls_name = class_expr.rsplit(".", 1)
-    if mod_prefix in finfo.module_imports:
-        found = idx.module_classes.get((mod_prefix, cls_name), {})
-        if found:
-            return found
+    if mod_prefix in eff_mod_imports:
+        for cand_mod in _candidate_modules(mod_prefix, finfo, idx):
+            hit = _resolve_class_in_mod(cand_mod, cls_name, idx)
+            if hit is not None:
+                return hit
     parts = class_expr.split(".")
-    if parts[0] in finfo.imports:
-        base = finfo.imports[parts[0]]
+    if parts[0] in eff_imports:
+        base = eff_imports[parts[0]]
         mod = ".".join([base, *parts[1:-1]]) if len(parts) > 2 else base
-        return idx.module_classes.get((mod, cls_name), {})
-    return {}
+        for cand_mod in _candidate_modules(mod, finfo, idx):
+            hit = _resolve_class_in_mod(cand_mod, cls_name, idx)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _class_methods_by_location(
+    file_id: str,
+    cls_name: str,
+    idx: _SymbolIndex,
+    visited: set[tuple[str, str]] | None = None,
+) -> dict[str, str]:
+    seen = set() if visited is None else visited
+    key = (file_id, cls_name)
+    if key in seen or len(seen) >= 8:
+        return {}
+    seen.add(key)
+    methods = dict(idx.local_classes.get(file_id, {}).get(cls_name, {}))
+    finfo = idx.file_by_id.get(file_id)
+    if finfo is None:
+        return methods
+    for base_expr in finfo.class_bases.get(cls_name, ()):
+        base_loc = _resolve_class_location(
+            base_expr, file_id, finfo, idx, finfo.imports, finfo.module_imports
+        )
+        if base_loc is not None:
+            for m_name, m_id in _class_methods_by_location(
+                base_loc[0], base_loc[1], idx, seen
+            ).items():
+                methods.setdefault(m_name, m_id)
+    return methods
+
+
+def _lookup_class_methods(
+    class_expr: str,
+    file_id: str,
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    eff_mod_imports: set[str],
+) -> dict[str, str]:
+    """Return `{method_name: node_id}` if `class_expr` refers to a project class."""
+    loc = _resolve_class_location(class_expr, file_id, finfo, idx, eff_imports, eff_mod_imports)
+    if loc is None:
+        return {}
+    return _class_methods_by_location(loc[0], loc[1], idx)
+
+
+def _lookup_dotted_target(
+    dotted: str, finfo: FileInfo, idx: _SymbolIndex, prefer_exec: bool = False
+) -> str | None:
+    """Resolve `pkg.mod.fn` or `pkg.mod.Class` (to `__init__` or `execute`)."""
+    if "." not in dotted:
+        return None
+    mod_part, sym = dotted.rsplit(".", 1)
+    for cand_mod in _candidate_modules(mod_part, finfo, idx):
+        hit = _resolve_sym_in_mod(cand_mod, sym, idx, prefer_exec=prefer_exec)
+        if hit:
+            return hit
+    return None
+
+
+def _lookup_attr_class_in_bases(
+    file_id: str,
+    cls_name: str,
+    attr_name: str,
+    idx: _SymbolIndex,
+    visited: set[tuple[str, str]] | None = None,
+) -> tuple[str, str] | None:
+    seen = set() if visited is None else visited
+    key = (file_id, cls_name)
+    if key in seen or len(seen) >= 8:
+        return None
+    seen.add(key)
+    finfo = idx.file_by_id.get(file_id)
+    if finfo is None:
+        return None
+    cls_expr = finfo.class_attr_classes.get(cls_name, {}).get(attr_name)
+    if cls_expr:
+        return file_id, cls_expr
+    for base_expr in finfo.class_bases.get(cls_name, ()):
+        base_loc = _resolve_class_location(
+            base_expr, file_id, finfo, idx, finfo.imports, finfo.module_imports
+        )
+        if base_loc is not None:
+            hit = _lookup_attr_class_in_bases(base_loc[0], base_loc[1], attr_name, idx, seen)
+            if hit is not None:
+                return hit
+    return None
 
 
 def _resolve_single_name(
-    name: str, caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
+    name: str,
+    caller: CodeNode,
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    prefer_exec: bool = False,
 ) -> tuple[str | None, str]:
     fid = caller.file_id
+    for scoped in (f"{caller.qualname}.{name}", f"{caller.enclosing_func}.{name}" if caller.enclosing_func else ""):
+        if scoped and scoped in idx.local_symbols[fid]:
+            return idx.local_symbols[fid][scoped], ""
     if name in idx.local_symbols[fid]:
         return idx.local_symbols[fid][name], ""
     if name in idx.local_classes[fid]:
-        return idx.local_classes[fid][name].get("__init__"), ""
-    if name in finfo.imports:
-        return _lookup_dotted_target(finfo.imports[name], idx), ""
+        return _pick_class_entry(fid, name, idx, prefer_exec=prefer_exec), ""
+    if name in eff_imports:
+        return _lookup_dotted_target(eff_imports[name], finfo, idx, prefer_exec=prefer_exec), ""
     if name in caller.param_names:
         return None, f"callback parameter '{name}'"
     return None, ""
 
 
 def _resolve_imported_chain(
-    chain: tuple[str, ...], finfo: FileInfo, idx: _SymbolIndex
+    chain: tuple[str, ...],
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    eff_mod_imports: set[str],
+    prefer_exec: bool = False,
 ) -> str | None:
     for k in range(len(chain) - 1, 0, -1):
         mod_candidate = ".".join(chain[:k])
-        if mod_candidate in finfo.module_imports:
-            target = _match_module_remainder(mod_candidate, chain[k:], idx)
-            if target:
-                return target
+        if mod_candidate in eff_mod_imports:
+            for cand_mod in _candidate_modules(mod_candidate, finfo, idx):
+                target = _match_module_remainder(cand_mod, chain[k:], idx, prefer_exec=prefer_exec)
+                if target:
+                    return target
     head = chain[0]
-    if head in finfo.imports:
-        base = finfo.imports[head]
+    if head in eff_imports:
+        base = eff_imports[head]
         for k in range(len(chain) - 1, 0, -1):
             mod = ".".join([base, *chain[1:k]]) if k > 1 else base
-            target = _match_module_remainder(mod, chain[k:], idx)
-            if target:
-                return target
+            for cand_mod in _candidate_modules(mod, finfo, idx):
+                target = _match_module_remainder(cand_mod, chain[k:], idx, prefer_exec=prefer_exec)
+                if target:
+                    return target
     return None
 
 
+def _resolve_var_method(
+    var_expr: str,
+    method: str,
+    fid: str,
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    eff_mod_imports: set[str],
+) -> str | None:
+    methods = _lookup_class_methods(var_expr, fid, finfo, idx, eff_imports, eff_mod_imports)
+    if method in methods:
+        return methods[method]
+    if "." not in var_expr and var_expr in idx.local_symbols[fid]:
+        fn_id = idx.local_symbols[fid][var_expr]
+    elif "." not in var_expr and var_expr in eff_imports:
+        fn_id = _lookup_dotted_target(eff_imports[var_expr], finfo, idx)
+    else:
+        fn_id = _lookup_dotted_target(var_expr, finfo, idx)
+    if not fn_id:
+        return None
+    fn_node = idx.node_by_id.get(fn_id)
+    if fn_node is None or not fn_node.return_type:
+        return None
+    fn_finfo = idx.file_by_id[fn_node.file_id]
+    ret_methods = _lookup_class_methods(
+        fn_node.return_type,
+        fn_node.file_id,
+        fn_finfo,
+        idx,
+        {**fn_finfo.imports, **fn_node.local_imports},
+        fn_finfo.module_imports | fn_node.local_module_imports,
+    )
+    return ret_methods.get(method)
+
+
 def _resolve_chain(
-    chain: tuple[str, ...], caller: CodeNode, finfo: FileInfo, idx: _SymbolIndex
+    chain: tuple[str, ...],
+    caller: CodeNode,
+    finfo: FileInfo,
+    idx: _SymbolIndex,
+    eff_imports: dict[str, str],
+    eff_mod_imports: set[str],
+    prefer_exec: bool = False,
 ) -> tuple[str | None, str]:
     fid = caller.file_id
     head, tail = chain[0], chain[1:]
 
     if len(chain) == 2 and head in {"self", "cls"} and caller.class_name:
-        target = idx.local_classes[fid].get(caller.class_name, {}).get(tail[0])
-        return target, ""
+        methods = _class_methods_by_location(fid, caller.class_name, idx)
+        return methods.get(tail[0]), ""
+
+    if len(chain) == 3 and head == "self" and caller.class_name:
+        attr_info = _lookup_attr_class_in_bases(fid, caller.class_name, chain[1], idx)
+        if attr_info is not None:
+            def_fid, attr_cls = attr_info
+            def_finfo = idx.file_by_id[def_fid]
+            methods = _lookup_class_methods(
+                attr_cls, def_fid, def_finfo, idx, def_finfo.imports, def_finfo.module_imports
+            )
+            if chain[2] in methods:
+                return methods[chain[2]], ""
 
     if len(chain) == 2 and head in caller.var_classes:
-        methods = _lookup_class_methods(caller.var_classes[head], fid, finfo, idx)
-        if tail[0] in methods:
-            return methods[tail[0]], ""
+        target = _resolve_var_method(
+            caller.var_classes[head], tail[0], fid, finfo, idx, eff_imports, eff_mod_imports
+        )
+        if target is not None:
+            return target, ""
 
-    cls_methods = _lookup_class_methods(".".join(chain[:-1]), fid, finfo, idx)
+    cls_methods = _lookup_class_methods(
+        ".".join(chain[:-1]), fid, finfo, idx, eff_imports, eff_mod_imports
+    )
     if chain[-1] in cls_methods:
         return cls_methods[chain[-1]], ""
 
-    imported_target = _resolve_imported_chain(chain, finfo, idx)
+    imported_target = _resolve_imported_chain(
+        chain, finfo, idx, eff_imports, eff_mod_imports, prefer_exec=prefer_exec
+    )
     if imported_target is not None:
         return imported_target, ""
 
-    if len(chain) == 2 and head not in finfo.imports and head not in caller.var_classes:
+    eff_mod_roots = {m.split(".", 1)[0] for m in eff_mod_imports}
+    if (
+        len(chain) == 2
+        and head not in eff_imports
+        and head not in eff_mod_roots
+        and head not in caller.var_classes
+        and head not in _EXTERNAL_RECEIVER_NAMES
+    ):
         method = chain[1]
-        if method in idx.project_methods and method not in _GENERIC_METHODS:
+        is_dunder = method.startswith("__") and method.endswith("__")
+        if not is_dunder and method in idx.project_methods and method not in _GENERIC_METHODS:
             return None, f"untyped receiver method '.{method}()'"
     return None, ""
 
 
-def _match_module_remainder(mod: str, rem: tuple[str, ...], idx: _SymbolIndex) -> str | None:
+def _match_module_remainder(
+    mod: str, rem: tuple[str, ...], idx: _SymbolIndex, prefer_exec: bool = False
+) -> str | None:
     if len(rem) == 1:
-        sym = rem[0]
-        if (mod, sym) in idx.module_symbols:
-            return idx.module_symbols[(mod, sym)]
-        if (mod, sym) in idx.module_classes:
-            return idx.module_classes[(mod, sym)].get("__init__")
-    elif len(rem) == 2:
-        return idx.module_classes.get((mod, rem[0]), {}).get(rem[1])
+        return _resolve_sym_in_mod(mod, rem[0], idx, prefer_exec=prefer_exec)
+    if len(rem) == 2:
+        cls_loc = _resolve_class_in_mod(mod, rem[0], idx)
+        if cls_loc is not None:
+            return _class_methods_by_location(cls_loc[0], cls_loc[1], idx).get(rem[1])
     return None
 
 
@@ -442,16 +903,72 @@ def _resolve_call(
 ) -> tuple[str | None, str]:
     if call.is_dynamic:
         return None, call.dynamic_reason
+    eff_imports = {**finfo.imports, **caller.local_imports} if caller.local_imports else finfo.imports
+    eff_mod_imports = (
+        finfo.module_imports | caller.local_module_imports
+        if caller.local_module_imports
+        else finfo.module_imports
+    )
     if len(call.attr_chain) == 1:
-        return _resolve_single_name(call.attr_chain[0], caller, finfo, idx)
+        return _resolve_single_name(
+            call.attr_chain[0],
+            caller,
+            finfo,
+            idx,
+            eff_imports,
+            prefer_exec=call.is_operator_call,
+        )
     if len(call.attr_chain) >= 2:
-        return _resolve_chain(call.attr_chain, caller, finfo, idx)
+        return _resolve_chain(
+            call.attr_chain,
+            caller,
+            finfo,
+            idx,
+            eff_imports,
+            eff_mod_imports,
+            prefer_exec=call.is_operator_call,
+        )
     return None, ""
 
 
 def _artifact_display_name(path_str: str) -> str:
     name = Path(path_str).name
     return name or path_str
+
+
+def _resolve_import_file_id(target_mod: str, finfo: FileInfo, idx: _SymbolIndex) -> str | None:
+    for cand in _candidate_modules(target_mod, finfo, idx):
+        fid = idx.file_id_by_mod.get(cand)
+        if fid:
+            return fid
+    return None
+
+
+def _add_import_file_edges(
+    finfo: FileInfo,
+    src_fid: str,
+    file_nodes: list[CodeNode],
+    idx: _SymbolIndex,
+    ensure: object,
+) -> None:
+    merged_imports = dict(finfo.imports)
+    merged_mods = set(finfo.module_imports)
+    for node in file_nodes:
+        merged_imports.update(node.local_imports)
+        merged_mods.update(node.local_module_imports)
+    for mod in sorted(merged_mods):
+        dst_fid = _resolve_import_file_id(mod, finfo, idx)
+        if dst_fid and dst_fid != src_fid:
+            ensure(src_fid, dst_fid)  # type: ignore[operator]
+    for target in sorted(merged_imports.values()):
+        mod_part = target.rsplit(".", 1)[0] if "." in target else target
+        dst_fid = _resolve_import_file_id(target, finfo, idx) or _resolve_import_file_id(
+            mod_part, finfo, idx
+        )
+        if dst_fid and dst_fid != src_fid:
+            item = ensure(src_fid, dst_fid)  # type: ignore[operator]
+            if "." in target and _resolve_import_file_id(target, finfo, idx) is None:
+                item["symbols"].add(target.rsplit(".", 1)[1])
 
 
 def _collect_file_edges(
@@ -486,19 +1003,13 @@ def _collect_file_edges(
         item["symbols"].add(node_by_id[dst_nid].qualname)
         item["parallel"] = item["parallel"] or entry["parallel"]
 
+    nodes_by_fid: dict[str, list[CodeNode]] = {}
+    for node in nodes:
+        nodes_by_fid.setdefault(node.file_id, []).append(node)
+
     for finfo in sorted_files:
         src_fid = file_ids[finfo.rel_path]
-        for mod in sorted(finfo.module_imports):
-            dst_fid = idx.file_id_by_mod.get(mod)
-            if dst_fid and dst_fid != src_fid:
-                ensure(src_fid, dst_fid)
-        for target in sorted(finfo.imports.values()):
-            mod_part = target.rsplit(".", 1)[0] if "." in target else target
-            dst_fid = idx.file_id_by_mod.get(target) or idx.file_id_by_mod.get(mod_part)
-            if dst_fid and dst_fid != src_fid:
-                item = ensure(src_fid, dst_fid)
-                if "." in target and target not in idx.file_id_by_mod:
-                    item["symbols"].add(target.rsplit(".", 1)[1])
+        _add_import_file_edges(finfo, src_fid, nodes_by_fid.get(src_fid, []), idx, ensure)
 
     return [
         {
@@ -673,16 +1184,18 @@ def _promote_script_candidates(
     return promoted
 
 
-def resolve_project(file_infos: list[FileInfo]) -> ResolvedProject:
+def resolve_project(
+    file_infos: list[FileInfo], scan_prefixes: list[str] | None = None
+) -> ResolvedProject:
     """Resolve symbols, calls, artifacts, and file imports across parsed files."""
     sorted_files = sorted(file_infos, key=lambda f: f.rel_path)
     file_ids = {f.rel_path: f"M{i}" for i, f in enumerate(sorted_files, 1)}
 
     raw_nodes, nodes_per_file, parse_errors = _collect_raw_nodes(sorted_files, file_ids)
-    sym_idx = _build_index(sorted_files, file_ids, raw_nodes)
+    sym_idx = _build_index(sorted_files, file_ids, raw_nodes, scan_prefixes=scan_prefixes)
     if _promote_script_candidates(sorted_files, file_ids, sym_idx):
         raw_nodes, nodes_per_file, parse_errors = _collect_raw_nodes(sorted_files, file_ids)
-        sym_idx = _build_index(sorted_files, file_ids, raw_nodes)
+        sym_idx = _build_index(sorted_files, file_ids, raw_nodes, scan_prefixes=scan_prefixes)
     call_edges, call_target_map, unresolved = _resolve_all_calls(raw_nodes, sym_idx)
     artifacts, art_edges = _collect_artifacts(raw_nodes)
     edges_out = _serialize_edges(call_edges, art_edges)
@@ -710,4 +1223,5 @@ def resolve_project(file_infos: list[FileInfo]) -> ResolvedProject:
         unresolved=unresolved,
         parse_errors=parse_errors,
         call_target_map=call_target_map,
+        internal_roots=sym_idx.internal_roots,
     )

@@ -85,6 +85,48 @@ _HTTP_DECORATORS = frozenset(
 _ROUTE_DECORATORS = frozenset({"route", "api_route"})
 _CLI_DECORATORS = frozenset({"command", "callback"})
 _LIFECYCLE_DECORATORS = frozenset({"on_event"})
+_AIRFLOW_DAG_KWARGS = frozenset(
+    {"dag_id", "schedule", "schedule_interval", "default_args", "start_date", "catchup"}
+)
+_TASK_DECORATOR_FLAVORS = frozenset(
+    {
+        "python",
+        "branch",
+        "short_circuit",
+        "virtualenv",
+        "external_python",
+        "sensor",
+        "bash",
+        "kubernetes",
+        "docker",
+        "pyspark",
+    }
+)
+_CALLABLE_KWARGS = frozenset(
+    {
+        "python_callable",
+        "on_failure_callback",
+        "on_success_callback",
+        "on_retry_callback",
+        "sla_miss_callback",
+        "on_execute_callback",
+        "on_skipped_callback",
+        "pre_execute",
+        "post_execute",
+    }
+)
+_CODE_DEFAULT_DIRS = (
+    "src",
+    "notebooks/py",
+    "dags",
+    "plugins",
+    "include",
+    "app",
+    "pipelines",
+    "workflows",
+)
+_SQL_KEYWORDS = frozenset({"SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER"})
+_PRAGMA_PREFIXES = ("noqa", "type:", "pylint", "pragma", "todo", "fixme", "note:", "hack:", "xxx:")
 _JOIN_PATH_FUNCS = frozenset(
     {("Path",), ("pathlib", "Path"), ("os", "fspath"), ("os", "path", "join")}
 )
@@ -92,6 +134,14 @@ POOL_CONSTRUCTORS = frozenset({"ThreadPoolExecutor", "ProcessPoolExecutor", "Poo
 PARALLEL_SUBMIT_METHODS = frozenset({"submit", "starmap", "apply_async"})
 MAX_ARG_CHARS = 240
 _CELL_RE = re.compile(r"^# %%")
+_BANNER_LINE_RE = re.compile(r"^#\s*[-=*#~]{3,}\s+(.+?)(?:\s+[-=*#~]{3,})?\s*$")
+_DIVIDER_RE = re.compile(r"^#\s*([\-=*#~])\1{4,}\s*$")
+_BOX_TITLE_RE = re.compile(r"^#\s+([^#=\-*~\s].+?)\s*$")
+_REGION_RE = re.compile(r"^#\s*region\s+(.+?)\s*$", re.IGNORECASE)
+_ENDREGION_RE = re.compile(r"^#\s*endregion\b", re.IGNORECASE)
+_STEP_COMMENT_RE = re.compile(
+    r"^#\s*(?:step|stage|phase|part)\s+\d+\s*[:.\-–—]\s*(.+?)\s*$", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -119,6 +169,7 @@ class CallSite:
     parallel_kind: str = ""
     is_dynamic: bool = False
     dynamic_reason: str = ""
+    is_operator_call: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,13 +206,18 @@ class FuncDef:
     artifacts: list[ArtifactRef] = field(default_factory=list)
     var_classes: dict[str, str] = field(default_factory=dict)
     body_stmts: list[ast.stmt] = field(default_factory=list)
+    local_imports: dict[str, str] = field(default_factory=dict)
+    local_module_imports: set[str] = field(default_factory=set)
+    airflow_role: str = ""
+    airflow_id: str = ""
+    enclosing_func: str = ""
 
 
 @dataclass
 class EntrypointBlock:
     """A Jupytext notebook top-level flow or `if __name__ == '__main__':` block."""
 
-    kind: str  # "notebook" | "main"
+    kind: str  # "notebook" | "main" | "script" | "dag"
     name: str
     line: int
     end_line: int
@@ -191,6 +247,9 @@ class FileInfo:
     script_candidate: EntrypointBlock | None = None
     sections: dict[int, str] = field(default_factory=dict)
     parse_error: str | None = None
+    var_classes: dict[str, str] = field(default_factory=dict)
+    class_bases: dict[str, list[str]] = field(default_factory=dict)
+    class_attr_classes: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _is_test_path(path: Path, root: Path) -> bool:
@@ -226,10 +285,24 @@ def _walk_py_files(directory: Path, root: Path, include_tests: bool) -> list[Pat
     return found
 
 
+def _top_level_packages(resolved_root: Path, include_tests: bool) -> list[Path]:
+    pkgs: list[Path] = []
+    for item in sorted(resolved_root.iterdir()):
+        if item.is_symlink() or not item.is_dir():
+            continue
+        if item.name.startswith(".") or item.name in EXCLUDED_DIRS:
+            continue
+        if not include_tests and item.name in {"tests", "test"}:
+            continue
+        if (item / "__init__.py").is_file():
+            pkgs.append(item)
+    return pkgs
+
+
 def _discover_default(resolved_root: Path, include_tests: bool) -> tuple[list[Path], list[str]]:
     files: set[Path] = set()
     labels: list[str] = []
-    code_defaults = [resolved_root / "src", resolved_root / "notebooks" / "py"]
+    code_defaults = [resolved_root / rel for rel in _CODE_DEFAULT_DIRS]
     existing_code = [d for d in code_defaults if d.is_dir() and not d.is_symlink()]
     if existing_code:
         targets = list(existing_code)
@@ -245,6 +318,9 @@ def _discover_default(resolved_root: Path, include_tests: bool) -> tuple[list[Pa
         if not item.is_symlink() and (include_tests or not _is_test_path(item, resolved_root)):
             files.add(item)
     labels.append("*.py")
+    for pkg in _top_level_packages(resolved_root, include_tests):
+        labels.append(pkg.name + "/")
+        files.update(_walk_py_files(pkg, resolved_root, include_tests))
     tests_dir = resolved_root / "tests"
     if include_tests and tests_dir.is_dir() and not tests_dir.is_symlink():
         labels.append("tests/")
@@ -326,16 +402,63 @@ def _extract_md_heading(lines: list[str], start_idx: int) -> str:
     return fallback
 
 
+def _is_valid_section_title(title: str) -> bool:
+    clean = title.strip()
+    if not clean or len(clean) > 80 or not any(ch.isalnum() for ch in clean):
+        return False
+    return not clean.lower().startswith(_PRAGMA_PREFIXES)
+
+
+def _match_comment_header(cleaned: list[str], idx0: int) -> tuple[str | None, int]:
+    """Return `(new_section_or_empty_on_endregion, lines_consumed)` or `(None, 1)`."""
+    stripped = cleaned[idx0].strip()
+    if not stripped.startswith("#"):
+        return None, 1
+    if _ENDREGION_RE.match(stripped):
+        return "", 1
+    for pattern in (_REGION_RE, _BANNER_LINE_RE, _STEP_COMMENT_RE):
+        m = pattern.match(stripped)
+        if m and _is_valid_section_title(m.group(1)):
+            return m.group(1).strip(), 1
+    if _DIVIDER_RE.match(stripped) and idx0 + 1 < len(cleaned):
+        nxt = cleaned[idx0 + 1].strip()
+        m_box = _BOX_TITLE_RE.match(nxt)
+        if m_box and _is_valid_section_title(m_box.group(1)):
+            consumed = 3 if (idx0 + 2 < len(cleaned) and _DIVIDER_RE.match(cleaned[idx0 + 2].strip())) else 2
+            return m_box.group(1).strip(), consumed
+    return None, 1
+
+
+def _extract_comment_sections(cleaned: list[str]) -> tuple[dict[int, str], list[str]]:
+    """Extract production comment section headers from a plain `.py` file."""
+    sections_by_line: dict[int, str] = {}
+    ordered_sections: list[str] = []
+    current = ""
+    i = 0
+    while i < len(cleaned):
+        matched, consumed = _match_comment_header(cleaned, i)
+        if matched is not None:
+            current = matched
+            if current and (not ordered_sections or ordered_sections[-1] != current):
+                ordered_sections.append(current)
+        for offset in range(consumed):
+            if current and i + offset < len(cleaned):
+                sections_by_line[i + offset + 1] = current
+        i += consumed
+    return sections_by_line, ordered_sections
+
+
 def extract_notebook_sections(text: str, rel_path: str) -> tuple[bool, dict[int, str], list[str]]:
-    """Detect Jupytext notebook cells and map 1-based line numbers to section headings."""
+    """Detect Jupytext notebook cells or production comment sections and map line numbers."""
     cleaned = _blank_multiline_strings(text)
     has_cells = any(_CELL_RE.match(line) for line in cleaned)
     is_notebook = rel_path.startswith("notebooks/py/") or has_cells
     if not has_cells:
-        return is_notebook, {}, []
+        sections_by_line, ordered_sections = _extract_comment_sections(cleaned)
+        return is_notebook, sections_by_line, ordered_sections
 
-    sections_by_line: dict[int, str] = {}
-    ordered_sections: list[str] = []
+    sections_by_line = {}
+    ordered_sections = []
     current = ""
 
     for idx, line in enumerate(cleaned, 1):
@@ -377,13 +500,35 @@ def _resolve_relative_module(module: str, is_init: bool, level: int, target: str
     return ".".join(base)
 
 
-def _extract_imports(
-    tree: ast.Module, module: str, is_init: bool
+def _iter_scope_stmts(stmts: list[ast.stmt]) -> list[ast.stmt]:
+    """Yield statements in `stmts` including control-flow blocks, skipping nested defs/classes."""
+    out: list[ast.stmt] = []
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        out.append(stmt)
+        if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            out.extend(_iter_scope_stmts(stmt.body))
+            if hasattr(stmt, "orelse") and stmt.orelse:
+                out.extend(_iter_scope_stmts(stmt.orelse))
+        elif isinstance(stmt, ast.Try) or (
+            hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
+        ):
+            out.extend(_iter_scope_stmts(stmt.body))
+            for handler in stmt.handlers:
+                out.extend(_iter_scope_stmts(handler.body))
+            out.extend(_iter_scope_stmts(stmt.orelse))
+            out.extend(_iter_scope_stmts(stmt.finalbody))
+    return out
+
+
+def _collect_scope_imports(
+    stmts: list[ast.stmt], module: str, is_init: bool
 ) -> tuple[dict[str, str], set[str]]:
-    """Collect `{local_alias: dotted_target}` and imported module roots."""
+    """Collect `{local_alias: dotted_target}` and imported module roots in a scope."""
     imports: dict[str, str] = {}
     mod_roots: set[str] = set()
-    for node in tree.body:
+    for node in _iter_scope_stmts(stmts):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 mod_roots.add(alias.name)
@@ -406,6 +551,13 @@ def _extract_imports(
                 full = f"{base}.{alias.name}" if base else alias.name
                 imports[key] = full
     return imports, mod_roots
+
+
+def _extract_imports(
+    tree: ast.Module, module: str, is_init: bool
+) -> tuple[dict[str, str], set[str]]:
+    """Collect `{local_alias: dotted_target}` and imported module roots for a module."""
+    return _collect_scope_imports(list(tree.body), module, is_init)
 
 
 def _collect_all_import_roots(tree: ast.Module) -> set[str]:
@@ -460,6 +612,78 @@ def _extract_constants(tree: ast.Module) -> dict[str, str]:
             if resolved is not None:
                 constants[target.id] = resolved
     return constants
+
+
+def _extract_module_var_classes(tree: ast.Module) -> dict[str, str]:
+    """Extract module-level `var = ClassName(...)` / `var: ClassName` bindings."""
+    var_classes: dict[str, str] = {}
+    for stmt in _iter_scope_stmts(list(tree.body)):
+        target: ast.AST | None = None
+        value: ast.AST | None = None
+        ann: ast.AST | None = None
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign):
+            target, value, ann = stmt.target, stmt.value, stmt.annotation
+        if not isinstance(target, ast.Name):
+            continue
+        if isinstance(value, ast.Call):
+            chain = _root_call_chain(value)
+            if chain:
+                var_classes[target.id] = ".".join(chain)
+                continue
+        if ann is not None and target.id not in var_classes:
+            chain = _attr_chain(ann)
+            if chain:
+                var_classes[target.id] = ".".join(chain)
+    return var_classes
+
+
+def _record_self_attr_class(
+    target: ast.AST, value: ast.AST | None, ann: ast.AST | None, attrs: dict[str, str]
+) -> None:
+    if not (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "self"
+    ):
+        return
+    if isinstance(value, ast.Call):
+        chain = _root_call_chain(value)
+        if chain:
+            attrs[target.attr] = ".".join(chain)
+            return
+    if ann is not None and target.attr not in attrs:
+        chain = _attr_chain(ann)
+        if chain:
+            attrs[target.attr] = ".".join(chain)
+
+
+def _extract_class_metadata(
+    tree: ast.Module,
+) -> tuple[dict[str, list[str]], dict[str, dict[str, str]]]:
+    """Extract base class chains and typed/instantiated `self.<attr>` mappings per class."""
+    class_bases: dict[str, list[str]] = {}
+    class_attrs: dict[str, dict[str, str]] = {}
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.ClassDef):
+            continue
+        class_bases[stmt.name] = [".".join(c) for b in stmt.bases if (c := _attr_chain(b))]
+        attrs: dict[str, str] = {}
+        for item in stmt.body:
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                chain = _attr_chain(item.annotation)
+                if chain:
+                    attrs[item.target.id] = ".".join(chain)
+            elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for sub in _iter_scope_stmts(list(item.body)):
+                    if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+                        _record_self_attr_class(sub.targets[0], sub.value, None, attrs)
+                    elif isinstance(sub, ast.AnnAssign):
+                        _record_self_attr_class(sub.target, sub.value, sub.annotation, attrs)
+        if attrs:
+            class_attrs[stmt.name] = attrs
+    return class_bases, class_attrs
 
 
 def _attr_chain(node: ast.AST) -> tuple[str, ...]:
@@ -623,6 +847,8 @@ def _detect_artifact(call: ast.Call, constants: dict[str, str], section: str) ->
     resolved = _eval_path_expr(path_expr, constants)
     if not resolved or not _looks_like_path(resolved):
         return None
+    if method == "read_sql" and not resolved.strip().lower().endswith(".sql"):
+        return None
     return ArtifactRef(
         path=resolved.replace("\\", "/"),
         mode=mode,
@@ -633,6 +859,14 @@ def _detect_artifact(call: ast.Call, constants: dict[str, str], section: str) ->
 
 
 def _looks_like_path(text: str) -> bool:
+    if "\n" in text or "\r" in text:
+        return False
+    stripped = text.lstrip()
+    if not stripped:
+        return False
+    first_tok = stripped.split(None, 1)[0].upper()
+    if first_tok in _SQL_KEYWORDS and len(stripped) > len(first_tok) and stripped[len(first_tok)].isspace():
+        return False
     return "/" in text or "\\" in text or "." in Path(text).name
 
 
@@ -702,13 +936,15 @@ def _param_var_classes(args: ast.arguments) -> dict[str, str]:
 
 
 class _BodyScanner(ast.NodeVisitor):
-    """Scan statements in a single scope without entering nested `def` / `class`."""
+    """Scan statements in a scope, merging plain helper closures but skipping extracted defs."""
 
     def __init__(
         self,
         constants: dict[str, str],
         sections: dict[int, str],
         initial_var_classes: dict[str, str] | None = None,
+        uses_airflow: bool = False,
+        skip_nested_funcs: set[int] | None = None,
     ) -> None:
         self.constants = dict(constants)
         self.sections = sections
@@ -716,14 +952,32 @@ class _BodyScanner(ast.NodeVisitor):
         self.artifacts: list[ArtifactRef] = []
         self.var_classes: dict[str, str] = dict(initial_var_classes or {})
         self.pool_vars: dict[str, str] = {}
+        self.uses_airflow = uses_airflow
+        self._skip_nested_funcs: set[int] = set(skip_nested_funcs or ())
         self._skip_calls: set[int] = set()
         self._parallel_tags: dict[int, str] = {}
 
+    def _visit_nested_def(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        if id(node) in self._skip_nested_funcs:
+            return
+        merged_vars = {**self.var_classes, **_param_var_classes(node.args)}
+        child = _BodyScanner(
+            self.constants,
+            self.sections,
+            initial_var_classes=merged_vars,
+            uses_airflow=self.uses_airflow,
+            skip_nested_funcs=self._skip_nested_funcs,
+        )
+        for stmt in node.body:
+            child.visit(stmt)
+        self.calls.extend(child.calls)
+        self.artifacts.extend(child.artifacts)
+
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        return None
+        self._visit_nested_def(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        return None
+        self._visit_nested_def(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         return None
@@ -771,6 +1025,16 @@ class _BodyScanner(ast.NodeVisitor):
                 self._record_binding(item.optional_vars, item.context_expr, None)
         self.generic_visit(node)
 
+    def visit_Dict(self, node: ast.Dict) -> None:
+        for key_node, val_node in zip(node.keys, node.values, strict=True):
+            if (
+                isinstance(key_node, ast.Constant)
+                and isinstance(key_node.value, str)
+                and key_node.value in _CALLABLE_KWARGS
+            ):
+                self._emit_callable_expr(val_node, node.lineno)
+        self.generic_visit(node)
+
     def _emit_call(
         self,
         target_expr: ast.expr,
@@ -781,6 +1045,8 @@ class _BodyScanner(ast.NodeVisitor):
         parallel_kind: str = "",
         is_dynamic: bool = False,
         dynamic_reason: str = "",
+        args_text_override: str | None = None,
+        is_operator_call: bool = False,
     ) -> None:
         chain = _attr_chain(target_expr)
         callee_expr = ".".join(chain) if chain else _safe_unparse(target_expr)
@@ -791,7 +1057,11 @@ class _BodyScanner(ast.NodeVisitor):
                 callee_expr=callee_expr,
                 base_name=base_name,
                 attr_chain=chain,
-                args_text=_format_arg_list(args, keywords),
+                args_text=(
+                    args_text_override
+                    if args_text_override is not None
+                    else _format_arg_list(args, keywords)
+                ),
                 arg_names=_collect_load_names(arg_nodes),
                 line=line,
                 section=self._section(line),
@@ -799,8 +1069,100 @@ class _BodyScanner(ast.NodeVisitor):
                 parallel_kind=parallel_kind,
                 is_dynamic=is_dynamic,
                 dynamic_reason=dynamic_reason,
+                is_operator_call=is_operator_call,
             )
         )
+
+    def _emit_callable_expr(
+        self,
+        expr: ast.expr,
+        line: int,
+        op_args: list[ast.expr] | None = None,
+        op_kwargs: list[ast.keyword] | None = None,
+    ) -> None:
+        if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+            for elt in expr.elts:
+                self._emit_callable_expr(elt, line, op_args=op_args, op_kwargs=op_kwargs)
+            return
+        if (
+            isinstance(expr, ast.Call)
+            and _attr_chain(expr.func) in {("partial",), ("functools", "partial")}
+            and expr.args
+            and _attr_chain(expr.args[0])
+        ):
+            self._skip_calls.add(id(expr))
+            merged_args = [*expr.args[1:], *(op_args or ())]
+            merged_kws = [*expr.keywords, *(op_kwargs or ())]
+            self._emit_call(expr.args[0], merged_args, merged_kws, line)
+            return
+        if _attr_chain(expr):
+            self._emit_call(expr, list(op_args or ()), list(op_kwargs or ()), line)
+
+    def _emit_operator_callable_kwargs(self, node: ast.Call) -> None:
+        op_args_node = _kw_arg(node, "op_args")
+        op_kwargs_node = _kw_arg(node, "op_kwargs")
+        op_args = list(op_args_node.elts) if isinstance(op_args_node, (ast.List, ast.Tuple)) else []
+        op_kwargs: list[ast.keyword] = []
+        if isinstance(op_kwargs_node, ast.Dict):
+            for k, v in zip(op_kwargs_node.keys, op_kwargs_node.values, strict=True):
+                if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                    op_kwargs.append(ast.keyword(arg=k.value, value=v))
+        for kw in node.keywords:
+            if kw.arg not in _CALLABLE_KWARGS:
+                continue
+            if kw.arg == "python_callable":
+                self._emit_callable_expr(kw.value, node.lineno, op_args=op_args, op_kwargs=op_kwargs)
+            else:
+                self._emit_callable_expr(kw.value, node.lineno)
+
+    def _handle_taskflow_wrapper(
+        self, node: ast.Call, is_parallel: bool, p_kind: str
+    ) -> bool:
+        if (
+            isinstance(node.func, ast.Call)
+            and isinstance(node.func.func, ast.Attribute)
+            and node.func.func.attr == "override"
+            and _attr_chain(node.func.func.value)
+        ):
+            self._skip_calls.add(id(node.func))
+            self._emit_call(
+                node.func.func.value,
+                node.args,
+                node.keywords,
+                node.lineno,
+                parallel=is_parallel,
+                parallel_kind=p_kind,
+            )
+            return True
+        if isinstance(node.func, ast.Attribute) and node.func.attr in {"expand", "expand_kwargs"}:
+            inner = node.func.value
+            if (
+                isinstance(inner, ast.Call)
+                and isinstance(inner.func, ast.Attribute)
+                and inner.func.attr == "partial"
+                and _attr_chain(inner.func.value)
+            ):
+                self._skip_calls.add(id(inner))
+                self._emit_call(
+                    inner.func.value,
+                    [*inner.args, *node.args],
+                    [*inner.keywords, *node.keywords],
+                    node.lineno,
+                    parallel=True,
+                    parallel_kind="airflow.expand",
+                )
+                return True
+            if self.uses_airflow and _attr_chain(inner):
+                self._emit_call(
+                    inner,
+                    node.args,
+                    node.keywords,
+                    node.lineno,
+                    parallel=True,
+                    parallel_kind="airflow.expand",
+                )
+                return True
+        return False
 
     def _handle_parallel_call(self, node: ast.Call) -> bool:
         if isinstance(node.func, ast.Call) and _attr_chain(node.func.func)[-1:] == ("Parallel",):
@@ -851,21 +1213,20 @@ class _BodyScanner(ast.NodeVisitor):
 
         return False
 
-    def visit_Call(self, node: ast.Call) -> None:
-        if id(node) in self._skip_calls:
-            return
-        art = _detect_artifact(node, self.constants, self._section(node.lineno))
-        if art is not None:
-            self.artifacts.append(art)
+    def _is_operator_invocation(self, node: ast.Call, chain: tuple[str, ...]) -> bool:
+        if not chain:
+            return False
+        if _kw_arg(node, "task_id") is not None:
+            return True
+        return self.uses_airflow and chain[-1].endswith(("Operator", "Sensor"))
 
-        if self._handle_parallel_call(node):
-            self.generic_visit(node)
-            return
-
+    def _visit_call_target(self, node: ast.Call, is_parallel: bool, p_kind: str) -> None:
         chain = _attr_chain(node.func)
-        p_kind = self._parallel_tags.get(id(node), "")
-        is_parallel = bool(p_kind)
-
+        if self._handle_taskflow_wrapper(node, is_parallel, p_kind):
+            return
+        if chain in {("partial",), ("functools", "partial")} and node.args and _attr_chain(node.args[0]):
+            self._emit_call(node.args[0], node.args[1:], node.keywords, node.lineno)
+            return
         if (
             isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Call)
@@ -886,14 +1247,9 @@ class _BodyScanner(ast.NodeVisitor):
                     parallel_kind=p_kind,
                 )
             )
-        elif isinstance(node.func, (ast.Subscript, ast.Call)):
-            if isinstance(node.func, ast.Call) and _attr_chain(node.func.func) == ("getattr",):
-                reason = "dynamic getattr() dispatch"
-                self._skip_calls.add(id(node.func))
-            elif isinstance(node.func, ast.Subscript):
-                reason = "dynamic subscript dispatch"
-            else:
-                reason = "call on returned callable"
+            return
+        if isinstance(node.func, ast.Call) and _attr_chain(node.func.func) == ("getattr",):
+            self._skip_calls.add(id(node.func))
             self._emit_call(
                 node.func,
                 node.args,
@@ -902,9 +1258,10 @@ class _BodyScanner(ast.NodeVisitor):
                 parallel=is_parallel,
                 parallel_kind=p_kind,
                 is_dynamic=True,
-                dynamic_reason=reason,
+                dynamic_reason="dynamic getattr() dispatch",
             )
-        elif chain:
+            return
+        if isinstance(node.func, ast.Subscript):
             self._emit_call(
                 node.func,
                 node.args,
@@ -912,7 +1269,35 @@ class _BodyScanner(ast.NodeVisitor):
                 node.lineno,
                 parallel=is_parallel,
                 parallel_kind=p_kind,
+                is_dynamic=True,
+                dynamic_reason="dynamic subscript dispatch",
             )
+            return
+        if chain:
+            self._emit_call(
+                node.func,
+                node.args,
+                node.keywords,
+                node.lineno,
+                parallel=is_parallel,
+                parallel_kind=p_kind,
+                is_operator_call=self._is_operator_invocation(node, chain),
+            )
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if id(node) in self._skip_calls:
+            return
+        art = _detect_artifact(node, self.constants, self._section(node.lineno))
+        if art is not None:
+            self.artifacts.append(art)
+
+        self._emit_operator_callable_kwargs(node)
+        if self._handle_parallel_call(node):
+            self.generic_visit(node)
+            return
+
+        p_kind = self._parallel_tags.get(id(node), "")
+        self._visit_call_target(node, bool(p_kind), p_kind)
         self.generic_visit(node)
 
 
@@ -921,8 +1306,16 @@ def _scan_stmts(
     constants: dict[str, str],
     sections: dict[int, str],
     initial_var_classes: dict[str, str] | None = None,
+    uses_airflow: bool = False,
+    skip_nested_funcs: set[int] | None = None,
 ) -> _BodyScanner:
-    scanner = _BodyScanner(constants, sections, initial_var_classes=initial_var_classes)
+    scanner = _BodyScanner(
+        constants,
+        sections,
+        initial_var_classes=initial_var_classes,
+        uses_airflow=uses_airflow,
+        skip_nested_funcs=skip_nested_funcs,
+    )
     for stmt in stmts:
         scanner.visit(stmt)
     return scanner
@@ -950,7 +1343,9 @@ def _extract_route_methods(call: ast.Call) -> str:
     return "ROUTE"
 
 
-def _extract_entrypoint_meta(decorators: list[ast.expr]) -> tuple[bool, str, str]:
+def _extract_entrypoint_meta(
+    decorators: list[ast.expr], uses_airflow: bool = False
+) -> tuple[bool, str, str]:
     """Return `(is_cli_or_api, trigger, route_label)` from a function's decorators."""
     for dec in decorators:
         call_node = dec if isinstance(dec, ast.Call) else None
@@ -975,7 +1370,95 @@ def _extract_entrypoint_meta(decorators: list[ast.expr]) -> tuple[bool, str, str
             evt = _first_str_arg(call_node, "event_type") if call_node else ""
             lbl = f"EVENT {evt}" if evt else "EVENT"
             return True, "lifecycle", lbl
+        if name == "dag" and (
+            uses_airflow
+            or "airflow" in chain
+            or (call_node is not None and any(k.arg in _AIRFLOW_DAG_KWARGS for k in call_node.keywords))
+        ):
+            dag_id = _first_str_arg(call_node, "dag_id") if call_node else ""
+            lbl = f"DAG {dag_id}" if dag_id else ""
+            return True, "dag", lbl
     return False, "", ""
+
+
+def _task_decorator_info(decorators: list[ast.expr], uses_airflow: bool) -> tuple[str, str]:
+    """Return `(airflow_role, explicit_id)` for Airflow `@task` / `@task_group` decorators."""
+    for dec in decorators:
+        call_node = dec if isinstance(dec, ast.Call) else None
+        chain = _attr_chain(dec.func if call_node else dec)
+        if not chain:
+            continue
+        if chain[-1] == "task_group" and (
+            uses_airflow or "airflow" in chain or call_node is not None
+        ):
+            gid = _first_str_arg(call_node, "group_id") if call_node else ""
+            return "task_group", gid
+        is_task = chain[-1] == "task" or (
+            len(chain) >= 2 and chain[-2] == "task" and chain[-1] in _TASK_DECORATOR_FLAVORS
+        )
+        if is_task and (
+            uses_airflow
+            or "airflow" in chain
+            or (
+                call_node is not None
+                and any(k.arg in {"task_id", "multiple_outputs", "retries"} for k in call_node.keywords)
+            )
+        ):
+            tid = _first_str_arg(call_node, "task_id") if call_node else ""
+            return "task", tid
+    return "", ""
+
+
+def _iter_scope_calls(stmts: list[ast.stmt]) -> list[ast.Call]:
+    """Return `ast.Call` nodes in `stmts` without entering nested `def`/`class` bodies."""
+    calls: list[ast.Call] = []
+    for stmt in _iter_scope_stmts(stmts):
+        if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While)):
+            expr = stmt.test if isinstance(stmt, ast.If) else stmt.iter
+            calls.extend(n for n in ast.walk(expr) if isinstance(n, ast.Call))
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                calls.extend(n for n in ast.walk(item.context_expr) if isinstance(n, ast.Call))
+        elif not isinstance(stmt, ast.Try) and not (
+            hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
+        ):
+            calls.extend(n for n in ast.walk(stmt) if isinstance(n, ast.Call))
+    return calls
+
+
+def _has_dag_instantiation(stmts: list[ast.stmt]) -> tuple[bool, str]:
+    """Return `(True, dag_id)` when `stmts` instantiates an Airflow `DAG(...)`."""
+    for call in _iter_scope_calls(stmts):
+        if _attr_chain(call.func)[-1:] == ("DAG",):
+            return True, _first_str_arg(call, "dag_id")
+    return False, ""
+
+
+def _direct_nested_defs(
+    stmts: list[ast.stmt],
+) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Collect nested function defs directly in `stmts` (including inside `with`/`if` blocks)."""
+    found: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.append(stmt)
+        elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            found.extend(_direct_nested_defs(stmt.body))
+            if hasattr(stmt, "orelse") and stmt.orelse:
+                found.extend(_direct_nested_defs(stmt.orelse))
+        elif isinstance(stmt, ast.Try) or (
+            hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
+        ):
+            found.extend(_direct_nested_defs(stmt.body))
+            for handler in stmt.handlers:
+                found.extend(_direct_nested_defs(handler.body))
+            found.extend(_direct_nested_defs(stmt.orelse))
+            found.extend(_direct_nested_defs(stmt.finalbody))
+    return found
+
+
+def _uses_airflow(all_imports: set[str]) -> bool:
+    return "airflow" in all_imports
 
 
 def _build_func_def(
@@ -983,18 +1466,85 @@ def _build_func_def(
     class_name: str | None,
     constants: dict[str, str],
     sections: dict[int, str],
-) -> FuncDef:
+    module: str = "",
+    is_init: bool = False,
+    file_var_classes: dict[str, str] | None = None,
+    uses_airflow: bool = False,
+    qualname_prefix: str = "",
+    enclosing_func: str = "",
+) -> tuple[FuncDef, list[FuncDef]]:
     params, param_text = _extract_params(node.args)
     ret = _safe_unparse(node.returns)
-    qualname = f"{class_name}.{node.name}" if class_name else node.name
+    if qualname_prefix:
+        qualname = f"{qualname_prefix}.{node.name}"
+    elif class_name:
+        qualname = f"{class_name}.{node.name}"
+    else:
+        qualname = node.name
     sig = f"{qualname}({param_text})" + (f" -> {ret}" if ret else "")
     doc = (ast.get_docstring(node) or "").strip().split("\n\n")[0].strip()
     decs = [_safe_unparse(d) for d in node.decorator_list]
-    is_cli_or_api, trigger, route_label = _extract_entrypoint_meta(node.decorator_list)
-    scanner = _scan_stmts(
-        node.body, constants, sections, initial_var_classes=_param_var_classes(node.args)
+    is_cli_or_api, trigger, route_label = _extract_entrypoint_meta(
+        node.decorator_list, uses_airflow=uses_airflow
     )
-    return FuncDef(
+    airflow_role, airflow_id = _task_decorator_info(node.decorator_list, uses_airflow)
+    if trigger == "dag":
+        airflow_role = "dag"
+        if not route_label:
+            route_label = f"DAG {node.name}"
+        airflow_id = route_label.removeprefix("DAG ").strip() or node.name
+
+    dag_inst_ok, dag_inst_id = (
+        _has_dag_instantiation(list(node.body))
+        if (uses_airflow and class_name is None and not is_cli_or_api and not airflow_role)
+        else (False, "")
+    )
+    allow_nested_tasks = airflow_role in {"dag", "task_group"} or dag_inst_ok
+    local_imports, local_mod_imports = _collect_scope_imports(list(node.body), module, is_init)
+
+    nested_out: list[FuncDef] = []
+    skip_nested: set[int] = set()
+    for child in _direct_nested_defs(list(node.body)):
+        c_ep, _, _ = _extract_entrypoint_meta(child.decorator_list, uses_airflow=uses_airflow)
+        c_role, _ = _task_decorator_info(child.decorator_list, uses_airflow)
+        if c_ep or (allow_nested_tasks and c_role in {"task", "task_group"}):
+            skip_nested.add(id(child))
+            c_fn, c_sub = _build_func_def(
+                child,
+                None,
+                constants,
+                sections,
+                module=module,
+                is_init=is_init,
+                file_var_classes=file_var_classes,
+                uses_airflow=uses_airflow,
+                qualname_prefix=qualname,
+                enclosing_func=qualname,
+            )
+            nested_out.append(c_fn)
+            nested_out.extend(c_sub)
+
+    init_vars = {**(file_var_classes or {}), **_param_var_classes(node.args)}
+    scanner = _scan_stmts(
+        node.body,
+        constants,
+        sections,
+        initial_var_classes=init_vars,
+        uses_airflow=uses_airflow,
+        skip_nested_funcs=skip_nested,
+    )
+    if dag_inst_ok and (
+        any(c.is_operator_call for c in scanner.calls)
+        or any(n.airflow_role in {"task", "task_group"} for n in nested_out)
+        or len(scanner.calls) > 1
+    ):
+        is_cli_or_api = True
+        trigger = "dag"
+        airflow_role = "dag"
+        airflow_id = dag_inst_id or node.name
+        route_label = f"DAG {airflow_id}"
+
+    fn = FuncDef(
         qualname=qualname,
         name=node.name,
         class_name=class_name,
@@ -1014,7 +1564,13 @@ def _build_func_def(
         artifacts=scanner.artifacts,
         var_classes=scanner.var_classes,
         body_stmts=list(node.body),
+        local_imports=local_imports,
+        local_module_imports=local_mod_imports,
+        airflow_role=airflow_role,
+        airflow_id=airflow_id,
+        enclosing_func=enclosing_func,
     )
+    return fn, nested_out
 
 
 def _build_block_ep(
@@ -1026,8 +1582,16 @@ def _build_block_ep(
     ordered_sections: list[str] | None = None,
     line: int | None = None,
     end_line: int | None = None,
+    initial_var_classes: dict[str, str] | None = None,
+    uses_airflow: bool = False,
 ) -> EntrypointBlock:
-    scanner = _scan_stmts(stmts, constants, sections)
+    scanner = _scan_stmts(
+        stmts,
+        constants,
+        sections,
+        initial_var_classes=initial_var_classes,
+        uses_airflow=uses_airflow,
+    )
     start_ln = line if line is not None else stmts[0].lineno
     end_ln = end_line if end_line is not None else max(s.end_lineno or s.lineno for s in stmts)
     sec = ordered_sections[0] if ordered_sections else sections.get(start_ln, "")
@@ -1058,6 +1622,10 @@ def _collect_body_items(
     resolved: Path,
     constants: dict[str, str],
     sections: dict[int, str],
+    module: str = "",
+    is_init: bool = False,
+    file_var_classes: dict[str, str] | None = None,
+    uses_airflow: bool = False,
 ) -> tuple[list[FuncDef], list[EntrypointBlock], list[ast.stmt]]:
     functions: list[FuncDef] = []
     entrypoints: list[EntrypointBlock] = []
@@ -1065,11 +1633,33 @@ def _collect_body_items(
 
     for idx, stmt in enumerate(tree.body):
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            functions.append(_build_func_def(stmt, None, constants, sections))
+            fn, nested = _build_func_def(
+                stmt,
+                None,
+                constants,
+                sections,
+                module=module,
+                is_init=is_init,
+                file_var_classes=file_var_classes,
+                uses_airflow=uses_airflow,
+            )
+            functions.append(fn)
+            functions.extend(nested)
         elif isinstance(stmt, ast.ClassDef):
             for item in stmt.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    functions.append(_build_func_def(item, stmt.name, constants, sections))
+                    fn, nested = _build_func_def(
+                        item,
+                        stmt.name,
+                        constants,
+                        sections,
+                        module=module,
+                        is_init=is_init,
+                        file_var_classes=file_var_classes,
+                        uses_airflow=uses_airflow,
+                    )
+                    functions.append(fn)
+                    functions.extend(nested)
         elif _is_main_guard(stmt):
             assert isinstance(stmt, ast.If)
             entrypoints.append(
@@ -1081,6 +1671,8 @@ def _collect_body_items(
                     sections,
                     line=stmt.lineno,
                     end_line=stmt.end_lineno or stmt.lineno,
+                    initial_var_classes=file_var_classes,
+                    uses_airflow=uses_airflow,
                 )
             )
         elif not isinstance(stmt, (ast.Import, ast.ImportFrom)) and not _is_module_docstring(
@@ -1119,8 +1711,20 @@ def parse_file(path: Path, root: Path) -> FileInfo:
     file_doc = (ast.get_docstring(tree) or "").strip().split("\n\n")[0].strip()
     imports, module_imports = _extract_imports(tree, module, is_init)
     all_imports = _collect_all_import_roots(tree)
+    uses_airflow = _uses_airflow(all_imports)
     constants = _extract_constants(tree)
-    functions, entrypoints, top_stmts = _collect_body_items(tree, resolved, constants, sections)
+    file_var_classes = _extract_module_var_classes(tree)
+    class_bases, class_attr_classes = _extract_class_metadata(tree)
+    functions, entrypoints, top_stmts = _collect_body_items(
+        tree,
+        resolved,
+        constants,
+        sections,
+        module=module,
+        is_init=is_init,
+        file_var_classes=file_var_classes,
+        uses_airflow=uses_airflow,
+    )
 
     script_candidate: EntrypointBlock | None = None
     if is_notebook and top_stmts:
@@ -1132,6 +1736,27 @@ def parse_file(path: Path, root: Path) -> FileInfo:
                 constants,
                 sections,
                 ordered_sections=ordered_sections,
+                initial_var_classes=file_var_classes,
+                uses_airflow=uses_airflow,
+            )
+        )
+    elif (
+        uses_airflow
+        and not is_notebook
+        and not any(fn.trigger == "dag" for fn in functions)
+        and top_stmts
+        and (dag_info := _has_dag_instantiation(top_stmts))[0]
+    ):
+        entrypoints.append(
+            _build_block_ep(
+                "dag",
+                dag_info[1] or resolved.stem,
+                top_stmts,
+                constants,
+                sections,
+                ordered_sections=ordered_sections or None,
+                initial_var_classes=file_var_classes,
+                uses_airflow=True,
             )
         )
     elif (
@@ -1140,7 +1765,15 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         and not any(fn.is_cli_or_api for fn in functions)
         and top_stmts
     ):
-        cand = _build_block_ep("script", resolved.name, top_stmts, constants, sections)
+        cand = _build_block_ep(
+            "script",
+            resolved.name,
+            top_stmts,
+            constants,
+            sections,
+            initial_var_classes=file_var_classes,
+            uses_airflow=uses_airflow,
+        )
         if cand.calls or cand.artifacts:
             script_candidate = cand
 
@@ -1159,4 +1792,7 @@ def parse_file(path: Path, root: Path) -> FileInfo:
         entrypoints=entrypoints,
         script_candidate=script_candidate,
         sections=sections,
+        var_classes=file_var_classes,
+        class_bases=class_bases,
+        class_attr_classes=class_attr_classes,
     )

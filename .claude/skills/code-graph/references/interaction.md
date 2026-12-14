@@ -2,7 +2,7 @@
 
 Read this before changing `scripts/graph-template.html`.
 
-## Layout — Adaptive Sidebar + Entrypoint Stage Menu
+## Layout — Adaptive Sidebar + Entrypoint Subnav Menu
 
 1. **Palette & Module Identity (`data-theme="dark" | "light"`):**
    - Neutral-first GitHub Primer / Linear scale (dark `#0d1117`/`#161b22`/`#e6edf3`, light `#ffffff`/`#f6f8fa`/`#1f2328`) with a single primary blue accent (`#58a6ff` dark / `#0969da` light).
@@ -10,17 +10,20 @@ Read this before changing `scripts/graph-template.html`.
 2. **Column 1 — Left Sidebar (`#sidebar`):**
    - Project title, summary counts, Light/Dark theme toggle (`☀ Light` / `☾ Dark`), and live search (`/` to focus, `Esc` to clear).
    - **Overview:** `◈ Project Map` (one project-wide full-canvas topology map, `#subnav` hidden) and `⊞ Dependencies & Config` *(when package manifests, third-party imports, or safe config files exist)*.
-   - **Entrypoints** *(omitted when zero entrypoints exist)*: `≡ All Routes & Commands` (multi-route APIs/CLIs) plus `▸` per notebook, route, CLI command, or script.
-   - **Modules:** ONLY files with `hasDefinitions === true` (`defCount > 0`), ordered by `execOrder` (`1.`, `2.`, …) with module tint dots; omitted when zero files define functions/classes.
-   - **Other** *(omitted when empty)*: `Data & Artifacts` and `Diagnostics`.
-3. **Column 2 — Stage Menu (`#subnav`, Entrypoints Only):**
-   - Shown ONLY for multi-stage flows in **Entrypoints** (`All Stages` separated above clean stage titles + step counts) and **All Routes & Commands** (route/command list).
-   - Hidden on **Project Map**, **Dependencies & Config**, single-stage routes/scripts, all **Modules** pages, **Data & Artifacts**, **Diagnostics**, and live search.
+   - **Entrypoints** *(omitted when zero entrypoints exist)*: `≡ All Routes & Commands` (multi-route APIs/CLIs) plus `▸` per notebook, Airflow DAG, route, CLI command, or script.
+   - **Modules:** ONLY non-entrypoint files with `hasDefinitions === true` (`!f.isEntrypointFile && f.defCount > 0`), ordered by `execOrder` (`1.`, `2.`, …) with module tint dots; omitted when zero non-entrypoint modules exist.
+   - **Artifacts & Diagnostics** *(omitted when empty)*: `Data & Artifacts` and `Diagnostics`.
+3. **Column 2 — Entrypoints Navigation (`#subnav`, Entrypoints & Routes Only):**
+   - Shown ONLY for **Entrypoints** (`flow`) and **All Routes & Commands** (`allRoutes`):
+     - Multi-stage flows (`stages`): `All Stages` separated above clean stage titles + step counts (`All Tasks` / `Tasks (N)` when `stageKind === "tasks"`).
+     - Single-stage flows with `>= 2` steps: `Steps (N)` outline jumping directly to `#step-anchor-<id>`.
+   - Hidden on **Project Map**, **Dependencies & Config**, single-step flows, all **Modules** pages, **Data & Artifacts**, **Diagnostics**, and live search.
 4. **Column 3 — Main Reading Pane (`#content`):**
    - **Project Map:** `#module-map` uses `user-select: none` across canvas and SVG text so dragging never selects text, and attaches `setPointerCapture` only after dragging `> 4px` so card and edge clicks always navigate. File edges show distinct called function counts (`N functions`), and hovering an edge or file card displays `.ov-hover-card` (`X calls Y` with `×N` function chips directly — no summary count line — and plain `Calls` / `Called by` groups).
-   - **Dependencies & Config:** Shows imported third-party packages mapped to clickable file pills, declared dependencies (`pyproject.toml`, `requirements*.txt`), and discovered config files with **top-level key/section names only** (never `.env` secrets or raw config values).
-   - **Entrypoints:** Shows the active stage directly (with `← Prev` / `Next →` navigation), merges consecutive calls to the same target (`groupConsecutiveSteps`) into compact grouped rows (`#3–5` with `×3`, single tinted module pill, single docstring), separates args → output onto `.step-code-line`, and deduplicates shared `uses #N` links (`splitGroupDeps`) beneath grouped calls.
-   - **Modules:** Classic 2-column collapsible function rows (`makeFnAcc` with `Expand All` / `Collapse All`, `Uses` / `Used by` tinted file pills, bold function names paired with muted parameter signatures, parameter tables, and clickable `Called by` / `Calls` chips). Clicking a function from Entrypoints or Search jumps to the module and auto-expands & flashes `#fn-acc-<id>`.
+   - **Dependencies & Config:** Shows imported third-party packages mapped to clickable file pills, declared dependencies (`pyproject.toml`, `requirements*.txt`), and discovered config files split into separate tables — **DAG & Pipeline Configuration**, **Application Configuration**, and **Project & Tooling Configuration** — showing **top-level key/section names only** (never `.env` secrets or raw config values).
+   - **Entrypoints:** Shows the active stage (or all tasks/steps when `stageIdx === "all"`), merges consecutive calls to the same target (`groupConsecutiveSteps`) into compact grouped rows (`#3–5` with `×3`, single tinted module pill, single docstring), separates args → output onto `.step-code-line`, deduplicates shared `uses #N` links (`splitGroupDeps`), and renders any local non-entrypoint helper functions in a collapsed `Local Functions in <file>` section at the bottom.
+   - **Modules:** Classic 2-column collapsible function rows (`makeFnAcc` with `Expand All` / `Collapse All`, `Uses` / `Used by` tinted file pills, bold function names paired with muted parameter signatures, parameter tables, and clickable `Called by` / `Calls` chips). Clicking a function from Entrypoints or Search jumps to the module (or its Entrypoint local functions section) and auto-expands & flashes `#fn-acc-<id>`.
+   - **Diagnostics:** Groups `Parse Errors`, `Call Cycles`, and `Unresolved Dynamic Calls` into clear subsections leading with the unresolved expression and reason badge and placing the clickable caller chip on the right.
 
 ## Security & Offline Contract
 
@@ -40,6 +43,6 @@ uv run --no-sync pytest .claude/skills/code-graph/scripts/test_code_graph.py -v
 
 Manual spot-checks in browser (`file://...html`):
 - [ ] Dragging on the Project Map pans cleanly without selecting text (`user-select: none`); clicking cards or edges navigates immediately, and edge hover shows `fn ×N` chips directly with plain `Calls` / `Called by` file groups.
-- [ ] **Dependencies & Config** lists third-party imports, declared packages, and safe config key names while strictly excluding `.env` secrets and raw values.
-- [ ] **Entrypoints** opens a clean 2nd-column stage menu for multi-stage flows without per-stage function previews, displays only the active stage on the right, merges consecutive repeated calls (`×N`), and deduplicates shared `uses #N` links.
+- [ ] **Dependencies & Config** lists third-party imports, declared packages, and separated DAG/App/Project config key names while strictly excluding `.env` secrets and raw values.
+- [ ] **Entrypoints** opens a clean 2nd-column `Stages`/`Tasks`/`Steps` menu, excludes entrypoint files from **Modules**, merges consecutive repeated calls (`×N`), and deduplicates shared `uses #N` links.
 - [ ] **Modules** keeps the 2-column collapsible function list (`Expand All` / `Collapse All`), tinted module pills, and auto-expanding cross-links.

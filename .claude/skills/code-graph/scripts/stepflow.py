@@ -9,9 +9,10 @@ direct variable / literal-artifact dependencies.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+import dagflow
 from astparse import CallSite, FileInfo, _BodyScanner
 from resolve import CodeNode, ResolvedProject, adjacency, id_sort_key
 
@@ -337,14 +338,19 @@ def _link_step_dependencies(
     ep_node: CodeNode,
     finfo: FileInfo,
     resolved: ResolvedProject,
+    start_num: int = 1,
 ) -> tuple[list[_RawStep], list[dict]]:
     """Build step nodes and def-use / artifact edges across flattened statements."""
     last_def: dict[str, set[str]] = {}
     last_write: dict[str, set[str]] = {}
     raw_steps: list[_RawStep] = []
     edges_map: dict[tuple[str, str], set[str]] = {}
-    scanner = _BodyScanner(finfo.constants, finfo.sections)
-    next_num = 1
+    scanner = _BodyScanner(
+        finfo.constants,
+        finfo.sections,
+        initial_var_classes=finfo.var_classes,
+    )
+    next_num = start_num
 
     for stmt in stmts:
         produced = _extract_stmt_steps(stmt, ep_node, finfo, resolved, scanner, next_num)
@@ -412,6 +418,110 @@ def _unwrap_main_delegate(
     return target, target.name
 
 
+def _is_expandable_phase(
+    target: CodeNode | None,
+    exec_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+) -> bool:
+    if (
+        target is None
+        or target.file_id != exec_node.file_id
+        or target.kind != "function"
+        or target.id == exec_node.id
+        or not target.body_stmts
+    ):
+        return False
+    is_rec = any(
+        resolved.call_target_map.get((target.id, c.line, c.callee_expr)) == target.id
+        for c in target.source_calls
+    )
+    if is_rec:
+        return False
+    inner, _ = _link_step_dependencies(_flatten_stmts(target.body_stmts), target, finfo, resolved)
+    return len(inner) >= 1
+
+
+def _find_phase_targets(
+    steps: list[_RawStep],
+    exec_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    node_by_id: dict[str, CodeNode],
+) -> dict[str, CodeNode]:
+    phase_targets: dict[str, CodeNode] = {}
+    seen_target_ids: set[str] = set()
+    for step in steps:
+        tid = step.target_node_id
+        if not tid or tid in seen_target_ids:
+            continue
+        target = node_by_id.get(tid)
+        if _is_expandable_phase(target, exec_node, finfo, resolved):
+            assert target is not None
+            phase_targets[step.id] = target
+            seen_target_ids.add(tid)
+    return phase_targets
+
+
+def _expand_local_phases(
+    steps: list[_RawStep],
+    raw_edges: list[dict],
+    exec_node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    node_by_id: dict[str, CodeNode],
+) -> tuple[list[_RawStep], list[dict]]:
+    """Expand local phase functions into stage-grouped substeps when no sections exist."""
+    if exec_node.kind == "notebook" or any(s.section for s in steps):
+        return steps, raw_edges
+
+    phase_targets = _find_phase_targets(steps, exec_node, finfo, resolved, node_by_id)
+    if len(phase_targets) < 2:
+        return steps, raw_edges
+
+    new_steps: list[_RawStep] = []
+    step_entries: dict[str, list[str]] = {}
+    step_exits: dict[str, list[str]] = {}
+    edge_vars: dict[tuple[str, str], set[str]] = {}
+    next_num = 1
+
+    for step in steps:
+        target = phase_targets.get(step.id)
+        if target is not None:
+            inner, inner_edges = _link_step_dependencies(
+                _flatten_stmts(target.body_stmts), target, finfo, resolved, start_num=next_num
+            )
+            new_steps.extend(replace(s, section=target.name) for s in inner)
+            for edge in inner_edges:
+                edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
+            step_entries[step.id] = [inner[0].id]
+            step_exits[step.id] = [inner[-1].id]
+            next_num += len(inner)
+        else:
+            sid = f"S{next_num}"
+            new_steps.append(
+                replace(step, id=sid, num=next_num, section=step.callee_name or "Setup")
+            )
+            step_entries[step.id] = [sid]
+            step_exits[step.id] = [sid]
+            next_num += 1
+
+    for edge in raw_edges:
+        for s_id in step_exits.get(edge["f"], ()):
+            for d_id in step_entries.get(edge["t"], ()):
+                if s_id != d_id:
+                    edge_vars.setdefault((s_id, d_id), set()).update(edge["vars"])
+
+    merged_edges = [
+        {"f": src, "t": dst, "vars": sorted(reasons)}
+        for (src, dst), reasons in sorted(
+            edge_vars.items(),
+            key=lambda item: (id_sort_key(item[0][0]), id_sort_key(item[0][1])),
+        )
+    ]
+    return new_steps, merged_edges
+
+
 def _group_stages(step_dicts: list[dict]) -> list[dict]:
     """Group consecutive steps by source section into stage step ID lists."""
     if not step_dicts:
@@ -430,6 +540,55 @@ def _group_stages(step_dicts: list[dict]) -> list[dict]:
     ]
 
 
+def _serialize_standard_flow(
+    node: CodeNode,
+    finfo: FileInfo,
+    resolved: ResolvedProject,
+    node_by_id: dict[str, CodeNode],
+) -> tuple[list[dict], list[dict], list[dict], str, str]:
+    exec_node, delegated_to = _unwrap_main_delegate(node, finfo, resolved, node_by_id)
+    flat = _flatten_stmts(exec_node.body_stmts)
+    steps, raw_edges = _link_step_dependencies(flat, exec_node, finfo, resolved)
+    steps, raw_edges = _expand_local_phases(
+        steps, raw_edges, exec_node, finfo, resolved, node_by_id
+    )
+    step_ids = [s.id for s in steps]
+    reduced_edges = _transitive_reduce(step_ids, raw_edges)
+
+    num_by_id = {s.id: s.num for s in steps}
+    deps_by_target: dict[str, list[dict]] = {}
+    for edge in reduced_edges:
+        deps_by_target.setdefault(edge["t"], []).append(
+            {
+                "stepId": edge["f"],
+                "stepNum": num_by_id[edge["f"]],
+                "vars": edge["vars"],
+            }
+        )
+
+    step_dicts = [
+        {
+            "id": s.id,
+            "num": s.num,
+            "label": s.label,
+            "calleeName": s.callee_name,
+            "targetNodeId": s.target_node_id,
+            "args": s.args,
+            "assignedVars": s.assigned_vars,
+            "reads": s.reads,
+            "writes": s.writes,
+            "line": s.line,
+            "section": s.section,
+            "parallel": s.parallel,
+            "parallelKind": s.parallel_kind,
+            "assignedInContainer": s.assigned_in_container,
+            "directDeps": deps_by_target.get(s.id, []),
+        }
+        for s in steps
+    ]
+    return step_dicts, reduced_edges, _group_stages(step_dicts), "stages", delegated_to
+
+
 def build_stepflows(resolved: ResolvedProject) -> list[dict]:
     """Build per-entrypoint sequential Step Flow walkthroughs and stages."""
     file_by_id = {
@@ -442,50 +601,35 @@ def build_stepflows(resolved: ResolvedProject) -> list[dict]:
         if not node.has_stepflow:
             continue
         finfo = file_by_id[node.file_id]
-        exec_node, delegated_to = _unwrap_main_delegate(node, finfo, resolved, node_by_id)
-        flat = _flatten_stmts(exec_node.body_stmts)
-        steps, raw_edges = _link_step_dependencies(flat, exec_node, finfo, resolved)
-        step_ids = [s.id for s in steps]
-        reduced_edges = _transitive_reduce(step_ids, raw_edges)
-
-        num_by_id = {s.id: s.num for s in steps}
-        deps_by_target: dict[str, list[dict]] = {}
-        for edge in reduced_edges:
-            deps_by_target.setdefault(edge["t"], []).append(
-                {
-                    "stepId": edge["f"],
-                    "stepNum": num_by_id[edge["f"]],
-                    "vars": edge["vars"],
-                }
+        delegated_to = ""
+        dag_res = (
+            dagflow.build_dag_flow(
+                node,
+                finfo,
+                resolved,
+                node_by_id,
+                _flatten_stmts,
+                _link_step_dependencies,
+                _transitive_reduce,
+            )
+            if node.trigger == "dag"
+            else None
+        )
+        if dag_res is not None:
+            step_dicts, reduced_edges, stages, stage_kind = dag_res
+        else:
+            step_dicts, reduced_edges, stages, stage_kind, delegated_to = _serialize_standard_flow(
+                node, finfo, resolved, node_by_id
             )
 
-        step_dicts = [
-            {
-                "id": s.id,
-                "num": s.num,
-                "label": s.label,
-                "calleeName": s.callee_name,
-                "targetNodeId": s.target_node_id,
-                "args": s.args,
-                "assignedVars": s.assigned_vars,
-                "reads": s.reads,
-                "writes": s.writes,
-                "line": s.line,
-                "section": s.section,
-                "parallel": s.parallel,
-                "parallelKind": s.parallel_kind,
-                "assignedInContainer": s.assigned_in_container,
-                "directDeps": deps_by_target.get(s.id, []),
-            }
-            for s in steps
-        ]
-        stages = _group_stages(step_dicts)
-
-        display_title = (
-            node.route_label
-            if node.route_label
-            else (f"{node.name} → {delegated_to}" if delegated_to else node.name)
-        )
+        if node.trigger == "dag":
+            display_title = node.route_label or f"DAG {node.name}"
+        elif node.route_label:
+            display_title = node.route_label
+        elif delegated_to:
+            display_title = f"{node.name} → {delegated_to}"
+        else:
+            display_title = node.name
 
         flows.append(
             {
@@ -501,6 +645,7 @@ def build_stepflows(resolved: ResolvedProject) -> list[dict]:
                 "signature": node.signature,
                 "params": node.params,
                 "docstring": node.docstring,
+                "stageKind": stage_kind,
                 "stages": stages,
                 "steps": step_dicts,
                 "edges": reduced_edges,

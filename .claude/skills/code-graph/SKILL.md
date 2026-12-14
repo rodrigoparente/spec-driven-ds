@@ -13,14 +13,14 @@ Derive (read-only) a layered, non-redundant **Project Mental Map** directly from
 This skill only *renders a view*. It never modifies project source files, specs, or notebooks, and never executes project code. Each section compounds understanding without repeating information:
 
 - **Project Map:** Full-viewport pan/zoom project dependency map with tiers stacked top-to-bottom (`ENTRYPOINTS` → `MODULES` → `HELPERS` → `ARTIFACTS`) and modules ordered left-to-right within each tier, function-count edge labels, and `fn ×N` hover chips.
-- **Dependencies & Config:** Declared dependencies (`pyproject.toml` / `requirements*.txt`), third-party imports mapped to files, and top-level config key names (secret files and raw values strictly excluded).
-- **Entrypoints:** Sequential step walkthroughs per entrypoint; multi-stage entrypoints open a 2nd-column stage menu and merge consecutive calls to the same function.
-- **Modules:** Files defining reusable functions/classes (`def`/`class`), with 2-column collapsible function rows, parameter tables, and cross-file call links.
+- **Dependencies & Config:** Declared dependencies (`pyproject.toml` / `requirements*.txt`), third-party imports mapped to files, and top-level config key names separated into **DAG & Pipeline**, **Application**, and **Project & Tooling** configuration (secret files and raw values strictly excluded).
+- **Entrypoints:** Sequential step walkthroughs per entrypoint (`notebook`, Airflow `dag`, `__main__`/script, CLI, API); multi-stage/task/step entrypoints open a 2nd-column navigation menu (`Tasks`/`Stages`/`Steps`) and merge consecutive calls to the same function, with any local helpers collapsed below.
+- **Modules:** Non-entrypoint files defining reusable functions/classes (`def`/`class`), with 2-column collapsible function rows, parameter tables, and cross-file call links.
 
 ## When to Use
 
 - Getting a quick mental map of a project after an AI coding turn or when returning to a repo.
-- Reading how entrypoints execute step-by-step (single or multi-notebook pipelines, `__main__`/bare scripts, CLI commands, or FastAPI/Flask API routes).
+- Reading how entrypoints execute step-by-step (single or multi-notebook pipelines, Airflow DAGs using `with DAG`, `@dag`, `@task`, `@task_group`, or operators, `__main__`/bare scripts, CLI commands, or FastAPI/Flask API routes).
 - Inspecting one module at a time: function signatures, parameters, docstrings, who calls each function, and what arguments are passed.
 
 Do **NOT** use to edit project code (`code` skill).
@@ -28,7 +28,7 @@ Do **NOT** use to edit project code (`code` skill).
 ## Source of Truth Contract
 
 - Parse **only** `.py` files via Python's `ast` module (never `.ipynb`, `.env*`, or `~/.ssh`). For **Dependencies & Config**, extract only package specs (`pyproject.toml`, `requirements*.txt`) and structural top-level key/section names (`.env` / credential files and raw config values are never read or serialized).
-- Default scan scope: `src/` and `notebooks/py/` (skipping `tests/`, `data/`, `models/`, `docs/`, `mlruns/`, `wandb/`, etc. unless explicitly targeted or `--include-tests` is passed; falling back to root `*.py` if neither directory exists).
+- Default scan scope: `src/`, `notebooks/py/`, `dags/`, `plugins/`, `include/`, `app/`, `pipelines/`, and `workflows/` (skipping `tests/`, `data/`, `models/`, `docs/`, `mlruns/`, `wandb/`, etc. unless explicitly targeted or `--include-tests` is passed; falling back to root `*.py` and top-level package directories with `__init__.py` when none exist).
 - Never execute project code, import project modules dynamically, or invent edges for dynamic dispatch (`getattr`, subscript lookups, callback parameters). Flag dynamic/ambiguous calls quietly on the **Diagnostics** page instead.
 - Variable dependencies (`uses #N`) and literal file I/O tags inside each step are derived strictly from static AST variable def-use and literal path analysis; explicit concurrency (`ThreadPoolExecutor`, `ProcessPoolExecutor`, `joblib.Parallel`, `asyncio.gather`) is highlighted with `⚡`, without guessing hidden in-place mutations or side effects.
 
@@ -61,19 +61,20 @@ Report only the one-line summary counts and the written `.html` / `.mmd` paths (
 
 ```text
 scripts/
-  astparse.py         file discovery, Jupytext `# %%` sections, chained calls, CLI/API decorators
-  resolve.py          cross-file symbols, calls, artifacts, bare scripts, DAG layers & orphans
-  stepflow.py         `__main__` unwrapping, stage `stepIds` grouping, transitive-reduced step dependencies
-  model.py            compose model, execution-order module ranking (`execOrder`), JSON & Mermaid
+  astparse.py         file discovery, Jupytext `# %%` & comment sections, chained calls, CLI/API/Airflow decorators
+  resolve.py          cross-file symbols, multi-root/re-export resolution, calls, artifacts, DAG layers & orphans
+  dagflow.py          Airflow DAG tasks, TaskGroups, `>>`/`<<`/`chain()` edges, XCom dataflow & stage grouping
+  stepflow.py         `__main__` & phase unwrapping, stage `stepIds` grouping, transitive-reduced step dependencies
+  model.py            compose model, execution-order module ranking (`execOrder`), categorized configs, JSON & Mermaid
   render.py           CLI entrypoint, single-placeholder compact JSON injection, write HTML + `.mmd`
-  graph-template.html static offline Project Mental Map (Sidebar + Entrypoints stage menu + Project Map / Modules)
-  test_code_graph.py  pytest suite (single/multi-notebook, API, CLI, library, security, determinism)
+  graph-template.html static offline Project Mental Map (Sidebar + Tasks/Stages/Steps subnav + Project Map / Modules)
+  test_code_graph.py  pytest suite (single/multi-notebook, Airflow Classic/TaskFlow, API, CLI, library, security, determinism)
 references/
-  extraction.md       AST rules, notebook cells, chained calls, execution order, Step Flow
-  interaction.md      adaptive sidebar/stage navigation, collapsible Module rows, offline/XSS rules
+  extraction.md       AST rules, notebook/comment sections, Airflow extraction, chained calls, execution order, Step Flow
+  interaction.md      adaptive sidebar/stage navigation, collapsible Module rows, separated configs, offline/XSS rules
 ```
 
-**Division of responsibility.** `astparse.py`, `resolve.py`, and `stepflow.py` own all extraction and graph derivation; `model.py` composes, computes `execOrder`/`tier`, and serializes; `graph-template.html` owns presentation only using strict DOM APIs (`createElement` / `textContent` / `createElementNS`, zero unsafe HTML injection). Never hand-write a custom HTML page; modify the template or Python modules and re-run `render.py`.
+**Division of responsibility.** `astparse.py`, `resolve.py`, `dagflow.py`, and `stepflow.py` own all extraction and graph derivation; `model.py` composes, computes `execOrder`/`tier`, and serializes; `graph-template.html` owns presentation only using strict DOM APIs (`createElement` / `textContent` / `createElementNS`, zero unsafe HTML injection). Never hand-write a custom HTML page; modify the template or Python modules and re-run `render.py`.
 
 **Determinism.** Identical inputs always produce byte-identical `.html` and `.mmd` files.
 

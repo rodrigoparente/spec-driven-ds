@@ -598,6 +598,12 @@ def test_mermaid_determinism_and_security(
     assert "Dependencies & Config" in tpl
     assert "Entrypoints" in tpl
     assert "makeFnAcc" in tpl
+    assert "!f.isEntrypointFile" in tpl
+    assert "DAG & Pipeline Configuration" in tpl
+    assert "Project & Tooling Configuration" in tpl
+    assert "Artifacts & Diagnostics" in tpl
+    assert "Steps (" in tpl
+    assert "Local Functions in " in tpl
     assert "times total" not in tpl
     skill_md = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf-8")
     assert "NOT" in skill_md and ".mmd" in skill_md
@@ -811,3 +817,346 @@ def test_excluded_data_and_models_dirs(tmp_path: pathlib.Path) -> None:
     found, _ = astparse.discover_files(["."], tmp_path)
     rels = [p.relative_to(tmp_path).as_posix() for p in found]
     assert rels == ["src/app.py"]
+
+
+def test_airflow_classic_dag_edges_stages_and_configs(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "pyproject.toml",
+        """
+        [project]
+        name = "airflow-sales"
+        dependencies = ["apache-airflow>=2.8"]
+        """,
+    )
+    _write(tmp_path, "ruff.toml", "line-length = 100\n")
+    _write(tmp_path, "airflow.cfg", "[core]\ndags_folder = dags\n")
+    _write(tmp_path, "dags/config/sales.yaml", "schedule: daily\napi_token: SECRET_DAG_VAL\n")
+    _write(tmp_path, "configs/dag_alerts.yaml", "slack_channel: alerts\n")
+    _write(tmp_path, "configs/logging.yaml", "level: INFO\n")
+    _write(
+        tmp_path,
+        "dags/tasks/extract.py",
+        """
+        def fetch_orders(day: str) -> list[dict]:
+            return [{"day": day}]
+
+        def validate_orders(rows: list[dict]) -> list[dict]:
+            return rows
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/tasks/transform.py",
+        """
+        def clean_sales(env: str = "dev") -> dict:
+            return {"env": env}
+        """,
+    )
+    _write(
+        tmp_path,
+        "plugins/services/scorer.py",
+        """
+        class ModelScorer:
+            def __init__(self, model_path: str):
+                self.model_path = model_path
+
+            def score(self, payload: dict) -> float:
+                return 0.95
+        """,
+    )
+    _write(
+        tmp_path,
+        "plugins/operators/custom_op.py",
+        """
+        from airflow.models import BaseOperator
+        from services.scorer import ModelScorer
+
+        class ScoringOperator(BaseOperator):
+            def __init__(self, model_path: str, **kwargs):
+                super().__init__(**kwargs)
+                self.scorer = ModelScorer(model_path)
+
+            def execute(self, context):
+                return self.scorer.score(context)
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/sales_dag.py",
+        """
+        import logging
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+        from airflow.operators.python import PythonOperator
+        from airflow.models.baseoperator import chain
+        from airflow.utils.task_group import TaskGroup
+        from operators.custom_op import ScoringOperator
+        from tasks.transform import clean_sales
+
+        logger = logging.getLogger(__name__)
+
+        def extract_wrapper(ds: str):
+            from tasks.extract import fetch_orders, validate_orders
+
+            logger.info("Extracting %s", ds)
+            rows = fetch_orders(ds)
+            return validate_orders(rows)
+
+        def transform_callable(ti, env: str = "dev"):
+            _ = ti.xcom_pull(task_ids="fetch_orders")
+            return clean_sales(env=env)
+
+        with DAG(dag_id="sales_etl", schedule="@daily") as dag:
+            with TaskGroup("ingestion") as tg_ingest:
+                t_fetch = PythonOperator(
+                    task_id="fetch_orders",
+                    python_callable=extract_wrapper,
+                    op_args=["{{ ds }}"],
+                )
+                t_dbt = BashOperator(task_id="dbt_run", bash_command="dbt run")
+                t_fetch >> t_dbt
+
+            t_clean = PythonOperator(
+                task_id="transform",
+                python_callable=transform_callable,
+                op_kwargs={"env": "prod"},
+            )
+            t_score = ScoringOperator(task_id="score_daily", model_path="models/v1.pkl")
+            chain(tg_ingest, t_clean, t_score)
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    by_path = {f["path"]: f for f in graph.files}
+    assert by_path["dags/sales_dag.py"]["isEntrypointFile"] is True
+    assert by_path["dags/sales_dag.py"]["tier"] == 0
+    assert by_path["dags/tasks/extract.py"]["tier"] == 1
+    assert by_path["dags/tasks/transform.py"]["tier"] == 1
+    assert by_path["plugins/operators/custom_op.py"]["tier"] == 1
+
+    # Cross-file call edges exist and are non-zero
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    f_edges = {(e["source"], e["target"]): e for e in graph.file_view["edges"]}
+    for src_p, dst_p in (
+        ("dags/sales_dag.py", "dags/tasks/extract.py"),
+        ("dags/sales_dag.py", "dags/tasks/transform.py"),
+        ("dags/sales_dag.py", "plugins/operators/custom_op.py"),
+        ("plugins/operators/custom_op.py", "plugins/services/scorer.py"),
+    ):
+        edge = f_edges[(file_id_by_path[src_p], file_id_by_path[dst_p])]
+        assert edge["callCount"] > 0
+
+    unused_names = {
+        next(n["name"] for n in graph.nodes if n["id"] == uid) for uid in graph.derived["unused"]
+    }
+    assert "ScoringOperator.execute" not in unused_names
+
+    # DAG step flow has structured stages in topological order with deps
+    assert len(graph.step_flows) == 1
+    flow = graph.step_flows[0]
+    assert flow["trigger"] == "dag"
+    assert flow["displayTitle"] == "DAG sales_etl"
+    stage_titles = [s["title"] for s in flow["stages"]]
+    assert "ingestion" in stage_titles
+    assert any("transform" in s["calleeName"] or "clean_sales" in s["calleeName"] for s in flow["steps"])
+    score_step = next(s for s in flow["steps"] if "ScoringOperator" in s["calleeName"])
+    assert score_step["directDeps"]
+
+    # Internal packages must NOT leak into imported third-party packages
+    imported_names = {item["name"] for item in graph.project_env["imported"]}
+    assert imported_names == {"airflow"}
+
+    # Configs separated by category & secret values excluded
+    cfg_cat = {c["path"]: c["category"] for c in graph.project_env["configs"]}
+    assert cfg_cat["airflow.cfg"] == "dag"
+    assert cfg_cat["dags/config/sales.yaml"] == "dag"
+    assert cfg_cat["configs/dag_alerts.yaml"] == "dag"
+    assert cfg_cat["configs/logging.yaml"] == "app"
+    assert cfg_cat["pyproject.toml"] == "project"
+    assert cfg_cat["ruff.toml"] == "project"
+    assert graph.unresolved == []
+
+    out_dir = tmp_path / "out"
+    render.main(["--root", str(tmp_path), "--name", "airflow-demo", "--out-dir", str(out_dir)])
+    html = (out_dir / "airflow-demo.html").read_text(encoding="utf-8")
+    assert "SECRET_DAG_VAL" not in html
+
+
+def test_airflow_taskflow_api_nested_tasks_and_groups(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "dags/ml/data.py",
+        """
+        def load_region(region: str) -> dict:
+            return {"region": region}
+
+        def list_chunks() -> list[int]:
+            return [1, 2]
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/ml/train.py",
+        """
+        def fit_model(data: dict) -> dict:
+            return {"model": data}
+
+        def eval_model(mdl: dict) -> float:
+            return 0.9
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/ml_pipeline.py",
+        """
+        from airflow.decorators import dag, task, task_group
+        from ml.data import list_chunks, load_region
+        from ml.train import eval_model, fit_model
+
+        @dag(dag_id="ml_training", schedule="@weekly")
+        def ml_training():
+            @task
+            def ingest(region: str):
+                return load_region(region)
+
+            @task
+            def score_chunk(chunk: int):
+                return chunk * 2
+
+            @task_group(group_id="modeling")
+            def modeling_group(dataset):
+                @task
+                def train(d):
+                    return fit_model(d)
+
+                @task
+                def evaluate(m):
+                    return eval_model(m)
+
+                m = train(dataset)
+                return evaluate(m)
+
+            data = ingest.override(task_id="ingest_eu")("eu")
+            chunks = list_chunks()
+            scores = score_chunk.expand(chunk=chunks)
+            metrics = modeling_group(data)
+            scores >> metrics
+
+        ml_training()
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    assert len(graph.step_flows) == 1
+    flow = graph.step_flows[0]
+    assert flow["trigger"] == "dag"
+    assert flow["displayTitle"] == "DAG ml_training"
+
+    file_id_by_path = {f["path"]: f["id"] for f in graph.files}
+    f_edges = {(e["source"], e["target"]): e for e in graph.file_view["edges"]}
+    assert f_edges[(file_id_by_path["dags/ml_pipeline.py"], file_id_by_path["dags/ml/data.py"])]["callCount"] > 0
+    assert f_edges[(file_id_by_path["dags/ml_pipeline.py"], file_id_by_path["dags/ml/train.py"])]["callCount"] > 0
+
+    stage_titles = [s["title"] for s in flow["stages"]]
+    assert "modeling" in stage_titles
+    mod_stage = next(s for s in flow["stages"] if s["title"] == "modeling")
+    step_by_id = {s["id"]: s for s in flow["steps"]}
+    mod_callees = [step_by_id[sid]["calleeName"] for sid in mod_stage["stepIds"]]
+    assert "fit_model" in mod_callees
+    assert "eval_model" in mod_callees
+
+    expand_steps = [s for s in flow["steps"] if s["parallel"]]
+    assert len(expand_steps) == 1
+    assert expand_steps[0]["parallelKind"] == "airflow.expand"
+    assert graph.unresolved == []
+
+
+def test_production_reexports_comment_sections_and_phase_unwrapping(
+    tmp_path: pathlib.Path,
+) -> None:
+    _write(tmp_path, "pkg/__init__.py", "")
+    _write(
+        tmp_path,
+        "pkg/services/__init__.py",
+        """
+        from .billing import BaseClient, BillingClient, make_client
+        """,
+    )
+    _write(
+        tmp_path,
+        "pkg/services/billing.py",
+        """
+        import pandas as pd
+
+        class BaseClient:
+            def base_helper(self) -> int:
+                return 1
+
+        class BillingClient(BaseClient):
+            def fetch_billing(self, conn) -> object:
+                df = pd.read_sql("SELECT u.id FROM db.users", conn)
+                return self.base_helper(), df
+
+        def make_client() -> BillingClient:
+            return BillingClient()
+        """,
+    )
+    _write(
+        tmp_path,
+        "pkg/comment_job.py",
+        """
+        from pkg.services import make_client
+
+        def run_job(conn):
+            # --- Load ---
+            client = make_client()
+            # Step 2: Transform
+            return client.fetch_billing(conn)
+
+        if __name__ == "__main__":
+            run_job(None)
+        """,
+    )
+    _write(
+        tmp_path,
+        "pkg/phase_job.py",
+        """
+        from pkg.services import BillingClient, make_client
+
+        def load_phase():
+            return make_client()
+
+        def export_phase(client: BillingClient):
+            return client.fetch_billing(None)
+
+        def main():
+            c = load_phase()
+            return export_phase(c)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+
+    graph = model.build(["pkg"], root=str(tmp_path))
+    assert [n for n in graph.nodes if n["kind"] == "artifact"] == []
+    edges_by_names = {
+        (
+            next(n["name"] for n in graph.nodes if n["id"] == e["f"]),
+            next(n["name"] for n in graph.nodes if n["id"] == e["t"]),
+        )
+        for e in graph.edges
+        if e["kind"] == "call"
+    }
+    assert ("BillingClient.fetch_billing", "BaseClient.base_helper") in edges_by_names
+    assert ("run_job", "BillingClient.fetch_billing") in edges_by_names
+    assert ("export_phase", "BillingClient.fetch_billing") in edges_by_names
+
+    flows = {f["name"]: f for f in graph.step_flows}
+    comment_flow = flows["comment_job.__main__"]
+    assert [st["title"] for st in comment_flow["stages"]] == ["Load", "Transform"]
+
+    phase_flow = flows["phase_job.__main__"]
+    assert [st["title"] for st in phase_flow["stages"]] == ["load_phase", "export_phase"]
+

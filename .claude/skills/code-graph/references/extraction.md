@@ -1,56 +1,57 @@
 # Extraction — AST → Mental Map Model
 
-Read this before changing `scripts/astparse.py`, `scripts/resolve.py`, `scripts/stepflow.py`, or `scripts/model.py`.
+Read this before changing `scripts/astparse.py`, `scripts/resolve.py`, `scripts/dagflow.py`, `scripts/stepflow.py`, or `scripts/model.py`.
 
 ## File Discovery
 
-- Default scan roots: `src/` and `notebooks/py/` (skipping `tests/`, `test/`, `test_*.py`, `*_test.py` unless `--include-tests` is passed).
-- Fallback when neither `src/` nor `notebooks/py/` exists: root-level `*.py` files.
+- Default scan roots: `src/`, `notebooks/py/`, `dags/`, `plugins/`, `include/`, `app/`, `pipelines/`, and `workflows/` (skipping `tests/`, `test/`, `test_*.py`, `*_test.py` unless `--include-tests` is passed).
+- Fallback when none of those directories exist: root-level `*.py` files plus non-excluded top-level package directories containing `__init__.py`.
 - Always skipped during directory walks: dotfiles/dotdirs, `.ipynb`, `.venv/`, `venv/`, `.git/`, `.agents/`, `.claude/`, `__pycache__/`, `data/`, `models/`, `docs/`, `logs/`, `outputs/`, `artifacts/`, `checkpoints/`, `mlruns/`, `wandb/`, caches, and build artifacts.
 
-## Jupytext Notebooks & Entrypoints
+## Jupytext Notebooks, Production Sections & Entrypoints
 
-All 4 project shapes map into one uniform model:
+All project shapes map into one uniform model:
 
 | Kind / Trigger | Source Construct |
 |---|---|
 | `notebook` | Top-level statements of a Jupytext `# %%` / `notebooks/py/*.py` file |
+| `entrypoint` (`dag`) | Airflow `@dag` functions, `DAG(...)` factory functions, or top-level `DAG(...)` / `with DAG(...)` blocks |
 | `entrypoint` (`api`) | Functions decorated with HTTP / route markers (`get`, `post`, `put`, `delete`, `patch`, `options`, `head`, `websocket`, `route`, `api_route`) — extracting `routeLabel` (e.g. `POST /predict`) |
 | `entrypoint` (`cli`) | Functions decorated with `command` or `callback` |
 | `entrypoint` (`lifecycle`) | Functions decorated with `on_event` |
 | `entrypoint` (`main`) | `if __name__ == "__main__":` blocks |
-| `entrypoint` (`script`) | Top-level calls/I/O in a plain `.py` file with no notebook markers, `__main__`, or CLI/API decorators — promoted **only** when it calls project functions or touches literal artifacts |
+| `entrypoint` (`script`) | Top-level calls/I/O in a plain `.py` file with no notebook markers, DAGs, `__main__`, or CLI/API decorators — promoted **only** when it calls project functions or touches literal artifacts |
 
-- `# %% [markdown]` headings and `# %% <title>` cell titles map line numbers to human-readable `section` names attached to steps and calls.
+- `# %% [markdown]` headings and `# %% <title>` cell titles map line numbers to `section` names in notebooks.
+- In plain `.py` files, production comment section headers (`# --- Title ---`, `# === Title ===`, multi-line box banners, `# region Title` / `# endregion`, and `# Step 1: Title` / `# Stage 2: ...`) map line numbers to `section` names.
 - Module-level docstrings (`ast.get_docstring(tree)`) and function docstrings (first paragraph) are extracted for immediate readability.
 
-## Call, Chained Method & Argument Resolution
+## Call, Chained Method, Airflow & Cross-File Resolution
 
-`resolve.py` contains both cross-file resolution and compact DAG helpers (`id_sort_key`, `adjacency`, `layers_of`, `orphans_of`):
+`resolve.py` contains cross-file resolution and compact DAG helpers (`id_sort_key`, `adjacency`, `layers_of`, `orphans_of`):
 
-1. Same-file functions and `ClassName(...)` → `ClassName.__init__` (if defined).
-2. Chained constructor calls like `blocker = TfidfBlocker(k=20).fit(train_offers)` emit both `TfidfBlocker.__init__` and `TfidfBlocker.fit`, while preserving `var_classes["blocker"] = "TfidfBlocker"` so subsequent `blocker.generate_candidates(...)` calls resolve cleanly.
-3. `import mod`, `import mod as alias`, `from mod import sym as alias`, and relative imports (`from . import ...`, `from ..pkg import ...`), matching both `src.mod` and `mod`.
-4. `self.method()` / `cls.method()` inside the enclosing class and `var.method()` when `var` is assigned or annotated with a project class (never resolves third-party fluent APIs to project classes).
+1. **Multi-root, sibling & re-export resolution:** Indexes `src`, `dags`, `plugins`, `include`, `app`, `lib`, `pipelines`, `workflows`, explicit scan prefixes, and unique multi-segment module suffixes (`>= 2` segments so nested `utils/yaml.py` never shadows third-party `yaml`); supports sibling-package fallback and cycle-safe `__init__.py` re-exports.
+2. **Local & control-flow imports:** Collects imports inside `if`/`try`/`with`/`for` blocks and lazy function-local imports (e.g., inside Airflow task wrappers), merging them into call and file-edge resolution.
+3. **Class & variable bindings:** Tracks module-level `var_classes`, `self.method()`/`cls.method()` across class inheritance, `self.<attr>.method()` via class annotations or `self.<attr> = Cls(...)`, chained constructors (`TfidfBlocker(k=20).fit(...).transform(...)`), and return-type annotations (`fn() -> Client` then `client.method()`).
+4. **Airflow call patterns:** Extracts `python_callable` (with `op_args`/`op_kwargs` and `functools.partial`), callback kwargs (`on_failure_callback`, `on_success_callback`, etc., including in `default_args` dicts), nested `@task` / `@task_group` defs, TaskFlow `.override(...)()` / `.expand(...)` / `.partial(...).expand(...)` (`⚡ airflow.expand`), and custom operator invocations (`ScoringOperator(task_id=...)` resolving to `execute`/`poke`).
 
 ## Module Execution Order (`model.py`)
 
-- **Tiers:** Entrypoint files sit in `tier 0`, modules called directly by entrypoints in `tier 1`, and indirect/helper-only modules in `tier 2` (or topological `layers_of` depth when no entrypoints exist in a pure library repo).
+- **Tiers:** Entrypoint files sit in `tier 0`, modules called directly by any node in entrypoint files sit in `tier 1`, and indirect/helper-only modules in `tier 2` (or topological `layers_of` depth when no entrypoints exist in a pure library repo).
 - **`execOrder`:** Walks `step_flows` and resolved call edges in source order (cycle-safe DFS) so modules are numbered `1, 2, 3, ...` by when they first run; within each top-to-bottom tier of the Project Map, modules order left-to-right logically rather than alphabetically.
 
 ## Parallel Execution & Literal Artifacts
 
-- Explicit concurrency: `ThreadPoolExecutor` / `ProcessPoolExecutor` / `multiprocessing.Pool` (`.submit`, `.map`, `.starmap`, `.apply_async`), `joblib.Parallel(delayed(...))`, and `asyncio.gather` / `create_task`.
-- Literal I/O: static strings, `Path(...)`, `a / b`, and module-level constants passed to `open`, pandas readers/writers, `savefig`, `read_text`/`write_text`, and `joblib`/`torch`/`pickle`/`np`/`json`/`yaml` `load`/`dump`/`save`.
+- Explicit concurrency: `ThreadPoolExecutor` / `ProcessPoolExecutor` / `multiprocessing.Pool` (`.submit`, `.map`, `.starmap`, `.apply_async`), `joblib.Parallel(delayed(...))`, `asyncio.gather` / `create_task`, and Airflow dynamic task mapping (`.expand` / `.expand_kwargs`).
+- Literal I/O: static strings, `Path(...)`, `a / b`, and module-level constants passed to `open`, pandas readers/writers (ignoring inline SQL query strings in `read_sql` unless ending with `.sql`), `savefig`, `read_text`/`write_text`, and `joblib`/`torch`/`pickle`/`np`/`json`/`yaml` `load`/`dump`/`save`.
 
-## Sequential Step Flow (`stepflow.py`)
+## Airflow DAG & Sequential Step Flow (`dagflow.py`, `stepflow.py`)
 
-- **`__main__` unwrapping:** When `if __name__ == "__main__":` delegates solely to one local function (e.g., `main()` or `raise SystemExit(main())`), `stepflow.py` unwraps that function's body and sets `delegatedTo = "main"`.
-- **Container labels:** When a call is nested inside a dict/list/tuple assignment (`bundle = {"sha": file_sha256(...)}`), the label reads `file_sha256(...)  [in bundle]`.
-- **Stage deduplication:** Full step records live once in `flow["steps"]`; `flow["stages"]` groups consecutive steps by section into `{title, stepCount, stepIds}`.
-- **Transitive reduction:** Redundant shortcut dependency edges (`S1 → S14` when `S1 → S13 → S14` exists) are dropped; remaining `directDeps` attach directly to each step.
+- **Airflow DAG flows (`dagflow.py`):** Extracts Classic operators, `@task`, and `@task_group` calls, `with TaskGroup(...)` blocks, `>>` / `<<` / `chain()` / `cross_downstream()` / `.set_downstream()` / `.set_upstream()` edges, and TaskFlow XCom variable dependencies; topologically orders tasks, expands same-file task functions into substeps, and groups stages by `TaskGroup` → comment sections (`stageKind="stages"`) or individual tasks (`stageKind="tasks"`).
+- **`__main__` & local phase unwrapping:** When `if __name__ == "__main__":` delegates solely to one local function (`main()`), `stepflow.py` unwraps that function's body and sets `delegatedTo = "main"`. When a non-notebook script/CLI/API entrypoint has no section headers and calls `>= 2` distinct same-file helper functions, `stepflow.py` expands those phase functions into sequential named stages.
+- **Stage deduplication & transitive reduction:** Full step records live once in `flow["steps"]`; `flow["stages"]` groups consecutive steps by section/group/task into `{title, stepCount, stepIds}`; redundant shortcut dependency edges are dropped via transitive reduction and stored as `directDeps`.
 
 ## Dependencies & Safe Config Metadata (`astparse.py`, `model.py`)
 
-- **Imports:** `ast.walk` collects top-level non-relative imports per file and maps third-party libraries (excluding `sys.stdlib_module_names` and internal modules) to `fileIds`.
-- **Declared packages & safe config keys:** Extracts `requires-python` and dependency specs (with direct-URL credentials redacted) from `pyproject.toml` and `requirements*.txt`, plus structural top-level section/key names only (capped at 12, skipping symlinks, `.env*` secrets, and secret directories/extensions).
+- **Imports:** `ast.walk` collects top-level non-relative imports per file and maps third-party libraries (excluding `sys.stdlib_module_names` and internal project module roots) to `fileIds`.
+- **Declared packages & categorized configs:** Extracts `requires-python` and dependency specs (with direct-URL credentials redacted) from `pyproject.toml` and `requirements*.txt`, plus structural top-level section/key names only (capped at 12, skipping symlinks, `.env*` secrets, and secret directories/extensions), categorized as `"dag"`, `"app"`, or `"project"`.

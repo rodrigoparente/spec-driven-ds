@@ -71,12 +71,17 @@ _ROOT_CONFIG_ROLES = {
     ".pre-commit-config.yaml": "git hooks",
     ".env.example": "env template",
     ".env.template": "env template",
+    "airflow.cfg": "airflow config",
     "params.yaml": "pipeline params",
     "params.yml": "pipeline params",
     "dvc.yaml": "pipeline params",
 }
 _CONFIG_SUBDIRS = ("config", "configs", "conf", "settings")
 _APP_CONFIG_EXTS = frozenset({".yaml", ".yml", ".toml", ".json", ".ini", ".cfg"})
+_DAG_ROOT_DIRS = ("dags", "pipelines", "workflows")
+_DAG_JSON_TOKENS = ("config", "settings", "params", "dag", "variables")
+_DAG_CATEGORY_TOKENS = ("dag", "airflow", "pipeline", "workflow")
+_EXTRA_CODE_ROOTS = ("dags", "plugins", "include", "app", "lib", "pipelines", "workflows")
 
 
 @dataclass
@@ -219,14 +224,15 @@ def _collect_declared_deps(root: Path) -> tuple[str, list[dict]]:
 
 
 def _internal_module_roots(resolved: resolve.ResolvedProject, root: Path) -> set[str]:
-    roots: set[str] = {"src"}
+    roots: set[str] = {"src", *resolved.internal_roots}
     for finfo in resolved.file_infos:
         if finfo.module:
             roots.add(finfo.module.split(".")[0])
         if finfo.short_module:
             roots.add(finfo.short_module.split(".")[0])
 
-    for base_dir in (root, root / "src"):
+    base_dirs = [root, root / "src", *(root / sub for sub in _EXTRA_CODE_ROOTS)]
+    for base_dir in base_dirs:
         if not base_dir.is_dir() or base_dir.is_symlink():
             continue
         for item in base_dir.iterdir():
@@ -331,7 +337,25 @@ def _safe_config_keys(path: Path) -> list[str]:
     return []
 
 
-def _walk_config_dir(directory: Path, root: Path, depth: int, out: list[dict]) -> None:
+def _categorize_config(rel_path: str, role: str) -> str:
+    low_rel = rel_path.lower()
+    low_name = Path(low_rel).name
+    if low_name in {"airflow.cfg", "params.yaml", "params.yml", "dvc.yaml"}:
+        return "dag"
+    if low_rel.startswith(("dags/", "pipelines/", "workflows/")):
+        return "dag"
+    if role in {"app config", "dag config"} and any(t in low_rel for t in _DAG_CATEGORY_TOKENS):
+        return "dag"
+    if role in {"app config", "env template"}:
+        return "app"
+    if role == "dag config":
+        return "dag"
+    return "project"
+
+
+def _walk_config_dir(
+    directory: Path, root: Path, depth: int, out: list[dict], role: str = "app config"
+) -> None:
     if depth > 2 or not directory.is_dir() or directory.is_symlink():
         return
     for item in sorted(directory.iterdir()):
@@ -343,18 +367,80 @@ def _walk_config_dir(directory: Path, root: Path, depth: int, out: list[dict]) -
         ):
             continue
         if item.is_dir():
-            _walk_config_dir(item, root, depth + 1, out)
+            _walk_config_dir(item, root, depth + 1, out, role=role)
         elif item.is_file() and item.suffix.lower() in _APP_CONFIG_EXTS:
+            rel = item.relative_to(root).as_posix()
             out.append(
                 {
-                    "path": item.relative_to(root).as_posix(),
-                    "role": "app config",
+                    "path": rel,
+                    "role": role,
+                    "category": _categorize_config(rel, role),
                     "keys": _safe_config_keys(item),
                 }
             )
 
 
-def _collect_config_files(root: Path) -> list[dict]:
+def _is_standalone_dag_config(item: Path) -> bool:
+    low_name = item.name.lower()
+    if low_name in _ROOT_CONFIG_ROLES:
+        return False
+    suf = item.suffix.lower()
+    if suf in {".yaml", ".yml", ".toml", ".ini", ".cfg"}:
+        return True
+    if suf == ".json":
+        stem = item.stem.lower()
+        return any(tok in stem for tok in _DAG_JSON_TOKENS)
+    return False
+
+
+def _walk_dag_configs(directory: Path, root: Path, depth: int, out: list[dict]) -> None:
+    if depth > 2 or not directory.is_dir() or directory.is_symlink():
+        return
+    for item in sorted(directory.iterdir()):
+        if (
+            item.is_symlink()
+            or item.name.startswith(".")
+            or item.name in astparse.EXCLUDED_DIRS
+            or _is_secret_config_name(item.name)
+        ):
+            continue
+        if item.is_dir():
+            _walk_dag_configs(item, root, depth + 1, out)
+        elif item.is_file() and _is_standalone_dag_config(item):
+            try:
+                rel = item.relative_to(root).as_posix()
+            except ValueError:
+                rel = item.as_posix()
+            out.append(
+                {
+                    "path": rel,
+                    "role": "dag config",
+                    "category": "dag",
+                    "keys": _safe_config_keys(item),
+                }
+            )
+
+
+def _collect_subdir_configs(root: Path, scan_dirs: list[Path] | None) -> list[dict]:
+    sub_items: list[dict] = []
+    for sub_name in _CONFIG_SUBDIRS:
+        _walk_config_dir(root / sub_name, root, 1, sub_items)
+    for src_dir_name in ("dags", "src", "pipelines", "workflows"):
+        role = "dag config" if src_dir_name != "src" else "app config"
+        for sub_name in _CONFIG_SUBDIRS:
+            _walk_config_dir(root / src_dir_name / sub_name, root, 1, sub_items, role=role)
+    for dag_root in _DAG_ROOT_DIRS:
+        _walk_dag_configs(root / dag_root, root, 1, sub_items)
+    for sdir in scan_dirs or ():
+        if sdir == root or sdir.name in {"src", "tests", "test", "notebooks"}:
+            continue
+        for sub_name in _CONFIG_SUBDIRS:
+            _walk_config_dir(sdir / sub_name, root, 1, sub_items)
+        _walk_dag_configs(sdir, root, 1, sub_items)
+    return sub_items
+
+
+def _collect_config_files(root: Path, scan_dirs: list[Path] | None = None) -> list[dict]:
     found: dict[str, dict] = {}
     for item in sorted(root.iterdir()):
         if item.is_symlink() or not item.is_file() or _is_secret_config_name(item.name):
@@ -367,20 +453,24 @@ def _collect_config_files(root: Path) -> list[dict]:
             continue
         rel = item.relative_to(root).as_posix()
         keys = [] if role == "dependencies" else _safe_config_keys(item)
-        found[rel] = {"path": rel, "role": role, "keys": keys}
+        found[rel] = {
+            "path": rel,
+            "role": role,
+            "category": _categorize_config(rel, role),
+            "keys": keys,
+        }
 
-    sub_items: list[dict] = []
-    for sub_name in _CONFIG_SUBDIRS:
-        _walk_config_dir(root / sub_name, root, 1, sub_items)
-    for entry in sub_items:
+    for entry in _collect_subdir_configs(root, scan_dirs):
         found.setdefault(entry["path"], entry)
     return [found[p] for p in sorted(found)]
 
 
-def _extract_project_env(resolved: resolve.ResolvedProject, root: Path) -> dict:
+def _extract_project_env(
+    resolved: resolve.ResolvedProject, root: Path, scan_dirs: list[Path] | None = None
+) -> dict:
     py_requires, declared = _collect_declared_deps(root)
     imported = _collect_imported_packages(resolved, root)
-    configs = _collect_config_files(root)
+    configs = _collect_config_files(root, scan_dirs=scan_dirs)
     return {
         "pythonRequires": py_requires,
         "declared": declared,
@@ -480,7 +570,9 @@ def _direct_called_files(
     direct = {
         node_file[e["t"]]
         for e in resolved.edges
-        if e["kind"] == "call" and e["f"] in ep_nodes and e["t"] in node_file
+        if e["kind"] == "call"
+        and (e["f"] in ep_nodes or node_file.get(e["f"]) in ep_file_ids)
+        and e["t"] in node_file
     }
     for flow in flows:
         for step in flow.get("steps", []):
@@ -551,7 +643,8 @@ def _build_file_view(
 
     def_counts: dict[str, int] = {fid: 0 for fid in file_ids}
     for n in resolved.nodes:
-        if n.trigger not in {"notebook", "main", "script"} and n.file_id in def_counts:
+        is_block_dag = n.trigger == "dag" and n.signature.endswith(" [dag]")
+        if n.trigger not in {"notebook", "main", "script"} and not is_block_dag and n.file_id in def_counts:
             def_counts[n.file_id] += 1
 
     enriched = [
@@ -568,6 +661,26 @@ def _build_file_view(
     return enriched, {"edges": resolved.file_edges}
 
 
+def _scan_dir_targets(paths: list[str] | None, root_path: Path) -> tuple[list[Path], list[str]]:
+    scan_dirs: list[Path] = []
+    scan_prefixes: list[str] = []
+    for raw in paths or ():
+        cand = Path(raw)
+        target = (root_path / cand) if not cand.is_absolute() else cand
+        if target.is_symlink():
+            continue
+        resolved_t = target.resolve()
+        if resolved_t.is_dir():
+            scan_dirs.append(resolved_t)
+            try:
+                rel = resolved_t.relative_to(root_path).as_posix()
+                if rel and rel != ".":
+                    scan_prefixes.append(rel)
+            except ValueError:
+                pass
+    return scan_dirs, scan_prefixes
+
+
 def build(
     paths: list[str] | None = None,
     root: str | None = None,
@@ -575,9 +688,10 @@ def build(
 ) -> CodeGraph:
     """Discover, parse, resolve, and derive the complete `CodeGraph`."""
     root_path = Path(root or ".").resolve()
+    scan_dirs, scan_prefixes = _scan_dir_targets(paths, root_path)
     discovered, _ = astparse.discover_files(paths or [], root_path, include_tests=include_tests)
     file_infos = [astparse.parse_file(p, root_path) for p in discovered]
-    resolved = resolve.resolve_project(file_infos)
+    resolved = resolve.resolve_project(file_infos, scan_prefixes=scan_prefixes)
     flows = stepflow.build_stepflows(resolved)
 
     raw_node_dicts = [{"id": n.id, "kind": n.kind, "name": n.name} for n in resolved.nodes] + [
@@ -603,7 +717,7 @@ def build(
 
     nodes_out = _serialize_nodes(resolved, parallel_nodes, unused_set)
     enriched_files, file_view = _build_file_view(resolved, flows)
-    project_env = _extract_project_env(resolved, root_path)
+    project_env = _extract_project_env(resolved, root_path, scan_dirs=scan_dirs)
 
     derived = {
         "unused": unused,
@@ -631,6 +745,7 @@ def _build_meta(graph: CodeGraph) -> dict:
         "files": len(graph.files),
         "entrypoints": sum(1 for n in nodes if n["kind"] == "entrypoint"),
         "notebooks": sum(1 for n in nodes if n["kind"] == "notebook"),
+        "dags": sum(1 for n in nodes if n.get("trigger") == "dag"),
         "scripts": sum(1 for n in nodes if n.get("trigger") in {"main", "script"}),
         "apiRoutes": sum(1 for n in nodes if n.get("trigger") == "api"),
         "functions": sum(1 for n in nodes if n["kind"] == "function"),

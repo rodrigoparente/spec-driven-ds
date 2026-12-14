@@ -175,6 +175,7 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 }
 .badge.ep,.badge.nb{background:var(--accent-bg);color:var(--accent);border:1px solid var(--accent-border);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
 .badge.api{background:var(--api-bg);color:var(--api);border:1px solid var(--api-border);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
+.badge.dag{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-border);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
 .badge.par{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-border)}
 .badge.art{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-border);font-family:ui-monospace,monospace}
 .badge.unused{background:var(--surface-subtle);color:var(--text-muted);border:1px solid var(--border)}
@@ -271,10 +272,12 @@ svg#module-map.grabbing{cursor:grabbing}
 .m-box:focus{outline:none}
 .m-accent-bar{fill:var(--accent)}
 .m-accent-bar.api{fill:var(--api)}
+.m-accent-bar.dag{fill:var(--ok)}
 .m-mod-dot{fill:var(--tag-dot,var(--text-muted))}
 .m-kind{font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--text-muted)}
 .m-kind.ep{fill:var(--accent)}
 .m-kind.api{fill:var(--api)}
+.m-kind.dag{fill:var(--ok)}
 .m-kind.art{fill:var(--warn)}
 .m-ord{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:10.5px;font-weight:600;fill:var(--text-secondary)}
 .m-title{font-size:13.5px;font-weight:700;fill:var(--text)}
@@ -405,6 +408,8 @@ svg#module-map.grabbing{cursor:grabbing}
 }
 .flat-row:hover{background:var(--surface-subtle)}
 .diag-row{padding:12px 6px;border-bottom:1px solid var(--border-subtle);font-size:13px;color:var(--text-secondary)}
+.diag-expr{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-weight:600;color:var(--text);word-break:break-word}
+.diag-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
 .empty{color:var(--text-muted);font-style:italic;margin:8px 0 0;font-size:13px}
 
 @media (max-width:960px){
@@ -516,10 +521,8 @@ const ARTIFACTS = NODES.filter((n) => n.kind === "artifact");
 const allRoutesCapable = STEP_FLOWS.length >= 2
   && STEP_FLOWS.some((f) => f.trigger === "api" || f.trigger === "cli");
 
-const moduleFiles = FILES.filter((f) => f.hasDefinitions).slice().sort((a, b) => {
-  const ea = a.isEntrypointFile ? 1 : 0;
-  const eb = b.isEntrypointFile ? 1 : 0;
-  return (ea - eb) || ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
+const moduleFiles = FILES.filter((f) => f.hasDefinitions && !f.isEntrypointFile).slice().sort((a, b) => {
+  return ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
 });
 const moduleTintClass = new Map(moduleFiles.map((f, idx) => [f.id, "mod-t" + (idx % 6)]));
 
@@ -596,6 +599,19 @@ function flowHasMultiStages(flow){
   return st.length >= 2 && st.some((s) => s.title);
 }
 
+function defaultStageIdx(flow){
+  if(!flowHasMultiStages(flow)) return 0;
+  const st = flow.stages || [];
+  return st.every((s) => (s.stepCount || (s.stepIds || []).length) <= 1) ? "all" : 0;
+}
+
+function epBadgeClass(kind, trigger){
+  if(kind === "notebook") return "nb";
+  if(trigger === "api") return "api";
+  if(trigger === "dag") return "dag";
+  return "ep";
+}
+
 function findStageIdxForStep(flow, stepId){
   const stages = (flow && flow.stages) || [];
   return stages.findIndex((st) => (st.stepIds || []).includes(stepId));
@@ -626,8 +642,17 @@ function jumpToNode(nodeId){
   if(!n) return;
   if(n.kind === "artifact"){ navigate({kind:"artifacts"}, "fn-acc-" + nodeId); return; }
   if(!isDefSymbol(n) && flowByEpId.has(n.id)){
-    navigate({kind:"flow", idx:flowByEpId.get(n.id), stageIdx:0});
+    const fIdx = flowByEpId.get(n.id);
+    navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])});
     return;
+  }
+  const f = fileById.get(n.fileId);
+  if(f && f.isEntrypointFile){
+    const fIdx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
+    if(fIdx >= 0){
+      navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])}, "fn-acc-" + n.id);
+      return;
+    }
   }
   navigate({kind:"module", fileId:n.fileId}, "fn-acc-" + n.id);
 }
@@ -685,7 +710,7 @@ function renderSidebar(){
       lRun.appendChild(makeNavBtn("All Routes & Commands", STEP_FLOWS.length, {kind:"allRoutes", routeIdx:0}, {ord:"≡"}));
     }
     STEP_FLOWS.forEach((f, idx) => {
-      lRun.appendChild(makeNavBtn(f.displayTitle || f.name, f.steps.length, {kind:"flow", idx, stageIdx:0}, {ord:"▸", title:f.file}));
+      lRun.appendChild(makeNavBtn(f.displayTitle || f.name, f.steps.length, {kind:"flow", idx, stageIdx:defaultStageIdx(f)}, {ord:"▸", title:f.file}));
     });
     gRun.appendChild(lRun);
     navEl.appendChild(gRun);
@@ -710,7 +735,7 @@ function renderSidebar(){
   const diagCnt = UNRESOLVED.length + PARSE_ERRORS.length + (DERIVED.cyclic || []).length;
   if(ARTIFACTS.length || diagCnt){
     const gExtra = h("div");
-    gExtra.appendChild(h("div", "nav-sec-lbl", "Other"));
+    gExtra.appendChild(h("div", "nav-sec-lbl", "Artifacts & Diagnostics"));
     const lExtra = h("div", "nav-list");
     if(ARTIFACTS.length) lExtra.appendChild(makeNavBtn("Data & Artifacts", ARTIFACTS.length, {kind:"artifacts"}));
     if(diagCnt) lExtra.appendChild(makeNavBtn("Diagnostics", diagCnt, {kind:"diag"}));
@@ -738,30 +763,55 @@ function renderSubnav(){
 
   if(view.kind === "flow"){
     const flow = STEP_FLOWS[view.idx] || STEP_FLOWS[0];
-    if(!flow || !flowHasMultiStages(flow)) return;
-    subnavEl.classList.remove("hidden");
-    const stages = flow.stages || [];
-    const activeStage = view.stageIdx === "all" ? "all" : Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
+    if(!flow) return;
+    const multi = flowHasMultiStages(flow);
+    const groups = groupConsecutiveSteps(flow.steps || []);
+    if(!multi && (flow.steps || []).length < 2) return;
 
+    subnavEl.classList.remove("hidden");
     const head = h("div", "sub-head");
     const ht = h("div", "sub-head-top");
-    ht.appendChild(h("span", "badge " + (flow.kind === "notebook" ? "nb" : (flow.trigger === "api" ? "api" : "ep")), flow.trigger || flow.kind));
+    ht.appendChild(h("span", "badge " + epBadgeClass(flow.kind, flow.trigger), flow.trigger || flow.kind));
     head.appendChild(ht);
     head.appendChild(h("h2", "sub-title", flow.displayTitle || flow.name));
     head.appendChild(h("div", "sub-path", `${flow.file}:${flow.line}`));
     subnavEl.appendChild(head);
 
     const list = h("div", "sub-list");
-    const allWrap = h("div", "sub-all-wrap");
-    allWrap.appendChild(makeSubBtn("All Stages", flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
-    list.appendChild(allWrap);
+    if(multi){
+      const stages = flow.stages || [];
+      const isTasks = flow.stageKind === "tasks";
+      const activeStage = view.stageIdx === "all" ? "all" : Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
 
-    list.appendChild(h("div", "sub-sec-lbl", `Stages (${stages.length})`));
-    const sec = h("div", "sub-stages");
-    stages.forEach((st, sIdx) => {
-      sec.appendChild(makeSubBtn(st.title || `Stage ${sIdx + 1}`, st.stepCount, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx})));
-    });
-    list.appendChild(sec);
+      const allWrap = h("div", "sub-all-wrap");
+      allWrap.appendChild(makeSubBtn(isTasks ? "All Tasks" : "All Stages", flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
+      list.appendChild(allWrap);
+
+      list.appendChild(h("div", "sub-sec-lbl", isTasks ? `Tasks (${stages.length})` : `Stages (${stages.length})`));
+      const sec = h("div", "sub-stages");
+      stages.forEach((st, sIdx) => {
+        sec.appendChild(makeSubBtn(st.title || `Stage ${sIdx + 1}`, st.stepCount, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx})));
+      });
+      list.appendChild(sec);
+    } else {
+      list.appendChild(h("div", "sub-sec-lbl", `Steps (${groups.length})`));
+      const sec = h("div", "sub-stages");
+      const stepBtns = [];
+      groups.forEach((grp, gIdx) => {
+        const first = grp.steps[0];
+        const last = grp.steps[grp.steps.length - 1];
+        const numPrefix = grp.steps.length > 1 ? `#${first.num}–${last.num}` : `#${first.num}`;
+        const badgeCnt = grp.steps.length > 1 ? `×${grp.steps.length}` : `L${first.line}`;
+        const btn = makeSubBtn(`${numPrefix} ${grp.calleeName}`, badgeCnt, gIdx === 0, () => {
+          stepBtns.forEach((b) => b.removeAttribute("aria-current"));
+          btn.setAttribute("aria-current", "true");
+          flashEl(document.getElementById("step-anchor-" + first.id));
+        });
+        stepBtns.push(btn);
+        sec.appendChild(btn);
+      });
+      list.appendChild(sec);
+    }
     subnavEl.appendChild(list);
     return;
   }
@@ -801,6 +851,7 @@ function clipSvg(text, maxW, font){
 function fileRole(f){
   const syms = defsByFile.get(f.id) || [];
   if(f.isNotebook) return {kind:"notebook", label:"notebook"};
+  if(STEP_FLOWS.some((sf) => sf.file === f.path && sf.trigger === "dag") || syms.some((n) => n.trigger === "dag")) return {kind:"dag", label:"dag"};
   if(syms.some((n) => n.trigger === "api")) return {kind:"api", label:"api"};
   if(f.isEntrypointFile) return {kind:"entrypoint", label:"entrypoint"};
   return {kind:"module", label:"module"};
@@ -1143,10 +1194,11 @@ function populateOverviewSvg(svg, hoverCard){
     g.appendChild(sEl("rect", {class:"box", width:p.w, height:p.h, rx:8}));
 
     if(f.isEntrypointFile){
-      g.appendChild(sEl("rect", {x:1, y:1, width:p.w - 2, height:3.5, rx:2, class:"m-accent-bar" + (role.kind === "api" ? " api" : "")}));
+      const barExtra = role.kind === "api" ? " api" : (role.kind === "dag" ? " dag" : "");
+      g.appendChild(sEl("rect", {x:1, y:1, width:p.w - 2, height:3.5, rx:2, class:"m-accent-bar" + barExtra}));
     }
 
-    const kindCls = "m-kind" + (role.kind === "api" ? " api" : (f.isEntrypointFile ? " ep" : ""));
+    const kindCls = "m-kind" + (role.kind === "api" ? " api" : (role.kind === "dag" ? " dag" : (f.isEntrypointFile ? " ep" : "")));
     const kt = sEl("text", {x:14, y:20, class:kindCls});
     kt.textContent = role.label;
     g.appendChild(kt);
@@ -1171,9 +1223,11 @@ function populateOverviewSvg(svg, hoverCard){
 
     const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
     let footTxt = `${cnt} function${cnt === 1 ? "" : "s"}`;
-    if(f.isEntrypointFile && !f.hasDefinitions && matchingFlows.length === 1){
+    if(f.isEntrypointFile && matchingFlows.length === 1){
       const nSteps = matchingFlows[0].steps.length;
-      footTxt = `${nSteps} step${nSteps === 1 ? "" : "s"}`;
+      footTxt = f.hasDefinitions && cnt > 0
+        ? `${nSteps} step${nSteps === 1 ? "" : "s"} · ${cnt} local fn${cnt === 1 ? "" : "s"}`
+        : `${nSteps} step${nSteps === 1 ? "" : "s"}`;
     } else if(f.isEntrypointFile && matchingFlows.length > 1 && f.hasDefinitions){
       footTxt = `${matchingFlows.length} flows · ${cnt} functions`;
     }
@@ -1189,7 +1243,7 @@ function populateOverviewSvg(svg, hoverCard){
     const openTarget = () => {
       const idx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
       if(f.isEntrypointFile && idx >= 0){
-        navigate((allRoutesCapable && matchingFlows.length >= 2) ? {kind:"allRoutes", routeIdx:idx} : {kind:"flow", idx, stageIdx:0});
+        navigate((allRoutesCapable && matchingFlows.length >= 2) ? {kind:"allRoutes", routeIdx:idx} : {kind:"flow", idx, stageIdx:defaultStageIdx(STEP_FLOWS[idx])});
       } else {
         navigate({kind:"module", fileId:f.id});
       }
@@ -1487,6 +1541,19 @@ function renderStageSections(stages, stepMap, flow){
   });
 }
 
+function appendLocalFunctionsSection(flow){
+  const epNode = nodeById.get(flow.entrypointId);
+  const epFileId = epNode ? epNode.fileId : "";
+  const localFns = (defsByFile.get(epFileId) || []).filter((n) => n.kind === "function");
+  if(!localFns.length) return;
+  const f = fileById.get(epFileId);
+  const shortName = f ? (f.path.split("/").pop() || f.path) : flow.file;
+  paneEl.appendChild(h("div", "sec-heading", `Local Functions in ${shortName} (${localFns.length})`));
+  const box = h("div", "fn-list");
+  localFns.forEach((n) => box.appendChild(makeFnAcc(n, false)));
+  paneEl.appendChild(box);
+}
+
 function renderFlowPage(flowIdx){
   const flow = STEP_FLOWS[flowIdx] || STEP_FLOWS[0];
   if(!flow) return;
@@ -1537,13 +1604,14 @@ function renderFlowPage(flowIdx){
     pager.appendChild(pFoot);
     pager.appendChild(nFoot);
     paneEl.appendChild(pager);
+    appendLocalFunctionsSection(flow);
     return;
   }
 
   const head = h("div", "page-head");
   const top = h("div", "head-row");
   const left = h("div", "head-left");
-  left.appendChild(h("span", "badge " + (flow.kind === "notebook" ? "nb" : (flow.trigger === "api" ? "api" : "ep")), flow.trigger || flow.kind));
+  left.appendChild(h("span", "badge " + epBadgeClass(flow.kind, flow.trigger), flow.trigger || flow.kind));
   left.appendChild(h("h2", "page-title", flow.displayTitle || flow.name));
   top.appendChild(left);
   top.appendChild(h("span", "line-num", `${flow.file}:${flow.line}`));
@@ -1557,6 +1625,7 @@ function renderFlowPage(flowIdx){
   paneEl.appendChild(head);
 
   renderStageSections(stages, stepMap, flow);
+  appendLocalFunctionsSection(flow);
 }
 
 function renderAllRoutesPage(){
@@ -1569,14 +1638,14 @@ function renderAllRoutesPage(){
   head.appendChild(h("div", "head-eyebrow", `Routes & Commands · ${rIdx + 1} of ${STEP_FLOWS.length}`));
   const top = h("div", "head-row");
   const left = h("div", "head-left");
-  left.appendChild(h("span", "badge " + (f.trigger === "api" ? "api" : "ep"), f.trigger || f.kind));
+  left.appendChild(h("span", "badge " + epBadgeClass(f.kind, f.trigger), f.trigger || f.kind));
   left.appendChild(h("h2", "page-title", f.displayTitle || f.name));
   top.appendChild(left);
 
   const actions = h("div", "head-actions");
   actions.appendChild(h("span", "line-num", `${f.file}:${f.line}`));
   const openBtn = h("button", "btn sm", "Open Dedicated Flow →");
-  openBtn.addEventListener("click", () => navigate({kind:"flow", idx:rIdx, stageIdx:0}));
+  openBtn.addEventListener("click", () => navigate({kind:"flow", idx:rIdx, stageIdx:defaultStageIdx(f)}));
   actions.appendChild(openBtn);
   top.appendChild(actions);
   head.appendChild(top);
@@ -1631,7 +1700,10 @@ function makeFnAcc(n, startOpen){
   if(n.hasStepFlow && flowByEpId.has(n.id)){
     const go = h("button", "btn sm", "Open in Entrypoints →");
     go.style.alignSelf = "flex-start";
-    go.addEventListener("click", () => navigate({kind:"flow", idx:flowByEpId.get(n.id), stageIdx:0}));
+    go.addEventListener("click", () => {
+      const fIdx = flowByEpId.get(n.id);
+      navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])});
+    });
     body.appendChild(go);
   }
   if(inc.length){
@@ -1688,7 +1760,7 @@ function renderModulePage(fileId){
   if(tint) left.appendChild(h("span", "mod-dot lg " + tint));
   left.appendChild(h("h2", "page-title", f.path));
   const role = fileRole(f);
-  left.appendChild(h("span", "badge " + (role.kind === "notebook" ? "nb" : (role.kind === "api" ? "api" : "ep")), role.label));
+  left.appendChild(h("span", "badge " + epBadgeClass(role.kind, role.kind), role.label));
   if(!f.isEntrypointFile && f.execOrder) left.appendChild(h("span", "badge neutral", "#" + f.execOrder + " in flow"));
   top.appendChild(left);
 
@@ -1709,7 +1781,7 @@ function renderModulePage(fileId){
       const cs = h("div", "rel-chips");
       deps.forEach((fid) => {
         const tf = fileById.get(fid);
-        if(tf && tf.hasDefinitions) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+        if(tf && tf.hasDefinitions && !tf.isEntrypointFile) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
         else if(tf) cs.appendChild(h("span", "step-args", tf.path));
       });
       if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
@@ -1720,7 +1792,7 @@ function renderModulePage(fileId){
       callers.forEach((fid) => {
         const sf = fileById.get(fid);
         const idx = sf ? STEP_FLOWS.findIndex((flow) => flow.file === sf.path) : -1;
-        if(sf && (sf.hasDefinitions || idx >= 0)) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+        if(sf && ((sf.hasDefinitions && !sf.isEntrypointFile) || idx >= 0)) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
       });
       if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
     }
@@ -1754,9 +1826,14 @@ function renderModulePage(fileId){
 function openFileTarget(fid){
   const f = fileById.get(fid);
   if(!f) return;
+  const matchingFlows = STEP_FLOWS.filter((sf) => sf.file === f.path);
   const idx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
-  if(!f.hasDefinitions && f.isEntrypointFile && idx >= 0){
-    navigate({kind:"flow", idx, stageIdx:0});
+  if(f.isEntrypointFile && idx >= 0){
+    if(allRoutesCapable && matchingFlows.length >= 2){
+      navigate({kind:"allRoutes", routeIdx:idx});
+    } else {
+      navigate({kind:"flow", idx, stageIdx:defaultStageIdx(STEP_FLOWS[idx])});
+    }
   } else {
     navigate({kind:"module", fileId:f.id});
   }
@@ -1818,10 +1895,11 @@ function renderEnvPage(){
     paneEl.appendChild(tbl);
   }
 
-  if(configs.length){
-    paneEl.appendChild(h("div", "sec-heading", `Configuration Files (${configs.length})`));
+  function renderConfigSection(heading, list){
+    if(!list.length) return;
+    paneEl.appendChild(h("div", "sec-heading", heading));
     const {tbl, tb} = makeSimpleTable(["File", "Role", "Sections / Keys"]);
-    configs.forEach((cfg) => {
+    list.forEach((cfg) => {
       const tr = h("tr");
       tr.appendChild(h("td", "", cfg.path));
       const tdRole = h("td", "");
@@ -1840,6 +1918,13 @@ function renderEnvPage(){
     });
     paneEl.appendChild(tbl);
   }
+
+  const dagConfigs = configs.filter((c) => c.category === "dag");
+  const appConfigs = configs.filter((c) => c.category === "app");
+  const projConfigs = configs.filter((c) => c.category !== "dag" && c.category !== "app");
+  renderConfigSection(`DAG & Pipeline Configuration (${dagConfigs.length})`, dagConfigs);
+  renderConfigSection(`Application Configuration (${appConfigs.length})`, appConfigs);
+  renderConfigSection(`Project & Tooling Configuration (${projConfigs.length})`, projConfigs);
 
   if(!imported.length && !declared.length && !configs.length){
     paneEl.appendChild(h("p", "empty", "No package manifests, third-party imports, or config files found."));
@@ -1861,8 +1946,12 @@ function renderDiagPage(){
   head.appendChild(h("h2", "page-title", "Static Analysis Diagnostics"));
   head.appendChild(h("p", "page-doc", "Dynamic calls, syntax errors, and cycles reported transparently without guessing edges."));
   paneEl.appendChild(head);
-  PARSE_ERRORS.forEach((pe) => paneEl.appendChild(h("div", "diag-row", `Parse error in ${pe.file}: ${pe.error}`)));
+  if(PARSE_ERRORS.length){
+    paneEl.appendChild(h("div", "sec-heading", `Parse Errors (${PARSE_ERRORS.length})`));
+    PARSE_ERRORS.forEach((pe) => paneEl.appendChild(h("div", "diag-row", `Parse error in ${pe.file}: ${pe.error}`)));
+  }
   if((DERIVED.cyclic || []).length){
+    paneEl.appendChild(h("div", "sec-heading", `Call Cycles (${DERIVED.cyclic.length})`));
     const row = h("div", "diag-row");
     row.append("Call cycle involving: ");
     const chips = h("div", "rel-chips");
@@ -1876,14 +1965,22 @@ function renderDiagPage(){
     row.appendChild(chips);
     paneEl.appendChild(row);
   }
-  UNRESOLVED.forEach((u) => {
-    const row = h("div", "diag-row");
-    const b = h("button", "jump-chip", `${u.caller} (${u.file}:${u.line})`);
-    b.addEventListener("click", () => jumpToNode(u.callerId));
-    row.appendChild(b);
-    row.append(` — ${u.expr}${u.args || ""} (${u.reason})`);
-    paneEl.appendChild(row);
-  });
+  if(UNRESOLVED.length){
+    paneEl.appendChild(h("div", "sec-heading", `Unresolved Dynamic Calls (${UNRESOLVED.length})`));
+    UNRESOLVED.forEach((u) => {
+      const row = h("div", "diag-row");
+      const top = h("div", "step-top");
+      const left = h("div", "diag-left");
+      left.appendChild(h("span", "diag-expr", `${u.expr}${u.args || ""}`));
+      left.appendChild(h("span", "badge neutral", u.reason));
+      top.appendChild(left);
+      const b = h("button", "jump-chip", `in ${u.caller} (${u.file}:${u.line})`);
+      b.addEventListener("click", () => jumpToNode(u.callerId));
+      top.appendChild(b);
+      row.appendChild(top);
+      paneEl.appendChild(row);
+    });
+  }
 }
 
 function clearSearch(blurInput){
