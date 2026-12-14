@@ -1,0 +1,36 @@
+[project]
+name = "ds-project"
+version = "0.1.0"
+description = "Workspace tooling for data science and ML engineering projects."
+requires-python = ">=3.12"
+dependencies = [
+    "jupyterlab",
+    "jupytext",   # keeps notebooks/py/*.py and notebooks/*.ipynb in sync
+    "nbstripout", # strips cell outputs from .ipynb on git commit/diff
+]
+
+[project.optional-dependencies]
+docs = [
+    "python-pptx",     # builds .pptx slide decks (optional presentation skill)
+    "pypandoc-binary", # exports markdown reports to .docx (optional report skill)
+]
+
+[dependency-groups]
+dev = ["ruff", "pytest"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "C90", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/py/**/*.py" = ["B018", "E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "src"]

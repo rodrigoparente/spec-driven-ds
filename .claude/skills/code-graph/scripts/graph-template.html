@@ -1,0 +1,2055 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Security note: single-file offline file:// artifact requires inline style/script; network/frames/objects/eval are blocked and all dynamic DOM rendering uses textContent/createElementNS without unsafe HTML string injection. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+<title>Code Map</title>
+<style>
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0d1117; --bg-canvas:#090d13;
+  --surface:#161b22; --surface-subtle:#161b22; --surface-mid:#11161d; --surface-hover:#1f2630;
+  --border:#30363d; --border-subtle:#21262d;
+  --text:#e6edf3; --text-secondary:#9198a1; --text-muted:#8b949e;
+  --accent:#58a6ff; --accent-bg:rgba(56,139,253,.14); --accent-border:rgba(88,166,255,.42);
+  --api:#bc8cff; --api-bg:rgba(188,140,255,.14); --api-border:rgba(188,140,255,.38);
+  --warn:#e3b341; --warn-bg:rgba(227,179,65,.13); --warn-border:rgba(227,179,65,.38);
+  --ok:#3fb950; --ok-bg:rgba(63,185,80,.13); --ok-border:rgba(63,185,80,.36);
+  --edge:#6e7681;
+  --card-shadow:0 2px 10px rgba(0,0,0,.4);
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#ffffff; --bg-canvas:#f8fafc;
+  --surface:#ffffff; --surface-subtle:#f6f8fa; --surface-mid:#fbfcfd; --surface-hover:#eef2f6;
+  --border:#d0d7de; --border-subtle:#e8edf2;
+  --text:#1f2328; --text-secondary:#57606a; --text-muted:#656d76;
+  --accent:#0969da; --accent-bg:#ddf4ff; --accent-border:#80ccff;
+  --api:#6f42c1; --api-bg:#f5f0ff; --api-border:#d2b8ff;
+  --warn:#9a6700; --warn-bg:#fff8c5; --warn-border:#e3b341;
+  --ok:#1a7f37; --ok-bg:#dafbe1; --ok-border:#82e596;
+  --edge:#8c959f;
+  --card-shadow:0 2px 8px rgba(31,35,40,.08);
+}
+
+/* Soft, accessible module identity tints (never raw rainbow stripes) */
+:root[data-theme="dark"] .mod-t0{--tag-bg:rgba(88,166,255,.13);--tag-border:rgba(88,166,255,.35);--tag-fg:#79c0ff;--tag-dot:#58a6ff}
+:root[data-theme="dark"] .mod-t1{--tag-bg:rgba(63,185,80,.13);--tag-border:rgba(63,185,80,.35);--tag-fg:#56d364;--tag-dot:#3fb950}
+:root[data-theme="dark"] .mod-t2{--tag-bg:rgba(188,140,255,.13);--tag-border:rgba(188,140,255,.35);--tag-fg:#d2a8ff;--tag-dot:#bc8cff}
+:root[data-theme="dark"] .mod-t3{--tag-bg:rgba(57,197,207,.13);--tag-border:rgba(57,197,207,.35);--tag-fg:#56d4dd;--tag-dot:#39c5cf}
+:root[data-theme="dark"] .mod-t4{--tag-bg:rgba(227,179,65,.13);--tag-border:rgba(227,179,65,.35);--tag-fg:#e3b341;--tag-dot:#d29922}
+:root[data-theme="dark"] .mod-t5{--tag-bg:rgba(247,120,186,.13);--tag-border:rgba(247,120,186,.35);--tag-fg:#ff9bce;--tag-dot:#f778ba}
+
+:root[data-theme="light"] .mod-t0{--tag-bg:#e8f3ff;--tag-border:#b6d7ff;--tag-fg:#0958b8;--tag-dot:#0969da}
+:root[data-theme="light"] .mod-t1{--tag-bg:#e6f7ee;--tag-border:#a6e3c2;--tag-fg:#116938;--tag-dot:#1a7f37}
+:root[data-theme="light"] .mod-t2{--tag-bg:#f3ecff;--tag-border:#d3bdfc;--tag-fg:#5e35b1;--tag-dot:#6f42c1}
+:root[data-theme="light"] .mod-t3{--tag-bg:#e6f6f7;--tag-border:#9edbe0;--tag-fg:#0e656e;--tag-dot:#0e7490}
+:root[data-theme="light"] .mod-t4{--tag-bg:#fef4df;--tag-border:#f0cf85;--tag-fg:#8a5600;--tag-dot:#bf8700}
+:root[data-theme="light"] .mod-t5{--tag-bg:#fcecf1;--tag-border:#f3bdd0;--tag-fg:#a62353;--tag-dot:#bf3989}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%}
+body{
+  background:var(--bg);color:var(--text);overflow:hidden;
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Inter",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+button,input{font:inherit;color:inherit}
+code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.9em}
+
+/* ---------- adaptive shell ---------- */
+.shell{display:flex;height:100vh;width:100%}
+#sidebar{
+  flex:0 0 240px;background:var(--surface-subtle);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;height:100vh;overflow-y:auto;overscroll-behavior:contain;
+}
+#subnav{
+  flex:0 0 264px;background:var(--surface-mid);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;height:100vh;overflow-y:auto;overscroll-behavior:contain;
+}
+#content{
+  flex:1 1 auto;min-width:0;height:100vh;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);
+}
+#content.overview-mode{overflow:hidden;display:flex;flex-direction:column;position:relative}
+.content-inner{width:100%;padding:28px 36px 80px;display:flex;flex-direction:column;gap:0}
+.hidden{display:none!important}
+
+/* ---------- mobile bar ---------- */
+.mob-bar{
+  display:none;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 16px;background:var(--surface-subtle);border-bottom:1px solid var(--border);
+}
+
+/* ---------- left sidebar (#sidebar) ---------- */
+.sb-top{padding:16px 14px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
+.sb-brand{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.sb-title{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;word-break:break-word}
+.sb-sub{font-size:12px;color:var(--text-secondary);margin-top:2px;font-variant-numeric:tabular-nums}
+#search{
+  width:100%;border:1px solid var(--border);background:var(--bg);border-radius:6px;
+  padding:6px 10px;font-size:12.5px;color:var(--text);
+}
+#search::placeholder{color:var(--text-muted)}
+#search:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
+.sb-nav{padding:14px 8px 28px;display:flex;flex-direction:column;gap:20px}
+.nav-sec-lbl{
+  font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--text-muted);padding:0 10px 6px;
+}
+.nav-list{display:flex;flex-direction:column;gap:2px}
+.nav-item{
+  width:100%;border:1px solid transparent;background:transparent;border-radius:6px;
+  padding:7px 9px;font-size:13px;cursor:pointer;text-align:left;color:var(--text-secondary);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  transition:background .12s,color .12s,border-color .12s;
+}
+.nav-item:hover{background:var(--surface-hover);color:var(--text)}
+.nav-item[aria-current="page"]{
+  background:var(--accent-bg);border-color:var(--accent-border);
+  color:var(--accent);font-weight:600;
+}
+.nav-left{display:flex;align-items:center;gap:7px;min-width:0}
+.nav-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-ord{
+  font-size:11.5px;font-weight:600;color:var(--text-muted);flex:0 0 auto;
+  min-width:14px;text-align:center;font-variant-numeric:tabular-nums;
+}
+.nav-item[aria-current="page"] .nav-ord{color:var(--accent)}
+.nav-cnt{font-size:11.5px;color:var(--text-muted);flex:0 0 auto;font-variant-numeric:tabular-nums}
+.mod-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--tag-dot,var(--text-muted))}
+.mod-dot.lg{width:9px;height:9px}
+
+/* ---------- 2nd column stage subnav (#subnav, Entrypoints only) ---------- */
+.sub-head{padding:16px 16px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
+.sub-head-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.sub-title{margin:0;font-size:14px;font-weight:700;word-break:break-word;line-height:1.3}
+.sub-path{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;color:var(--text-muted);word-break:break-word}
+.sub-list{padding:14px 10px 28px;display:flex;flex-direction:column;gap:8px}
+.sub-sec-lbl{
+  font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--text-muted);padding:0 10px 4px;
+}
+.sub-all-wrap{padding-bottom:10px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px}
+.sub-stages{display:flex;flex-direction:column;gap:6px}
+.sub-item{
+  width:100%;border:1px solid transparent;border-left:3px solid transparent;
+  background:transparent;border-radius:6px;padding:10px 11px;
+  cursor:pointer;text-align:left;color:var(--text-secondary);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  transition:background .12s,color .12s,border-color .12s;
+}
+.sub-item:hover{background:var(--surface-hover);color:var(--text)}
+.sub-item[aria-current="true"]{
+  background:var(--accent-bg);border-color:var(--accent-border);
+  border-left-color:var(--accent);color:var(--text);font-weight:600;
+}
+.sub-item-title{font-size:13px;line-height:1.35;word-break:break-word}
+.sub-item[aria-current="true"] .sub-item-title{color:var(--accent)}
+
+/* ---------- buttons, pills & semantic badges ---------- */
+.btn{
+  border:1px solid var(--border);background:var(--surface);border-radius:6px;
+  padding:5px 12px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+  color:var(--text);transition:background .12s,border-color .12s;
+}
+.btn:hover:not(:disabled){background:var(--surface-hover);border-color:var(--accent)}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn:focus-visible,.nav-item:focus-visible,.sub-item:focus-visible,.jump-chip:focus-visible,.fn-link:focus-visible,.file-pill:focus-visible,.dep-link:focus-visible,.flat-row:focus-visible{
+  outline:2px solid var(--accent);outline-offset:1px;
+}
+.btn.sm{padding:4px 10px;font-size:12px}
+.file-pill{
+  border:1px solid var(--tag-border,var(--border));
+  background:var(--tag-bg,var(--surface-subtle));
+  color:var(--tag-fg,var(--text-secondary));
+  border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;cursor:pointer;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  display:inline-flex;align-items:center;gap:6px;transition:border-color .12s,box-shadow .12s;
+}
+.file-pill:hover{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-border)}
+.badge{
+  display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;
+  letter-spacing:.02em;border-radius:5px;padding:2px 7px;white-space:nowrap;
+}
+.badge.ep,.badge.nb{background:var(--accent-bg);color:var(--accent);border:1px solid var(--accent-border);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
+.badge.api{background:var(--api-bg);color:var(--api);border:1px solid var(--api-border);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
+.badge.par{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-border)}
+.badge.art{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-border);font-family:ui-monospace,monospace}
+.badge.unused{background:var(--surface-subtle);color:var(--text-muted);border:1px solid var(--border)}
+.badge.neutral{background:var(--surface-subtle);color:var(--text-secondary);border:1px solid var(--border);font-family:ui-monospace,monospace}
+.badge.assign{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-border);font-family:ui-monospace,monospace}
+.dep-link{
+  border:0;background:transparent;padding:0;margin:0;cursor:pointer;
+  font-size:12px;color:var(--text-muted);text-decoration:underline;
+  text-decoration-color:var(--border);text-underline-offset:2px;
+}
+.dep-link:hover{color:var(--accent);text-decoration-color:var(--accent)}
+.line-num{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+
+/* ---------- project map (full-viewport pan/zoom canvas) ---------- */
+.ov-wrap{
+  position:relative;flex:1 1 auto;width:100%;height:100%;overflow:hidden;
+  background-color:var(--bg-canvas);
+  background-image:radial-gradient(color-mix(in srgb,var(--border) 70%,transparent) 1px,transparent 1px);
+  background-size:20px 20px;
+  user-select:none;-webkit-user-select:none;
+}
+svg#module-map{
+  display:block;width:100%;height:100%;cursor:grab;touch-action:none;
+  user-select:none;-webkit-user-select:none;
+}
+svg#module-map text{user-select:none;-webkit-user-select:none}
+svg#module-map.grabbing{cursor:grabbing}
+.ov-hud{
+  position:absolute;top:16px;left:20px;z-index:5;pointer-events:none;
+  background:color-mix(in srgb,var(--surface) 92%,transparent);
+  backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:10px;
+  padding:10px 14px;max-width:min(540px,calc(100% - 40px));box-shadow:var(--card-shadow);
+}
+.ov-hud h2{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em}
+.ov-hud p{margin:3px 0 0;font-size:12px;color:var(--text-secondary)}
+.ov-hover-card{
+  position:absolute;top:16px;right:20px;z-index:6;pointer-events:none;
+  background:color-mix(in srgb,var(--surface) 96%,transparent);
+  backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:10px;
+  padding:12px 14px;width:min(360px,calc(100% - 40px));box-shadow:var(--card-shadow);
+  display:flex;flex-direction:column;gap:9px;
+}
+.ov-hc-title{font-size:13px;font-weight:700;color:var(--text);word-break:break-word}
+.ov-hc-meta{font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.ov-hc-sec{display:flex;flex-direction:column;gap:4px}
+.ov-hc-sec-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
+.ov-hc-item{font-size:12px;color:var(--text-secondary);line-height:1.4;word-break:break-word}
+.ov-hc-fns{display:flex;flex-wrap:wrap;gap:5px}
+.ov-hc-chip{
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11px;
+  padding:2px 7px;border-radius:5px;background:var(--surface-subtle);border:1px solid var(--border);color:var(--text);
+}
+.ov-legend{
+  position:absolute;left:20px;bottom:18px;z-index:5;pointer-events:none;
+  background:color-mix(in srgb,var(--surface) 92%,transparent);
+  backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:8px;
+  padding:8px 12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  font-size:11.5px;color:var(--text-secondary);box-shadow:var(--card-shadow);
+  max-width:calc(100% - 90px);
+}
+.leg-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.leg-card{
+  width:16px;height:12px;border-radius:3px;border:1px solid var(--border);
+  background:var(--surface);display:inline-block;position:relative;overflow:hidden;
+}
+.leg-card.ep::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:var(--accent)}
+.leg-line{width:18px;height:0;border-top:2px solid var(--edge);display:inline-block}
+.leg-line.dash{border-top:2px dashed var(--warn)}
+.ov-zoom{position:absolute;right:18px;bottom:18px;z-index:5;display:flex;flex-direction:column;gap:6px}
+.ov-zoom .btn{width:34px;height:34px;padding:0;display:grid;place-items:center;font-size:15px;box-shadow:var(--card-shadow)}
+
+/* SVG elements themed strictly via CSS variables */
+.arr-def{fill:var(--edge)}
+.arr-hi{fill:var(--accent)}
+.arr-art{fill:var(--warn)}
+.m-tier{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;fill:var(--text-muted)}
+.m-edge{fill:none;stroke:var(--edge);stroke-width:1.6;opacity:.7;transition:opacity .14s,stroke .14s,stroke-width .14s}
+.m-edge.art{stroke:var(--warn);stroke-dasharray:5 4;opacity:.75}
+.m-edge.par{stroke:var(--warn);stroke-width:2}
+.m-edge.hi{stroke:var(--accent);stroke-width:2.5;opacity:1}
+.m-edge.dim{opacity:.14}
+.m-edge-hit{fill:none;stroke:transparent;stroke-width:16;cursor:pointer}
+.m-edge-pill{cursor:pointer;transition:opacity .14s}
+.m-edge-pill.dim{opacity:.16}
+.m-edge-bg{fill:var(--bg-canvas);stroke:var(--border);stroke-width:1;transition:stroke .14s,fill .14s}
+.m-edge-lbl{font-size:10px;font-weight:600;fill:var(--text-secondary);font-variant-numeric:tabular-nums}
+.m-edge-pill.hi .m-edge-bg,.m-edge-pill:hover .m-edge-bg{stroke:var(--accent);fill:var(--surface)}
+.m-edge-pill.hi .m-edge-lbl,.m-edge-pill:hover .m-edge-lbl{fill:var(--accent)}
+.m-box{cursor:pointer;transition:opacity .14s}
+.m-box.dim{opacity:.22}
+.m-box rect.box{fill:var(--surface);stroke:var(--border);stroke-width:1.5;transition:stroke .14s,stroke-width .14s,fill .14s}
+.m-box.art-box rect.box{stroke:var(--warn);stroke-dasharray:5 3}
+.m-box:hover rect.box,.m-box:focus-visible rect.box{stroke:var(--accent);stroke-width:2.2;fill:var(--surface-hover)}
+.m-box:focus{outline:none}
+.m-accent-bar{fill:var(--accent)}
+.m-accent-bar.api{fill:var(--api)}
+.m-mod-dot{fill:var(--tag-dot,var(--text-muted))}
+.m-kind{font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--text-muted)}
+.m-kind.ep{fill:var(--accent)}
+.m-kind.api{fill:var(--api)}
+.m-kind.art{fill:var(--warn)}
+.m-ord{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:10.5px;font-weight:600;fill:var(--text-secondary)}
+.m-title{font-size:13.5px;font-weight:700;fill:var(--text)}
+.m-sub{font-size:11.5px;fill:var(--text-secondary)}
+.m-foot{font-size:10.5px;fill:var(--text-muted)}
+.m-open-cue{font-size:11px;font-weight:600;fill:var(--accent);opacity:0;transition:opacity .14s}
+.m-box:hover .m-open-cue,.m-box:focus-visible .m-open-cue{opacity:1}
+
+/* ---------- editorial page headers ---------- */
+.page-head{padding:0 0 18px;margin-bottom:22px;border-bottom:1px solid var(--border)}
+.head-eyebrow{font-size:12px;font-weight:600;color:var(--text-muted);margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.head-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.page-title{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.25;word-break:break-word}
+.page-doc{margin:8px 0 0;color:var(--text-secondary);font-size:14px;line-height:1.6;max-width:70ch}
+.head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.head-meta{margin-top:14px;display:flex;flex-direction:column;gap:8px}
+
+/* ---------- decluttered entrypoint stages & merged steps ---------- */
+.stage-divider{
+  margin:32px 0 12px;padding:10px 16px;
+  background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.stage-divider:first-child{margin-top:0}
+.stage-divider-title{margin:0;font-size:15.5px;font-weight:700;color:var(--text)}
+.step-list{display:flex;flex-direction:column;gap:6px}
+.step-row{
+  padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;
+  scroll-margin-top:16px;transition:background .1s;
+}
+.step-row:last-child{border-bottom:0}
+.step-row:hover{background:var(--surface-subtle)}
+.step-row.flash,.step-call-item.flash,.fn-acc.flash{animation:flashRing 1.4s ease}
+@keyframes flashRing{
+  0%{background:var(--accent-bg)}
+  100%{background:transparent}
+}
+.step-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.step-main{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;min-width:0;flex:1 1 260px}
+.step-num{font-size:12px;font-weight:700;color:var(--accent);min-width:26px;font-variant-numeric:tabular-nums}
+.fn-link{
+  border:0;background:transparent;padding:0;margin:0;cursor:pointer;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  font-weight:700;font-size:14px;color:var(--text);text-align:left;
+}
+.fn-link:hover{color:var(--accent);text-decoration:underline}
+.step-args{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;color:var(--text-secondary);word-break:break-word}
+.step-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.step-doc{margin:5px 0 0 35px;font-size:13px;color:var(--text-secondary);line-height:1.5;max-width:70ch}
+.step-code-line{
+  margin:7px 0 0 35px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.step-meta{margin:7px 0 0 35px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.step-calls{
+  margin:10px 0 2px 35px;padding-left:12px;border-left:2px solid var(--border-subtle);
+  display:flex;flex-direction:column;gap:6px;
+}
+.step-call-item{
+  padding:5px 8px;border-radius:6px;scroll-margin-top:16px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  transition:background .1s;
+}
+.step-call-item:hover{background:var(--bg)}
+.step-call-left{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;flex:1 1 240px}
+.step-call-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stage-pager{
+  margin-top:26px;padding-top:16px;border-top:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+}
+
+/* ---------- modules (clean 2-column collapsible function rows) ---------- */
+.sec-heading{
+  margin:32px 0 8px;font-size:11.5px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--text-muted);
+}
+.sec-heading:first-child{margin-top:0}
+.fn-list{display:flex;flex-direction:column}
+.fn-acc{border-bottom:1px solid var(--border-subtle);scroll-margin-top:16px}
+.fn-sum{
+  list-style:none;cursor:pointer;padding:13px 8px;border-radius:6px;
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  transition:background .12s;
+}
+.fn-sum::-webkit-details-marker{display:none}
+.fn-sum:hover{background:var(--surface-subtle)}
+.fn-sum-left{min-width:240px;flex:1 1 360px}
+.fn-sig-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.fn-caret{color:var(--text-muted);font-weight:700;display:inline-block;transition:transform .14s,color .12s}
+.fn-acc[open] .fn-caret{transform:rotate(90deg);color:var(--accent)}
+.fn-sig{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13.5px;word-break:break-word}
+.fn-sig-name{font-weight:700;color:var(--text)}
+.fn-sig-rest{font-weight:400;color:var(--text-secondary)}
+.fn-short-doc{margin:4px 0 0 18px;font-size:13px;color:var(--text-secondary);max-width:70ch}
+.fn-sum-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fn-body{
+  margin:4px 0 16px;padding:16px 20px;
+  background:var(--surface-subtle);border:1px solid var(--border-subtle);border-radius:8px;
+  display:flex;flex-direction:column;gap:12px;
+}
+.param-tbl,.env-tbl{width:100%;max-width:860px;border-collapse:collapse;font-size:12.5px}
+.param-tbl th,.param-tbl td,.env-tbl th,.env-tbl td{border-bottom:1px solid var(--border-subtle);padding:8px 10px;text-align:left;vertical-align:top}
+.param-tbl th,.env-tbl th{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
+.param-tbl td:first-child,.env-tbl td:first-child{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-weight:600}
+.env-tbl{margin-bottom:8px}
+.env-spec{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:12px;color:var(--text-secondary)}
+.key-chip{
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;
+  padding:2px 7px;border-radius:5px;background:var(--surface-subtle);border:1px solid var(--border);
+  color:var(--text-secondary);
+}
+.rel-row{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;font-size:12.5px}
+.rel-lbl{min-width:76px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);padding-top:4px}
+.rel-chips{display:flex;flex-wrap:wrap;gap:6px}
+.jump-chip{
+  border:1px solid var(--border);background:var(--surface);border-radius:6px;
+  padding:4px 10px;font-size:12px;cursor:pointer;text-align:left;color:var(--text);
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  transition:border-color .12s,background .12s,color .12s;
+}
+.jump-chip:hover{border-color:var(--accent);background:var(--accent-bg);color:var(--accent)}
+
+/* ---------- search & diagnostic rows ---------- */
+.flat-row{
+  width:100%;border:0;border-bottom:1px solid var(--border-subtle);background:transparent;
+  padding:12px 10px;border-radius:6px;cursor:pointer;text-align:left;display:block;
+  transition:background .1s;
+}
+.flat-row:hover{background:var(--surface-subtle)}
+.diag-row{padding:12px 6px;border-bottom:1px solid var(--border-subtle);font-size:13px;color:var(--text-secondary)}
+.empty{color:var(--text-muted);font-style:italic;margin:8px 0 0;font-size:13px}
+
+@media (max-width:960px){
+  body{overflow:auto}
+  .shell{flex-direction:column;height:auto}
+  .mob-bar{display:flex}
+  #sidebar{display:none;width:100%;height:auto;border-right:0;border-bottom:1px solid var(--border)}
+  #sidebar.open{display:flex}
+  #subnav{flex:none;width:100%;height:auto;max-height:240px;border-right:0;border-bottom:1px solid var(--border)}
+  #content{height:auto}
+  #content.overview-mode{height:76vh}
+  .content-inner{padding:20px 16px 52px}
+  .ov-legend,.ov-hover-card{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="mob-bar">
+  <strong id="mob-title">Code Map</strong>
+  <button class="btn sm" id="btn-menu" aria-expanded="false">Menu</button>
+</div>
+
+<div class="shell">
+  <nav id="sidebar" aria-label="Project navigation">
+    <div class="sb-top">
+      <div class="sb-brand">
+        <div style="min-width:0">
+          <h1 class="sb-title" id="sb-title">Code Map</h1>
+          <div class="sb-sub" id="sb-sub"></div>
+        </div>
+        <button class="btn sm" id="btn-theme" title="Switch to light theme">☀ Light</button>
+      </div>
+      <input id="search" type="search" placeholder="Search functions, steps, files (/)" aria-label="Search code map">
+    </div>
+    <div class="sb-nav" id="sb-nav"></div>
+  </nav>
+
+  <aside id="subnav" class="hidden" aria-label="Stage navigation"></aside>
+
+  <main id="content">
+    <div id="main-pane"></div>
+  </main>
+</div>
+
+<script type="application/json" id="graph-data">%%GRAPH_DATA%%</script>
+
+<script>
+"use strict";
+(function(){
+const DATA = JSON.parse(document.getElementById("graph-data").textContent || "{}");
+const META = DATA.meta || {};
+const FILES = DATA.files || [];
+const NODES = DATA.nodes || [];
+const EDGES = DATA.edges || [];
+const STEP_FLOWS = DATA.stepFlows || [];
+const FILE_VIEW = DATA.fileView || {files:[], edges:[], cyclic:[]};
+const DERIVED = DATA.derived || {unused:[], cyclic:[]};
+const UNRESOLVED = DATA.unresolved || [];
+const PARSE_ERRORS = DATA.parseErrors || [];
+const PROJECT_ENV = DATA.projectEnv || {pythonRequires:"", declared:[], imported:[], configs:[]};
+const SVGNS = "http://www.w3.org/2000/svg";
+
+const h = (tag, cls, text) => {
+  const el = document.createElement(tag);
+  if(cls) el.className = cls;
+  if(text !== undefined && text !== null) el.textContent = String(text);
+  return el;
+};
+const clearEl = (el) => { el.replaceChildren(); return el; };
+const sEl = (tag, attrs) => {
+  const el = document.createElementNS(SVGNS, tag);
+  if(attrs) for(const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+};
+
+const fileById = new Map(FILES.map((f) => [f.id, f]));
+const nodeById = new Map(NODES.map((n) => [n.id, n]));
+const flowByEpId = new Map(STEP_FLOWS.map((f, i) => [f.entrypointId, i]));
+
+const incCalls = new Map(NODES.map((n) => [n.id, []]));
+const outCalls = new Map(NODES.map((n) => [n.id, []]));
+EDGES.forEach((e) => {
+  if(incCalls.has(e.t)) incCalls.get(e.t).push(e);
+  if(outCalls.has(e.f)) outCalls.get(e.f).push(e);
+});
+
+const fileEdgeCalledNames = new Map();
+EDGES.forEach((e) => {
+  if(e.kind !== "call") return;
+  const sn = nodeById.get(e.f), tn = nodeById.get(e.t);
+  if(!sn || !tn || sn.fileId === tn.fileId) return;
+  const key = sn.fileId + "->" + tn.fileId;
+  if(!fileEdgeCalledNames.has(key)) fileEdgeCalledNames.set(key, {fnCounts:new Map(), count:0});
+  const rec = fileEdgeCalledNames.get(key);
+  const nCalls = (e.calls && e.calls.length) ? e.calls.length : 1;
+  rec.fnCounts.set(tn.name, (rec.fnCounts.get(tn.name) || 0) + nCalls);
+  rec.count += nCalls;
+});
+
+const isDefSymbol = (n) => n.kind !== "artifact" && n.trigger !== "notebook" && n.trigger !== "main" && n.trigger !== "script";
+const defsByFile = new Map(FILES.map((f) => [f.id, []]));
+NODES.forEach((n) => {
+  if(isDefSymbol(n) && defsByFile.has(n.fileId)) defsByFile.get(n.fileId).push(n);
+});
+
+const ARTIFACTS = NODES.filter((n) => n.kind === "artifact");
+const allRoutesCapable = STEP_FLOWS.length >= 2
+  && STEP_FLOWS.some((f) => f.trigger === "api" || f.trigger === "cli");
+
+const moduleFiles = FILES.filter((f) => f.hasDefinitions).slice().sort((a, b) => {
+  const ea = a.isEntrypointFile ? 1 : 0;
+  const eb = b.isEntrypointFile ? 1 : 0;
+  return (ea - eb) || ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
+});
+const moduleTintClass = new Map(moduleFiles.map((f, idx) => [f.id, "mod-t" + (idx % 6)]));
+
+let view = {kind:"overview"};
+let searchTerm = "";
+let fitOverview = null;
+let zoomOverview = null;
+
+const navEl = document.getElementById("sb-nav");
+const subnavEl = document.getElementById("subnav");
+const contentEl = document.getElementById("content");
+const paneEl = document.getElementById("main-pane");
+const searchInput = document.getElementById("search");
+const sidebar = document.getElementById("sidebar");
+const themeBtn = document.getElementById("btn-theme");
+
+function syncThemeBtn(){
+  const isDark = document.documentElement.dataset.theme === "dark";
+  themeBtn.textContent = isDark ? "☀ Light" : "☾ Dark";
+  themeBtn.title = isDark ? "Switch to light theme" : "Switch to dark theme";
+}
+
+function makeFilePill(fileId, onClick){
+  const f = fileById.get(fileId);
+  const tint = moduleTintClass.get(fileId) || "";
+  const btn = h("button", "file-pill" + (tint ? " " + tint : ""));
+  if(tint) btn.appendChild(h("span", "mod-dot " + tint));
+  btn.append(f ? f.path : fileId);
+  btn.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
+  return btn;
+}
+
+function makeSigEl(sigText){
+  const wrap = h("span", "fn-sig");
+  const s = String(sigText || "");
+  const idx = s.indexOf("(");
+  if(idx > 0){
+    wrap.appendChild(h("span", "fn-sig-name", s.slice(0, idx)));
+    wrap.appendChild(h("span", "fn-sig-rest", s.slice(idx)));
+  } else {
+    wrap.appendChild(h("span", "fn-sig-name", s));
+  }
+  return wrap;
+}
+
+function makeParamTable(params){
+  const tbl = h("table", "param-tbl");
+  const hr = h("tr");
+  ["Param", "Type", "Default"].forEach((t) => hr.appendChild(h("th", "", t)));
+  const th = h("thead"); th.appendChild(hr); tbl.appendChild(th);
+  const tb = h("tbody");
+  params.forEach((pr) => {
+    const tr = h("tr");
+    const pfx = pr.kind === "vararg" ? "*" : pr.kind === "kwarg" ? "**" : "";
+    tr.appendChild(h("td", "", pfx + pr.name));
+    tr.appendChild(h("td", "", pr.annotation || "—"));
+    tr.appendChild(h("td", "", pr.default || "—"));
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  return tbl;
+}
+
+function flashEl(el){
+  if(!el) return;
+  el.scrollIntoView({behavior:"smooth", block:"center"});
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+}
+
+function flowHasMultiStages(flow){
+  const st = (flow && flow.stages) || [];
+  return st.length >= 2 && st.some((s) => s.title);
+}
+
+function findStageIdxForStep(flow, stepId){
+  const stages = (flow && flow.stages) || [];
+  return stages.findIndex((st) => (st.stepIds || []).includes(stepId));
+}
+
+function navigate(nextView, targetAnchorId){
+  view = nextView;
+  if(searchTerm){ searchTerm = ""; searchInput.value = ""; }
+  sidebar.classList.remove("open");
+  document.getElementById("btn-menu").setAttribute("aria-expanded", "false");
+  renderSidebar();
+  renderSubnav();
+  renderMain();
+  contentEl.scrollTop = 0;
+  if(targetAnchorId){
+    requestAnimationFrame(() => {
+      const target = document.getElementById(targetAnchorId);
+      if(target){
+        if(target.tagName === "DETAILS") target.open = true;
+        flashEl(target);
+      }
+    });
+  }
+}
+
+function jumpToNode(nodeId){
+  const n = nodeById.get(nodeId);
+  if(!n) return;
+  if(n.kind === "artifact"){ navigate({kind:"artifacts"}, "fn-acc-" + nodeId); return; }
+  if(!isDefSymbol(n) && flowByEpId.has(n.id)){
+    navigate({kind:"flow", idx:flowByEpId.get(n.id), stageIdx:0});
+    return;
+  }
+  navigate({kind:"module", fileId:n.fileId}, "fn-acc-" + n.id);
+}
+
+/* ==========================================================================
+   1. left sidebar navigation (#sidebar)
+   ========================================================================== */
+function sidebarKey(v){
+  if(v.kind === "flow") return "flow:" + v.idx;
+  if(v.kind === "module") return "mod:" + v.fileId;
+  return v.kind;
+}
+
+function makeNavBtn(label, countText, nextView, opts){
+  const btn = h("button", "nav-item");
+  if(!searchTerm && sidebarKey(view) === sidebarKey(nextView)) btn.setAttribute("aria-current", "page");
+  const left = h("span", "nav-left");
+  if(opts && opts.dotClass){
+    left.appendChild(h("span", "mod-dot " + opts.dotClass));
+  }
+  if(opts && opts.ord) left.appendChild(h("span", "nav-ord", opts.ord));
+  const txt = h("span", "nav-txt", label);
+  txt.title = (opts && opts.title) || label;
+  left.appendChild(txt);
+  btn.appendChild(left);
+  if(countText !== undefined && countText !== null) btn.appendChild(h("span", "nav-cnt", String(countText)));
+  btn.addEventListener("click", () => navigate(nextView));
+  return btn;
+}
+
+function renderSidebar(){
+  clearEl(navEl);
+
+  const gOver = h("div");
+  gOver.appendChild(h("div", "nav-sec-lbl", "Overview"));
+  const lOver = h("div", "nav-list");
+  lOver.appendChild(makeNavBtn("Project Map", null, {kind:"overview"}, {ord:"◈"}));
+  const hasEnv = Boolean(
+    PROJECT_ENV.pythonRequires
+    || (PROJECT_ENV.declared && PROJECT_ENV.declared.length)
+    || (PROJECT_ENV.imported && PROJECT_ENV.imported.length)
+    || (PROJECT_ENV.configs && PROJECT_ENV.configs.length)
+  );
+  if(hasEnv){
+    lOver.appendChild(makeNavBtn("Dependencies & Config", null, {kind:"env"}, {ord:"⊞"}));
+  }
+  gOver.appendChild(lOver);
+  navEl.appendChild(gOver);
+
+  if(STEP_FLOWS.length){
+    const gRun = h("div");
+    gRun.appendChild(h("div", "nav-sec-lbl", "Entrypoints"));
+    const lRun = h("div", "nav-list");
+    if(allRoutesCapable){
+      lRun.appendChild(makeNavBtn("All Routes & Commands", STEP_FLOWS.length, {kind:"allRoutes", routeIdx:0}, {ord:"≡"}));
+    }
+    STEP_FLOWS.forEach((f, idx) => {
+      lRun.appendChild(makeNavBtn(f.displayTitle || f.name, f.steps.length, {kind:"flow", idx, stageIdx:0}, {ord:"▸", title:f.file}));
+    });
+    gRun.appendChild(lRun);
+    navEl.appendChild(gRun);
+  }
+
+  if(moduleFiles.length){
+    const gMod = h("div");
+    gMod.appendChild(h("div", "nav-sec-lbl", "Modules"));
+    const lMod = h("div", "nav-list");
+    moduleFiles.forEach((f) => {
+      const shortName = f.path.split("/").pop() || f.path;
+      const ord = (!f.isEntrypointFile && f.execOrder) ? f.execOrder + "." : "•";
+      const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
+      lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
+        ord, dotClass: moduleTintClass.get(f.id) || "", title: f.path
+      }));
+    });
+    gMod.appendChild(lMod);
+    navEl.appendChild(gMod);
+  }
+
+  const diagCnt = UNRESOLVED.length + PARSE_ERRORS.length + (DERIVED.cyclic || []).length;
+  if(ARTIFACTS.length || diagCnt){
+    const gExtra = h("div");
+    gExtra.appendChild(h("div", "nav-sec-lbl", "Other"));
+    const lExtra = h("div", "nav-list");
+    if(ARTIFACTS.length) lExtra.appendChild(makeNavBtn("Data & Artifacts", ARTIFACTS.length, {kind:"artifacts"}));
+    if(diagCnt) lExtra.appendChild(makeNavBtn("Diagnostics", diagCnt, {kind:"diag"}));
+    gExtra.appendChild(lExtra);
+    navEl.appendChild(gExtra);
+  }
+}
+
+/* ==========================================================================
+   2. adaptive 2nd column subnav (#subnav — multi-stage Entrypoints & Routes only)
+   ========================================================================== */
+function makeSubBtn(title, countText, active, onClick){
+  const btn = h("button", "sub-item");
+  if(active) btn.setAttribute("aria-current", "true");
+  btn.appendChild(h("span", "sub-item-title", title));
+  if(countText !== undefined && countText !== null) btn.appendChild(h("span", "nav-cnt", String(countText)));
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function renderSubnav(){
+  clearEl(subnavEl);
+  subnavEl.classList.add("hidden");
+  if(searchTerm) return;
+
+  if(view.kind === "flow"){
+    const flow = STEP_FLOWS[view.idx] || STEP_FLOWS[0];
+    if(!flow || !flowHasMultiStages(flow)) return;
+    subnavEl.classList.remove("hidden");
+    const stages = flow.stages || [];
+    const activeStage = view.stageIdx === "all" ? "all" : Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
+
+    const head = h("div", "sub-head");
+    const ht = h("div", "sub-head-top");
+    ht.appendChild(h("span", "badge " + (flow.kind === "notebook" ? "nb" : (flow.trigger === "api" ? "api" : "ep")), flow.trigger || flow.kind));
+    head.appendChild(ht);
+    head.appendChild(h("h2", "sub-title", flow.displayTitle || flow.name));
+    head.appendChild(h("div", "sub-path", `${flow.file}:${flow.line}`));
+    subnavEl.appendChild(head);
+
+    const list = h("div", "sub-list");
+    const allWrap = h("div", "sub-all-wrap");
+    allWrap.appendChild(makeSubBtn("All Stages", flow.steps.length, activeStage === "all", () => navigate({kind:"flow", idx:view.idx, stageIdx:"all"})));
+    list.appendChild(allWrap);
+
+    list.appendChild(h("div", "sub-sec-lbl", `Stages (${stages.length})`));
+    const sec = h("div", "sub-stages");
+    stages.forEach((st, sIdx) => {
+      sec.appendChild(makeSubBtn(st.title || `Stage ${sIdx + 1}`, st.stepCount, activeStage === sIdx, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx})));
+    });
+    list.appendChild(sec);
+    subnavEl.appendChild(list);
+    return;
+  }
+
+  if(view.kind === "allRoutes" && STEP_FLOWS.length){
+    subnavEl.classList.remove("hidden");
+    const activeIdx = Math.max(0, Math.min(STEP_FLOWS.length - 1, view.routeIdx || 0));
+    const head = h("div", "sub-head");
+    head.appendChild(h("h2", "sub-title", "Routes & Commands"));
+    head.appendChild(h("div", "sub-path", `${STEP_FLOWS.length} entrypoints`));
+    subnavEl.appendChild(head);
+
+    const list = h("div", "sub-list");
+    const sec = h("div", "sub-stages");
+    STEP_FLOWS.forEach((f, idx) => {
+      sec.appendChild(makeSubBtn(f.displayTitle || f.name, f.steps.length, activeIdx === idx, () => navigate({kind:"allRoutes", routeIdx:idx})));
+    });
+    list.appendChild(sec);
+    subnavEl.appendChild(list);
+  }
+}
+
+/* ==========================================================================
+   3. View 1 — Project Map (full-viewport pan/zoom, plain-English hover inspector)
+   ========================================================================== */
+const _ctx = document.createElement("canvas").getContext("2d");
+function clipSvg(text, maxW, font){
+  const s = String(text || "");
+  if(!_ctx) return s;
+  _ctx.font = font;
+  if(_ctx.measureText(s).width <= maxW) return s;
+  let out = s;
+  while(out.length > 1 && _ctx.measureText(out + "…").width > maxW) out = out.slice(0, -1);
+  return out + "…";
+}
+
+function fileRole(f){
+  const syms = defsByFile.get(f.id) || [];
+  if(f.isNotebook) return {kind:"notebook", label:"notebook"};
+  if(syms.some((n) => n.trigger === "api")) return {kind:"api", label:"api"};
+  if(f.isEntrypointFile) return {kind:"entrypoint", label:"entrypoint"};
+  return {kind:"module", label:"module"};
+}
+
+function buildLegend(){
+  const leg = h("div", "ov-legend");
+  const iEp = h("span", "leg-item");
+  iEp.appendChild(h("span", "leg-card ep"));
+  iEp.append("Entrypoint");
+  leg.appendChild(iEp);
+
+  const iMod = h("span", "leg-item");
+  iMod.appendChild(h("span", "leg-card"));
+  iMod.append("Module");
+  leg.appendChild(iMod);
+
+  const iCall = h("span", "leg-item");
+  iCall.appendChild(h("span", "leg-line"));
+  iCall.append("calls functions");
+  leg.appendChild(iCall);
+
+  if(ARTIFACTS.length){
+    const iArt = h("span", "leg-item");
+    iArt.appendChild(h("span", "leg-line dash"));
+    iArt.append("reads / writes");
+    leg.appendChild(iArt);
+  }
+  if(META.parallelCalls){
+    leg.appendChild(h("span", "leg-item", "⚡ parallel"));
+  }
+  leg.appendChild(h("span", "leg-item", "Hover edge/card for details · click to open"));
+  return leg;
+}
+
+function renderOverview(){
+  contentEl.classList.add("overview-mode");
+  paneEl.className = "ov-wrap";
+
+  const hud = h("div", "ov-hud");
+  hud.appendChild(h("h2", "", (DATA.title || DATA.root || "Project") + " — Project Map"));
+  const parts = [`${META.files || FILES.length} files`, `${STEP_FLOWS.length} entrypoints`, `${META.functions || 0} functions`];
+  if(META.artifacts) parts.push(`${META.artifacts} artifacts`);
+  if(META.parallelCalls) parts.push(`⚡ ${META.parallelCalls} parallel`);
+  parts.push("drag to pan · scroll to zoom");
+  hud.appendChild(h("p", "", parts.join(" · ")));
+  paneEl.appendChild(hud);
+
+  const hoverCard = h("div", "ov-hover-card hidden");
+  paneEl.appendChild(hoverCard);
+
+  const svg = sEl("svg", {id:"module-map", role:"img", "aria-label":"Execution-ordered project map"});
+  paneEl.appendChild(svg);
+  paneEl.appendChild(buildLegend());
+
+  const zoomBar = h("div", "ov-zoom");
+  const zIn = h("button", "btn", "＋"); zIn.title = "Zoom in (+)";
+  const zOut = h("button", "btn", "－"); zOut.title = "Zoom out (-)";
+  const zFit = h("button", "btn", "⤢"); zFit.title = "Fit map (f)";
+  zoomBar.appendChild(zIn); zoomBar.appendChild(zOut); zoomBar.appendChild(zFit);
+  paneEl.appendChild(zoomBar);
+
+  const dims = populateOverviewSvg(svg, hoverCard);
+  bindOverviewPanZoom(svg, paneEl, dims, zIn, zOut, zFit);
+}
+
+function populateOverviewSvg(svg, hoverCard){
+  const fvFiles = FILES.slice().sort((a, b) => (a.tier - b.tier) || ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path));
+  const fvEdges = FILE_VIEW.edges || [];
+  const W = 248, H = 88, GAP_X = 28, GAP_Y = 78, LAT_PAD = 42, PAD = 40, LABEL_COL = 104;
+  const AW = 200, AH = 54;
+
+  const byTier = new Map();
+  fvFiles.forEach((f) => {
+    const t = f.tier || 0;
+    if(!byTier.has(t)) byTier.set(t, []);
+    byTier.get(t).push(f);
+  });
+  const tiers = Array.from(byTier.keys()).sort((a, b) => a - b);
+  tiers.forEach((t) => byTier.get(t).sort((a, b) => ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path)));
+
+  const tierMap = new Map(fvFiles.map((f) => [f.id, f.tier || 0]));
+  const tierHasLat = new Set();
+  fvEdges.forEach((e) => {
+    if(tierMap.get(e.source) === tierMap.get(e.target) && e.source !== e.target){
+      tierHasLat.add(tierMap.get(e.source));
+    }
+  });
+
+  const maxCols = Math.max(1, ...tiers.map((t) => byTier.get(t).length), ARTIFACTS.length);
+  const contentW = Math.max(520, maxCols * W + Math.max(0, maxCols - 1) * GAP_X);
+  let curY = PAD;
+  const pos = new Map();
+  const tierLabels = [];
+  let seenModules = false;
+
+  tiers.forEach((t) => {
+    const row = byTier.get(t);
+    const lbl = row.some((f) => f.isEntrypointFile) ? "ENTRYPOINTS" : (!seenModules ? (seenModules = true, "MODULES") : "HELPERS");
+    tierLabels.push({text:lbl, y:curY + H / 2 + 4});
+    const rowW = row.length * W + Math.max(0, row.length - 1) * GAP_X;
+    row.forEach((f, idx) => pos.set(f.id, {x: PAD + LABEL_COL + (contentW - rowW) / 2 + idx * (W + GAP_X), y: curY, w: W, h: H}));
+    curY += H + GAP_Y + (tierHasLat.has(t) ? LAT_PAD : 0);
+  });
+  if(ARTIFACTS.length){
+    tierLabels.push({text:"ARTIFACTS", y:curY + AH / 2 + 4});
+    const rowW = ARTIFACTS.length * AW + Math.max(0, ARTIFACTS.length - 1) * GAP_X;
+    ARTIFACTS.forEach((a, idx) => pos.set(a.id, {x: PAD + LABEL_COL + (contentW - rowW) / 2 + idx * (AW + GAP_X), y: curY, w: AW, h: AH}));
+    curY += AH;
+  } else if(tiers.length){
+    curY -= GAP_Y;
+  }
+  const mapW = LABEL_COL + contentW + PAD * 2;
+  const mapH = Math.max(200, curY + PAD);
+
+  const defs = sEl("defs");
+  [["m-arr","arr-def"], ["m-arr-hi","arr-hi"], ["m-arr-art","arr-art"]].forEach(([id, cls]) => {
+    const m = sEl("marker", {id, viewBox:"0 0 10 10", refX:"8", refY:"5", markerWidth:"6", markerHeight:"6", orient:"auto-start-reverse"});
+    m.appendChild(sEl("path", {d:"M0,1 L9,5 L0,9 z", class:cls}));
+    defs.appendChild(m);
+  });
+  svg.appendChild(defs);
+
+  const vp = sEl("g", {id:"ov-viewport"});
+
+  tierLabels.forEach((tl) => {
+    const lt = sEl("text", {x: PAD + LABEL_COL - 18, y: tl.y, "text-anchor":"end", class:"m-tier"});
+    lt.textContent = tl.text;
+    vp.appendChild(lt);
+  });
+
+  const edgeEls = [], boxEls = new Map();
+  const nbs = new Map([...fvFiles.map((f) => [f.id, new Set([f.id])]), ...ARTIFACTS.map((a) => [a.id, new Set([a.id])])]);
+  const pillLayer = sEl("g", {id:"ov-pills"});
+  let wasDragged = () => false;
+
+  const shortName = (id) => {
+    const f = fileById.get(id);
+    if(f) return f.path.split("/").pop() || f.path;
+    const a = nodeById.get(id);
+    return a ? a.file : id;
+  };
+
+  function showHoverCardForEdge(edgeRec){
+    clearEl(hoverCard);
+    hoverCard.classList.remove("hidden");
+    if(edgeRec.isArtifact){
+      const title = edgeRec.artMode === "read"
+        ? `${shortName(edgeRec.dst)} reads ${shortName(edgeRec.src)}`
+        : `${shortName(edgeRec.src)} writes ${shortName(edgeRec.dst)}`;
+      hoverCard.appendChild(h("div", "ov-hc-title", title));
+      hoverCard.appendChild(h("div", "ov-hc-meta", edgeRec.artMode === "read" ? "Reads file artifact" : "Writes file artifact"));
+      return;
+    }
+    hoverCard.appendChild(h("div", "ov-hc-title", `${shortName(edgeRec.src)} calls ${shortName(edgeRec.dst)}`));
+    const fns = edgeRec.calledFnItems || [];
+    if(fns.length){
+      const wrap = h("div", "ov-hc-fns");
+      fns.slice(0, 14).forEach((item) => {
+        const lbl = item.count > 1 ? `${item.name} ×${item.count}` : item.name;
+        wrap.appendChild(h("span", "ov-hc-chip", lbl));
+      });
+      if(fns.length > 14) wrap.appendChild(h("span", "ov-hc-chip", `+${fns.length - 14} more`));
+      hoverCard.appendChild(wrap);
+    } else if((edgeRec.imports || []).length){
+      hoverCard.appendChild(h("div", "ov-hc-meta", "Imports symbols"));
+      const wrap = h("div", "ov-hc-fns");
+      edgeRec.imports.slice(0, 10).forEach((im) => wrap.appendChild(h("span", "ov-hc-chip", im)));
+      hoverCard.appendChild(wrap);
+    } else {
+      hoverCard.appendChild(h("div", "ov-hc-meta", "Module import dependency"));
+    }
+  }
+
+  function appendConnGroup(parent, title, items, pickId){
+    if(!items.length) return;
+    const sec = h("div", "ov-hc-sec");
+    sec.appendChild(h("div", "ov-hc-sec-lbl", title));
+    items.forEach((e) => {
+      const fns = e.calledFnItems || [];
+      const desc = fns.length ? `${fns.length} function${fns.length === 1 ? "" : "s"}` : "imports";
+      sec.appendChild(h("div", "ov-hc-item", `${shortName(pickId(e))} — ${desc}`));
+    });
+    parent.appendChild(sec);
+  }
+
+  function showHoverCardForBox(id){
+    const f = fileById.get(id);
+    if(!f){
+      const art = nodeById.get(id);
+      if(!art) return;
+      clearEl(hoverCard);
+      hoverCard.classList.remove("hidden");
+      hoverCard.appendChild(h("div", "ov-hc-title", art.file));
+      const rCnt = (art.readFiles || []).length, wCnt = (art.writeFiles || []).length;
+      hoverCard.appendChild(h("div", "ov-hc-meta", `${wCnt} writer${wCnt === 1 ? "" : "s"} · ${rCnt} reader${rCnt === 1 ? "" : "s"}`));
+      return;
+    }
+    const outs = edgeEls.filter((e) => e.src === id && !e.isArtifact);
+    const ins = edgeEls.filter((e) => e.dst === id && !e.isArtifact);
+    clearEl(hoverCard);
+    hoverCard.classList.remove("hidden");
+    hoverCard.appendChild(h("div", "ov-hc-title", f.path));
+    hoverCard.appendChild(h("div", "ov-hc-meta", f.docstring || (f.hasDefinitions ? `${f.defCount} function${f.defCount === 1 ? "" : "s"}` : "Entrypoint")));
+    appendConnGroup(hoverCard, "Calls", outs, (e) => e.dst);
+    appendConnGroup(hoverCard, "Called by", ins, (e) => e.src);
+  }
+
+  function clearHover(){
+    hoverCard.classList.add("hidden");
+    boxEls.forEach((el) => el.classList.remove("dim"));
+    edgeEls.forEach((e) => {
+      e.el.classList.remove("hi","dim");
+      e.el.setAttribute("marker-end", `url(#${e.marker})`);
+      if(e.pill) e.pill.classList.remove("hi","dim");
+    });
+  }
+
+  function highlightGraph(activeBoxes, edgePred){
+    boxEls.forEach((el, id) => el.classList.toggle("dim", !activeBoxes.has(id)));
+    edgeEls.forEach((e) => {
+      const hit = edgePred(e);
+      e.el.classList.toggle("hi", hit);
+      e.el.classList.toggle("dim", !hit);
+      e.el.setAttribute("marker-end", `url(#${hit ? "m-arr-hi" : e.marker})`);
+      if(e.pill){
+        e.pill.classList.toggle("hi", hit);
+        e.pill.classList.toggle("dim", !hit);
+      }
+    });
+  }
+
+  function setBoxHover(activeId){
+    if(!activeId){ clearHover(); return; }
+    highlightGraph(nbs.get(activeId) || new Set([activeId]), (e) => e.src === activeId || e.dst === activeId);
+    showHoverCardForBox(activeId);
+  }
+
+  function setEdgeHover(edgeRec){
+    if(!edgeRec){ clearHover(); return; }
+    highlightGraph(new Set([edgeRec.src, edgeRec.dst]), (e) => e === edgeRec);
+    showHoverCardForEdge(edgeRec);
+  }
+
+  function openEdgeTarget(edgeRec){
+    if(edgeRec.isArtifact){
+      const artId = nodeById.get(edgeRec.dst)?.kind === "artifact" ? edgeRec.dst : edgeRec.src;
+      navigate({kind:"artifacts"}, "fn-acc-" + artId);
+      return;
+    }
+    openFileTarget(edgeRec.dst);
+  }
+
+  function addCurve(srcId, dstId, cls, marker, info){
+    const a = pos.get(srcId), b = pos.get(dstId);
+    if(!a || !b) return;
+    nbs.get(srcId)?.add(dstId);
+    nbs.get(dstId)?.add(srcId);
+    let d, midX, midY;
+    const x1 = a.x + a.w / 2, x2 = b.x + b.w / 2;
+    if(Math.abs(a.y - b.y) < 4){
+      const yBase = a.y + a.h, dip = 34 + Math.min(36, Math.abs(x2 - x1) * 0.08);
+      d = `M ${x1} ${yBase} C ${x1} ${yBase + dip}, ${x2} ${yBase + dip}, ${x2} ${yBase}`;
+      midX = (x1 + x2) / 2;
+      midY = yBase + 0.75 * dip;
+    } else if(a.y < b.y){
+      const y1 = a.y + a.h, y2 = b.y, dy = Math.max(28, (y2 - y1) * 0.45);
+      d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+      midX = (x1 + x2) / 2;
+      midY = (y1 + y2) / 2;
+    } else {
+      const y1 = a.y, y2 = b.y + b.h, dy = Math.max(28, (y1 - y2) * 0.45);
+      d = `M ${x1} ${y1} C ${x1} ${y1 - dy}, ${x2} ${y2 + dy}, ${x2} ${y2}`;
+      midX = (x1 + x2) / 2;
+      midY = (y1 + y2) / 2;
+    }
+
+    const p = sEl("path", {d, class:cls, "marker-end":`url(#${marker})`});
+    const hit = sEl("path", {d, class:"m-edge-hit"});
+    vp.appendChild(p);
+    vp.appendChild(hit);
+
+    let pillEl = null;
+    const fns = info.calledFnItems || [];
+    const pillLbl = fns.length > 0
+      ? `${fns.length} function${fns.length === 1 ? "" : "s"}`
+      : ((info.imports || []).length > 0 ? "imports" : "");
+
+    if(!info.isArtifact && pillLbl){
+      const pw = Math.max(58, pillLbl.length * 6.3 + 16);
+      pillEl = sEl("g", {class:"m-edge-pill"});
+      pillEl.appendChild(sEl("rect", {x:midX - pw / 2, y:midY - 9.5, width:pw, height:19, rx:9.5, class:"m-edge-bg"}));
+      const pt = sEl("text", {x:midX, y:midY + 3.5, "text-anchor":"middle", class:"m-edge-lbl"});
+      pt.textContent = pillLbl;
+      pillEl.appendChild(pt);
+      pillLayer.appendChild(pillEl);
+    }
+
+    const edgeRec = {
+      src:srcId, dst:dstId, el:p, pill:pillEl, marker,
+      calledFnItems: fns, callCount: info.callCount || 0, imports: info.imports || [],
+      isArtifact: Boolean(info.isArtifact), artMode: info.artMode || ""
+    };
+    const bindEdgeEvents = (el) => {
+      el.addEventListener("pointerenter", () => setEdgeHover(edgeRec));
+      el.addEventListener("pointerleave", () => setEdgeHover(null));
+      el.addEventListener("click", () => { if(!wasDragged()) openEdgeTarget(edgeRec); });
+    };
+    bindEdgeEvents(hit);
+    if(pillEl) bindEdgeEvents(pillEl);
+    edgeEls.push(edgeRec);
+  }
+
+  fvEdges.forEach((e) => {
+    const rec = fileEdgeCalledNames.get(e.source + "->" + e.target);
+    const calledFnItems = rec
+      ? Array.from(rec.fnCounts.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([name, count]) => ({name, count}))
+      : [];
+    addCurve(e.source, e.target, "m-edge" + (e.parallel ? " par" : ""), "m-arr", {
+      calledFnItems,
+      callCount: e.callCount || (rec ? rec.count : 0),
+      imports: e.importedSymbols || [],
+      isArtifact: false
+    });
+  });
+  ARTIFACTS.forEach((a) => {
+    (a.readFiles || []).forEach((fid) => addCurve(a.id, fid, "m-edge art", "m-arr-art", {isArtifact:true, artMode:"read"}));
+    (a.writeFiles || []).forEach((fid) => addCurve(fid, a.id, "m-edge art", "m-arr-art", {isArtifact:true, artMode:"write"}));
+  });
+  vp.appendChild(pillLayer);
+
+  fvFiles.forEach((f) => {
+    const p = pos.get(f.id), role = fileRole(f);
+    const matchingFlows = STEP_FLOWS.filter((sf) => sf.file === f.path);
+    const tint = moduleTintClass.get(f.id) || "";
+    const g = sEl("g", {class:"m-box" + (tint ? " " + tint : ""), transform:`translate(${p.x},${p.y})`, tabindex:"0", role:"button"});
+    const tip = sEl("title"); tip.textContent = f.path; g.appendChild(tip);
+    g.appendChild(sEl("rect", {class:"box", width:p.w, height:p.h, rx:8}));
+
+    if(f.isEntrypointFile){
+      g.appendChild(sEl("rect", {x:1, y:1, width:p.w - 2, height:3.5, rx:2, class:"m-accent-bar" + (role.kind === "api" ? " api" : "")}));
+    }
+
+    const kindCls = "m-kind" + (role.kind === "api" ? " api" : (f.isEntrypointFile ? " ep" : ""));
+    const kt = sEl("text", {x:14, y:20, class:kindCls});
+    kt.textContent = role.label;
+    g.appendChild(kt);
+
+    if(!f.isEntrypointFile && f.execOrder){
+      const ordStr = "#" + f.execOrder;
+      if(tint) g.appendChild(sEl("circle", {cx:p.w - 14 - ordStr.length * 7.2 - 7, cy:16.5, r:3.5, class:"m-mod-dot"}));
+      const ot = sEl("text", {x:p.w - 14, y:20, "text-anchor":"end", class:"m-ord"});
+      ot.textContent = ordStr;
+      g.appendChild(ot);
+    }
+
+    const fname = f.path.split("/").pop() || f.path;
+    const tt = sEl("text", {x:14, y:40, class:"m-title"});
+    tt.textContent = clipSvg(fname, p.w - 28, '700 13.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
+    g.appendChild(tt);
+
+    const sub = f.docstring || (f.path !== fname ? f.path : "");
+    const st = sEl("text", {x:14, y:57, class:"m-sub"});
+    st.textContent = clipSvg(sub, p.w - 28, '11.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
+    g.appendChild(st);
+
+    const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
+    let footTxt = `${cnt} function${cnt === 1 ? "" : "s"}`;
+    if(f.isEntrypointFile && !f.hasDefinitions && matchingFlows.length === 1){
+      const nSteps = matchingFlows[0].steps.length;
+      footTxt = `${nSteps} step${nSteps === 1 ? "" : "s"}`;
+    } else if(f.isEntrypointFile && matchingFlows.length > 1 && f.hasDefinitions){
+      footTxt = `${matchingFlows.length} flows · ${cnt} functions`;
+    }
+    const ft = sEl("text", {x:14, y:76, class:"m-foot"});
+    ft.textContent = footTxt;
+    g.appendChild(ft);
+
+    const isEpTarget = f.isEntrypointFile && matchingFlows.length > 0;
+    const cue = sEl("text", {x:p.w - 14, y:76, "text-anchor":"end", class:"m-open-cue"});
+    cue.textContent = isEpTarget ? "View steps →" : "View module →";
+    g.appendChild(cue);
+
+    const openTarget = () => {
+      const idx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
+      if(f.isEntrypointFile && idx >= 0){
+        navigate((allRoutesCapable && matchingFlows.length >= 2) ? {kind:"allRoutes", routeIdx:idx} : {kind:"flow", idx, stageIdx:0});
+      } else {
+        navigate({kind:"module", fileId:f.id});
+      }
+    };
+    g.addEventListener("pointerenter", () => setBoxHover(f.id));
+    g.addEventListener("pointerleave", () => setBoxHover(null));
+    g.addEventListener("click", () => { if(!wasDragged()) openTarget(); });
+    g.addEventListener("keydown", (ev) => { if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); openTarget(); } });
+    vp.appendChild(g);
+    boxEls.set(f.id, g);
+  });
+
+  ARTIFACTS.forEach((a) => {
+    const p = pos.get(a.id);
+    const g = sEl("g", {class:"m-box art-box", transform:`translate(${p.x},${p.y})`, tabindex:"0", role:"button"});
+    const tip = sEl("title"); tip.textContent = a.file; g.appendChild(tip);
+    g.appendChild(sEl("rect", {class:"box", width:p.w, height:p.h, rx:8}));
+    const kt = sEl("text", {x:12, y:19, class:"m-kind art"}); kt.textContent = "artifact"; g.appendChild(kt);
+    const cue = sEl("text", {x:p.w - 12, y:19, "text-anchor":"end", class:"m-open-cue"}); cue.textContent = "Inspect →"; g.appendChild(cue);
+    const st = sEl("text", {x:12, y:39, class:"m-title"});
+    st.textContent = clipSvg(a.file, p.w - 24, '700 12.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
+    g.appendChild(st);
+    g.addEventListener("pointerenter", () => setBoxHover(a.id));
+    g.addEventListener("pointerleave", () => setBoxHover(null));
+    g.addEventListener("click", () => { if(!wasDragged()) navigate({kind:"artifacts"}, "fn-acc-" + a.id); });
+    g.addEventListener("keydown", (ev) => { if(ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); navigate({kind:"artifacts"}, "fn-acc-" + a.id); } });
+    vp.appendChild(g);
+    boxEls.set(a.id, g);
+  });
+
+  svg.appendChild(vp);
+  return {w: mapW, h: mapH, vp, setDragChecker: (fn) => { wasDragged = fn; }};
+}
+
+function bindOverviewPanZoom(svg, wrap, dims, zIn, zOut, zFit){
+  let cam = {k:1, tx:0, ty:0};
+  let dragMoved = false;
+  let captured = false;
+  let panStart = null;
+  let panFrom = null;
+  dims.setDragChecker(() => dragMoved);
+
+  function apply(){
+    dims.vp.setAttribute("transform", `translate(${cam.tx} ${cam.ty}) scale(${cam.k})`);
+  }
+  function fit(){
+    const r = wrap.getBoundingClientRect();
+    if(!r.width || !r.height) return;
+    const topOffset = 68;
+    const botOffset = 46;
+    const availH = Math.max(120, r.height - topOffset - botOffset);
+    cam.k = Math.max(0.25, Math.min(1.1, Math.min(r.width / dims.w, availH / dims.h) * 0.9));
+    cam.tx = (r.width - dims.w * cam.k) / 2;
+    cam.ty = topOffset + (availH - dims.h * cam.k) / 2;
+    apply();
+  }
+  function zoomAt(px, py, factor){
+    const r = wrap.getBoundingClientRect();
+    const cx = (px - r.left - cam.tx) / cam.k;
+    const cy = (py - r.top - cam.ty) / cam.k;
+    cam.k = Math.max(0.25, Math.min(3.0, cam.k * factor));
+    cam.tx = px - r.left - cx * cam.k;
+    cam.ty = py - r.top - cy * cam.k;
+    apply();
+  }
+  function zoomCenter(factor){
+    const r = wrap.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, factor);
+  }
+
+  svg.addEventListener("pointerdown", (ev) => {
+    if(ev.button !== 0) return;
+    panStart = {x:ev.clientX, y:ev.clientY, id:ev.pointerId};
+    panFrom = {x:ev.clientX, y:ev.clientY};
+    dragMoved = false;
+    captured = false;
+  });
+  svg.addEventListener("pointermove", (ev) => {
+    if(!panFrom || !panStart) return;
+    if(ev.buttons === 0){ endPan(); return; }
+    if(!dragMoved && Math.hypot(ev.clientX - panStart.x, ev.clientY - panStart.y) > 4){
+      dragMoved = true;
+      captured = true;
+      try{ svg.setPointerCapture(panStart.id); }catch(_){}
+      svg.classList.add("grabbing");
+    }
+    if(dragMoved){
+      cam.tx += ev.clientX - panFrom.x;
+      cam.ty += ev.clientY - panFrom.y;
+      panFrom = {x:ev.clientX, y:ev.clientY};
+      apply();
+    }
+  });
+  const endPan = () => {
+    if(captured && panStart){
+      try{
+        if(svg.hasPointerCapture(panStart.id)) svg.releasePointerCapture(panStart.id);
+      }catch(_){}
+    }
+    panStart = null;
+    panFrom = null;
+    captured = false;
+    svg.classList.remove("grabbing");
+    setTimeout(() => { dragMoved = false; }, 0);
+  };
+  svg.addEventListener("pointerup", endPan);
+  svg.addEventListener("pointercancel", endPan);
+  svg.addEventListener("dblclick", fit);
+  svg.addEventListener("wheel", (ev) => { ev.preventDefault(); zoomAt(ev.clientX, ev.clientY, ev.deltaY < 0 ? 1.14 : 0.88); }, {passive:false});
+
+  zIn.addEventListener("click", () => zoomCenter(1.25));
+  zOut.addEventListener("click", () => zoomCenter(0.8));
+  zFit.addEventListener("click", fit);
+  fitOverview = fit;
+  zoomOverview = zoomCenter;
+  requestAnimationFrame(fit);
+}
+
+/* ==========================================================================
+   4. View 2 — Entrypoints (decluttered stages + consecutive call merging)
+   ========================================================================== */
+function collectStageSteps(stage, stepMap){
+  return (stage.stepIds || [])
+    .map((sid) => stepMap.get(sid))
+    .filter(Boolean)
+    .sort((a, b) => a.num - b.num);
+}
+
+function groupConsecutiveSteps(steps){
+  const groups = [];
+  steps.forEach((st) => {
+    const key = (st.targetNodeId ? "node:" + st.targetNodeId : "callee:" + st.calleeName) + "|" + (st.parallel ? "1" : "0");
+    const last = groups[groups.length - 1];
+    if(last && last.key === key){
+      last.steps.push(st);
+    } else {
+      groups.push({key, targetNodeId:st.targetNodeId, calleeName:st.calleeName, parallel:st.parallel, parallelKind:st.parallelKind, steps:[st]});
+    }
+  });
+  return groups;
+}
+
+function splitGroupDeps(steps){
+  const keyOf = (d) => `${d.stepId}|${(d.vars || []).join(",")}`;
+  const counts = new Map();
+  const sample = new Map();
+  steps.forEach((st) => {
+    const seen = new Set();
+    (st.directDeps || []).forEach((d) => {
+      const k = keyOf(d);
+      if(seen.has(k)) return;
+      seen.add(k);
+      counts.set(k, (counts.get(k) || 0) + 1);
+      sample.set(k, d);
+    });
+  });
+  const sharedKeys = new Set();
+  counts.forEach((cnt, k) => { if(cnt === steps.length) sharedKeys.add(k); });
+  const sharedDeps = [];
+  sharedKeys.forEach((k) => sharedDeps.push(sample.get(k)));
+  sharedDeps.sort((a, b) => a.stepNum - b.stepNum);
+  return {sharedKeys, sharedDeps, keyOf};
+}
+
+function appendAssignBadges(parent, step){
+  const assignCls = step.assignedInContainer ? "badge neutral" : "badge assign";
+  const assignPfx = step.assignedInContainer ? "in " : "→ ";
+  (step.assignedVars || []).forEach((v) => parent.appendChild(h("span", assignCls, assignPfx + v)));
+}
+
+function makeDepLink(dep, flow){
+  const varsTxt = (dep.vars || []).length ? ` (${dep.vars.join(", ")})` : "";
+  const b = h("button", "dep-link", `uses #${dep.stepNum}${varsTxt}`);
+  b.addEventListener("click", () => {
+    if(flow && view.kind === "flow" && view.stageIdx !== "all" && flowHasMultiStages(flow)){
+      const targetStage = findStageIdxForStep(flow, dep.stepId);
+      if(targetStage >= 0 && targetStage !== (view.stageIdx || 0)){
+        navigate({kind:"flow", idx:view.idx, stageIdx:targetStage}, "step-anchor-" + dep.stepId);
+        return;
+      }
+    }
+    flashEl(document.getElementById("step-anchor-" + dep.stepId));
+  });
+  return b;
+}
+
+function appendArtifactsAndDeps(parent, reads, writes, deps, flow){
+  (reads || []).forEach((r) => parent.appendChild(h("span", "badge art", "reads " + r)));
+  (writes || []).forEach((w) => parent.appendChild(h("span", "badge art", "writes " + w)));
+  (deps || []).forEach((d) => parent.appendChild(makeDepLink(d, flow)));
+}
+
+function makeStepTopRow(numLabel, first, target, badgeTxt, lineLabel){
+  const top = h("div", "step-top");
+  const main = h("div", "step-main");
+  main.appendChild(h("span", "step-num", numLabel));
+  if(target){
+    const fnBtn = h("button", "fn-link", first.calleeName);
+    fnBtn.title = "Inspect in Modules";
+    fnBtn.addEventListener("click", () => jumpToNode(target.id));
+    main.appendChild(fnBtn);
+  } else {
+    main.appendChild(h("strong", "", first.calleeName));
+  }
+  if(badgeTxt) main.appendChild(h("span", "badge neutral", badgeTxt));
+  top.appendChild(main);
+
+  const right = h("div", "step-right");
+  if(first.parallel) right.appendChild(h("span", "badge par", "⚡ " + (first.parallelKind || "parallel")));
+  if(target && target.fileId) right.appendChild(makeFilePill(target.fileId, () => jumpToNode(target.id)));
+  if(lineLabel) right.appendChild(h("span", "line-num", lineLabel));
+  top.appendChild(right);
+  return top;
+}
+
+function makeStepGroupRow(group, flow){
+  const first = group.steps[0];
+  const target = group.targetNodeId ? nodeById.get(group.targetNodeId) : null;
+  const row = h("div", "step-row");
+
+  if(group.steps.length === 1){
+    row.id = "step-anchor-" + first.id;
+    row.appendChild(makeStepTopRow("#" + first.num, first, target, "", `L${first.line}`));
+    if(target && target.docstring) row.appendChild(h("div", "step-doc", target.docstring));
+
+    if(first.args || (first.assignedVars && first.assignedVars.length)){
+      const codeLine = h("div", "step-code-line");
+      if(first.args) codeLine.appendChild(h("span", "step-args", first.args));
+      appendAssignBadges(codeLine, first);
+      row.appendChild(codeLine);
+    }
+
+    const hasMeta = (first.reads && first.reads.length) || (first.writes && first.writes.length) || (first.directDeps && first.directDeps.length);
+    if(hasMeta){
+      const meta = h("div", "step-meta");
+      appendArtifactsAndDeps(meta, first.reads, first.writes, first.directDeps, flow);
+      row.appendChild(meta);
+    }
+    return row;
+  }
+
+  const last = group.steps[group.steps.length - 1];
+  row.appendChild(makeStepTopRow(`#${first.num}–${last.num}`, first, target, `×${group.steps.length}`, ""));
+  if(target && target.docstring) row.appendChild(h("div", "step-doc", target.docstring));
+
+  const {sharedKeys, sharedDeps, keyOf} = splitGroupDeps(group.steps);
+  const sub = h("div", "step-calls");
+  group.steps.forEach((st) => {
+    const item = h("div", "step-call-item");
+    item.id = "step-anchor-" + st.id;
+    const left = h("div", "step-call-left");
+    left.appendChild(h("span", "step-num", "#" + st.num));
+    const callTxt = st.calleeName !== first.calleeName ? (st.calleeName + (st.args || "")) : (st.args || "()");
+    left.appendChild(h("span", "step-args", callTxt));
+    appendAssignBadges(left, st);
+    item.appendChild(left);
+
+    const uniqueDeps = (st.directDeps || []).filter((d) => !sharedKeys.has(keyOf(d)));
+    const cr = h("div", "step-call-right");
+    appendArtifactsAndDeps(cr, st.reads, st.writes, uniqueDeps, flow);
+    cr.appendChild(h("span", "line-num", `L${st.line}`));
+    item.appendChild(cr);
+    sub.appendChild(item);
+  });
+  row.appendChild(sub);
+
+  if(sharedDeps.length){
+    const meta = h("div", "step-meta");
+    appendArtifactsAndDeps(meta, [], [], sharedDeps, flow);
+    row.appendChild(meta);
+  }
+  return row;
+}
+
+function renderStepListInto(container, steps, flow){
+  const list = h("div", "step-list");
+  groupConsecutiveSteps(steps).forEach((grp) => list.appendChild(makeStepGroupRow(grp, flow)));
+  container.appendChild(list);
+}
+
+function renderStageSections(stages, stepMap, flow){
+  if(!stages.length){
+    paneEl.appendChild(h("p", "empty", "No project function calls or literal I/O detected inside this entrypoint."));
+    return;
+  }
+  stages.forEach((st) => {
+    const stageSteps = collectStageSteps(st, stepMap);
+    if(st.title){
+      const d = h("div", "stage-divider");
+      d.appendChild(h("h3", "stage-divider-title", st.title));
+      d.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
+      paneEl.appendChild(d);
+    }
+    renderStepListInto(paneEl, stageSteps, flow);
+  });
+}
+
+function renderFlowPage(flowIdx){
+  const flow = STEP_FLOWS[flowIdx] || STEP_FLOWS[0];
+  if(!flow) return;
+  const stepMap = new Map((flow.steps || []).map((s) => [s.id, s]));
+  const stages = flow.stages || [];
+  const multi = flowHasMultiStages(flow);
+
+  if(multi && view.stageIdx !== "all"){
+    const sIdx = Math.max(0, Math.min(stages.length - 1, view.stageIdx || 0));
+    const stage = stages[sIdx];
+    const stageSteps = collectStageSteps(stage, stepMap);
+
+    const head = h("div", "page-head");
+    head.appendChild(h("div", "head-eyebrow", `${flow.displayTitle || flow.name} · Stage ${sIdx + 1} of ${stages.length} · ${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
+    const top = h("div", "head-row");
+    const left = h("div", "head-left");
+    left.appendChild(h("h2", "page-title", stage.title || `Stage ${sIdx + 1}`));
+    top.appendChild(left);
+
+    const actions = h("div", "head-actions");
+    const prevBtn = h("button", "btn sm", "← Prev");
+    prevBtn.disabled = sIdx <= 0;
+    prevBtn.addEventListener("click", () => navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx - 1}));
+    const nextBtn = h("button", "btn sm", "Next →");
+    nextBtn.disabled = sIdx >= stages.length - 1;
+    nextBtn.addEventListener("click", () => navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx + 1}));
+    actions.appendChild(prevBtn);
+    actions.appendChild(nextBtn);
+    top.appendChild(actions);
+    head.appendChild(top);
+    if(sIdx === 0 && flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+    if(sIdx === 0 && flow.params && flow.params.length){
+      const m = h("div", "head-meta");
+      m.appendChild(makeParamTable(flow.params));
+      head.appendChild(m);
+    }
+    paneEl.appendChild(head);
+
+    renderStepListInto(paneEl, stageSteps, flow);
+
+    const pager = h("div", "stage-pager");
+    const pFoot = h("button", "btn sm", sIdx > 0 ? `← ${stages[sIdx - 1].title || "Prev Stage"}` : "← First Stage");
+    pFoot.disabled = sIdx <= 0;
+    pFoot.addEventListener("click", () => navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx - 1}));
+    const nFoot = h("button", "btn sm", sIdx < stages.length - 1 ? `${stages[sIdx + 1].title || "Next Stage"} →` : "End of Flow");
+    nFoot.disabled = sIdx >= stages.length - 1;
+    nFoot.addEventListener("click", () => navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx + 1}));
+    pager.appendChild(pFoot);
+    pager.appendChild(nFoot);
+    paneEl.appendChild(pager);
+    return;
+  }
+
+  const head = h("div", "page-head");
+  const top = h("div", "head-row");
+  const left = h("div", "head-left");
+  left.appendChild(h("span", "badge " + (flow.kind === "notebook" ? "nb" : (flow.trigger === "api" ? "api" : "ep")), flow.trigger || flow.kind));
+  left.appendChild(h("h2", "page-title", flow.displayTitle || flow.name));
+  top.appendChild(left);
+  top.appendChild(h("span", "line-num", `${flow.file}:${flow.line}`));
+  head.appendChild(top);
+  if(flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+  if(flow.params && flow.params.length){
+    const m = h("div", "head-meta");
+    m.appendChild(makeParamTable(flow.params));
+    head.appendChild(m);
+  }
+  paneEl.appendChild(head);
+
+  renderStageSections(stages, stepMap, flow);
+}
+
+function renderAllRoutesPage(){
+  if(!STEP_FLOWS.length) return;
+  const rIdx = Math.max(0, Math.min(STEP_FLOWS.length - 1, view.routeIdx || 0));
+  const f = STEP_FLOWS[rIdx];
+  const stepMap = new Map((f.steps || []).map((s) => [s.id, s]));
+
+  const head = h("div", "page-head");
+  head.appendChild(h("div", "head-eyebrow", `Routes & Commands · ${rIdx + 1} of ${STEP_FLOWS.length}`));
+  const top = h("div", "head-row");
+  const left = h("div", "head-left");
+  left.appendChild(h("span", "badge " + (f.trigger === "api" ? "api" : "ep"), f.trigger || f.kind));
+  left.appendChild(h("h2", "page-title", f.displayTitle || f.name));
+  top.appendChild(left);
+
+  const actions = h("div", "head-actions");
+  actions.appendChild(h("span", "line-num", `${f.file}:${f.line}`));
+  const openBtn = h("button", "btn sm", "Open Dedicated Flow →");
+  openBtn.addEventListener("click", () => navigate({kind:"flow", idx:rIdx, stageIdx:0}));
+  actions.appendChild(openBtn);
+  top.appendChild(actions);
+  head.appendChild(top);
+  if(f.docstring) head.appendChild(h("p", "page-doc", f.docstring));
+  if(f.signature){
+    const m = h("div", "head-meta");
+    m.appendChild(makeSigEl(f.signature));
+    if(f.params && f.params.length) m.appendChild(makeParamTable(f.params));
+    head.appendChild(m);
+  }
+  paneEl.appendChild(head);
+
+  renderStageSections(f.stages || [], stepMap, f);
+}
+
+/* ==========================================================================
+   5. View 3 — Modules (clean 2-column collapsible function rows)
+   ========================================================================== */
+function makeFnAcc(n, startOpen){
+  const det = h("details", "fn-acc");
+  det.id = "fn-acc-" + n.id;
+  det.open = startOpen;
+
+  const sum = h("summary", "fn-sum");
+  const left = h("div", "fn-sum-left");
+  const sigRow = h("div", "fn-sig-row");
+  sigRow.appendChild(h("span", "fn-caret", "▸"));
+  sigRow.appendChild(makeSigEl(n.signature));
+  left.appendChild(sigRow);
+  if(n.docstring) left.appendChild(h("div", "fn-short-doc", n.docstring));
+  sum.appendChild(left);
+
+  const inc = incCalls.get(n.id) || [];
+  const out = outCalls.get(n.id) || [];
+  const right = h("div", "fn-sum-right");
+  if(n.trigger === "api") right.appendChild(h("span", "badge api", n.routeLabel || "api"));
+  else if(n.trigger === "cli") right.appendChild(h("span", "badge ep", n.routeLabel || "cli"));
+  else if(n.trigger === "lifecycle") right.appendChild(h("span", "badge ep", n.routeLabel || "lifecycle"));
+  if(n.isAsync) right.appendChild(h("span", "badge ep", "async"));
+  if(n.isParallel) right.appendChild(h("span", "badge par", "⚡ parallel"));
+  if(n.isUnused) right.appendChild(h("span", "badge unused", "unused"));
+  const inLbl = n.kind === "artifact" ? (inc.length === 1 ? "writer" : "writers") : (inc.length === 1 ? "caller" : "callers");
+  const outLbl = n.kind === "artifact" ? (out.length === 1 ? "reader" : "readers") : (out.length === 1 ? "call" : "calls");
+  if(inc.length) right.appendChild(h("span", "nav-cnt", `${inc.length} ${inLbl}`));
+  if(out.length) right.appendChild(h("span", "nav-cnt", `${out.length} ${outLbl}`));
+  if(n.line) right.appendChild(h("span", "line-num", "L" + n.line));
+  sum.appendChild(right);
+  det.appendChild(sum);
+
+  const body = h("div", "fn-body");
+  if(n.params && n.params.length) body.appendChild(makeParamTable(n.params));
+  if(n.hasStepFlow && flowByEpId.has(n.id)){
+    const go = h("button", "btn sm", "Open in Entrypoints →");
+    go.style.alignSelf = "flex-start";
+    go.addEventListener("click", () => navigate({kind:"flow", idx:flowByEpId.get(n.id), stageIdx:0}));
+    body.appendChild(go);
+  }
+  if(inc.length){
+    const row = h("div", "rel-row");
+    row.appendChild(h("span", "rel-lbl", n.kind === "artifact" ? "Written by" : "Called by"));
+    const chips = h("div", "rel-chips");
+    inc.forEach((e) => {
+      const src = nodeById.get(e.f); if(!src) return;
+      const c0 = (e.calls || [])[0] || {};
+      const extra = (e.calls || []).length > 1 ? ` ×${e.calls.length}` : "";
+      const b = h("button", "jump-chip", `${src.name}${c0.args ? " " + c0.args : ""}${extra}`);
+      b.title = `${src.file}:${c0.line || src.line}`;
+      b.addEventListener("click", () => jumpToNode(src.id));
+      chips.appendChild(b);
+    });
+    row.appendChild(chips);
+    body.appendChild(row);
+  }
+  if(out.length){
+    const row = h("div", "rel-row");
+    row.appendChild(h("span", "rel-lbl", n.kind === "artifact" ? "Read by" : "Calls"));
+    const chips = h("div", "rel-chips");
+    out.forEach((e) => {
+      const dst = nodeById.get(e.t); if(!dst) return;
+      const c0 = (e.calls || [])[0] || {};
+      const extra = (e.calls || []).length > 1 ? ` ×${e.calls.length}` : "";
+      const par = e.parallel ? "⚡ " : "";
+      const b = h("button", "jump-chip", `${par}${dst.name}${c0.args && e.kind === "call" ? " " + c0.args : ""}${extra}`);
+      b.title = `${dst.file}:${dst.line || 0}${c0.line ? ` (called at L${c0.line})` : ""}`;
+      b.addEventListener("click", () => jumpToNode(dst.id));
+      chips.appendChild(b);
+    });
+    row.appendChild(chips);
+    body.appendChild(row);
+  }
+  if(!n.params.length && !inc.length && !out.length && !n.hasStepFlow){
+    body.appendChild(h("p", "empty", "No parameters or static call edges recorded."));
+  }
+  det.appendChild(body);
+  return det;
+}
+
+function renderModulePage(fileId){
+  const f = fileById.get(fileId) || moduleFiles[0] || FILES[0];
+  if(!f) return;
+  const syms = defsByFile.get(f.id) || [];
+  const pub = syms.filter((n) => !n.isPrivate);
+  const priv = syms.filter((n) => n.isPrivate);
+  const tint = moduleTintClass.get(f.id) || "";
+
+  const head = h("div", "page-head");
+  const top = h("div", "head-row");
+  const left = h("div", "head-left");
+  if(tint) left.appendChild(h("span", "mod-dot lg " + tint));
+  left.appendChild(h("h2", "page-title", f.path));
+  const role = fileRole(f);
+  left.appendChild(h("span", "badge " + (role.kind === "notebook" ? "nb" : (role.kind === "api" ? "api" : "ep")), role.label));
+  if(!f.isEntrypointFile && f.execOrder) left.appendChild(h("span", "badge neutral", "#" + f.execOrder + " in flow"));
+  top.appendChild(left);
+
+  const actions = h("div", "head-actions");
+  const expBtn = h("button", "btn sm", "Expand All");
+  const colBtn = h("button", "btn sm", "Collapse All");
+  actions.appendChild(expBtn); actions.appendChild(colBtn);
+  top.appendChild(actions);
+  head.appendChild(top);
+  if(f.docstring) head.appendChild(h("p", "page-doc", f.docstring));
+
+  const deps = (FILE_VIEW.edges || []).filter((e) => e.source === f.id).map((e) => e.target);
+  const callers = (FILE_VIEW.edges || []).filter((e) => e.target === f.id).map((e) => e.source);
+  if(deps.length || callers.length){
+    const rel = h("div", "head-meta");
+    if(deps.length){
+      const r = h("div", "rel-row"); r.appendChild(h("span", "rel-lbl", "Uses"));
+      const cs = h("div", "rel-chips");
+      deps.forEach((fid) => {
+        const tf = fileById.get(fid);
+        if(tf && tf.hasDefinitions) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+        else if(tf) cs.appendChild(h("span", "step-args", tf.path));
+      });
+      if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
+    }
+    if(callers.length){
+      const r = h("div", "rel-row"); r.appendChild(h("span", "rel-lbl", "Used by"));
+      const cs = h("div", "rel-chips");
+      callers.forEach((fid) => {
+        const sf = fileById.get(fid);
+        const idx = sf ? STEP_FLOWS.findIndex((flow) => flow.file === sf.path) : -1;
+        if(sf && (sf.hasDefinitions || idx >= 0)) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
+      });
+      if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
+    }
+    if(rel.childNodes.length) head.appendChild(rel);
+  }
+  paneEl.appendChild(head);
+
+  const allAccs = [];
+  if(pub.length){
+    const box = h("div", "fn-list");
+    pub.forEach((n) => { const a = makeFnAcc(n, pub.length <= 2); box.appendChild(a); allAccs.push(a); });
+    paneEl.appendChild(box);
+  }
+  if(priv.length){
+    paneEl.appendChild(h("div", "sec-heading", `Private Helpers (${priv.length})`));
+    const pbox = h("div", "fn-list");
+    priv.forEach((n) => { const a = makeFnAcc(n, false); pbox.appendChild(a); allAccs.push(a); });
+    paneEl.appendChild(pbox);
+  }
+  if(!syms.length){
+    paneEl.appendChild(h("p", "empty", f.parseError ? "Parse error: " + f.parseError : "No functions defined in this file."));
+  }
+  if(!allAccs.length){ expBtn.classList.add("hidden"); colBtn.classList.add("hidden"); }
+  expBtn.addEventListener("click", () => allAccs.forEach((d) => { d.open = true; }));
+  colBtn.addEventListener("click", () => allAccs.forEach((d) => { d.open = false; }));
+}
+
+/* ==========================================================================
+   6. Dependencies & Config, Artifacts, Diagnostics & Live Search Results
+   ========================================================================== */
+function openFileTarget(fid){
+  const f = fileById.get(fid);
+  if(!f) return;
+  const idx = STEP_FLOWS.findIndex((sf) => sf.file === f.path);
+  if(!f.hasDefinitions && f.isEntrypointFile && idx >= 0){
+    navigate({kind:"flow", idx, stageIdx:0});
+  } else {
+    navigate({kind:"module", fileId:f.id});
+  }
+}
+
+function makeSimpleTable(headers){
+  const tbl = h("table", "env-tbl");
+  const hr = h("tr");
+  headers.forEach((t) => hr.appendChild(h("th", "", t)));
+  const th = h("thead"); th.appendChild(hr); tbl.appendChild(th);
+  const tb = h("tbody");
+  tbl.appendChild(tb);
+  return {tbl, tb};
+}
+
+function renderEnvPage(){
+  const declared = PROJECT_ENV.declared || [];
+  const imported = PROJECT_ENV.imported || [];
+  const configs = PROJECT_ENV.configs || [];
+  const head = h("div", "page-head");
+  head.appendChild(h("h2", "page-title", "Dependencies & Config"));
+  const summary = [];
+  if(PROJECT_ENV.pythonRequires) summary.push(`Python ${PROJECT_ENV.pythonRequires}`);
+  if(declared.length) summary.push(`${declared.length} declared package${declared.length === 1 ? "" : "s"}`);
+  if(imported.length) summary.push(`${imported.length} imported third-party`);
+  if(configs.length) summary.push(`${configs.length} config file${configs.length === 1 ? "" : "s"}`);
+  head.appendChild(h("p", "page-doc", summary.length ? summary.join(" · ") : "Project packages and configuration structure."));
+  paneEl.appendChild(head);
+
+  if(imported.length){
+    paneEl.appendChild(h("div", "sec-heading", `Imported Third-Party Packages (${imported.length})`));
+    const {tbl, tb} = makeSimpleTable(["Package", "Used in"]);
+    imported.forEach((pkg) => {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", pkg.name));
+      const tdFiles = h("td", "");
+      const chips = h("div", "rel-chips");
+      (pkg.fileIds || []).forEach((fid) => chips.appendChild(makeFilePill(fid, () => openFileTarget(fid))));
+      tdFiles.appendChild(chips);
+      tr.appendChild(tdFiles);
+      tb.appendChild(tr);
+    });
+    paneEl.appendChild(tbl);
+  }
+
+  if(declared.length){
+    paneEl.appendChild(h("div", "sec-heading", `Declared Packages (${declared.length})`));
+    const {tbl, tb} = makeSimpleTable(["Package", "Version", "Group", "Source"]);
+    declared.forEach((dep) => {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", dep.name));
+      tr.appendChild(h("td", "env-spec", dep.spec || "—"));
+      const tdGrp = h("td", "");
+      tdGrp.appendChild(h("span", "badge neutral", dep.group || "dependencies"));
+      tr.appendChild(tdGrp);
+      tr.appendChild(h("td", "env-spec", dep.source || "—"));
+      tb.appendChild(tr);
+    });
+    paneEl.appendChild(tbl);
+  }
+
+  if(configs.length){
+    paneEl.appendChild(h("div", "sec-heading", `Configuration Files (${configs.length})`));
+    const {tbl, tb} = makeSimpleTable(["File", "Role", "Sections / Keys"]);
+    configs.forEach((cfg) => {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", cfg.path));
+      const tdRole = h("td", "");
+      tdRole.appendChild(h("span", "badge neutral", cfg.role || "config"));
+      tr.appendChild(tdRole);
+      const tdKeys = h("td", "");
+      if(cfg.keys && cfg.keys.length){
+        const chips = h("div", "rel-chips");
+        cfg.keys.forEach((k) => chips.appendChild(h("span", "key-chip", k)));
+        tdKeys.appendChild(chips);
+      } else {
+        tdKeys.appendChild(h("span", "env-spec", "—"));
+      }
+      tr.appendChild(tdKeys);
+      tb.appendChild(tr);
+    });
+    paneEl.appendChild(tbl);
+  }
+
+  if(!imported.length && !declared.length && !configs.length){
+    paneEl.appendChild(h("p", "empty", "No package manifests, third-party imports, or config files found."));
+  }
+}
+
+function renderArtifactsPage(){
+  const head = h("div", "page-head");
+  head.appendChild(h("h2", "page-title", `Data & Model Artifacts (${ARTIFACTS.length})`));
+  head.appendChild(h("p", "page-doc", "Literal file paths read or written statically across the project."));
+  paneEl.appendChild(head);
+  const list = h("div", "fn-list");
+  ARTIFACTS.forEach((a) => list.appendChild(makeFnAcc(a, true)));
+  paneEl.appendChild(list);
+}
+
+function renderDiagPage(){
+  const head = h("div", "page-head");
+  head.appendChild(h("h2", "page-title", "Static Analysis Diagnostics"));
+  head.appendChild(h("p", "page-doc", "Dynamic calls, syntax errors, and cycles reported transparently without guessing edges."));
+  paneEl.appendChild(head);
+  PARSE_ERRORS.forEach((pe) => paneEl.appendChild(h("div", "diag-row", `Parse error in ${pe.file}: ${pe.error}`)));
+  if((DERIVED.cyclic || []).length){
+    const row = h("div", "diag-row");
+    row.append("Call cycle involving: ");
+    const chips = h("div", "rel-chips");
+    chips.style.marginTop = "6px";
+    DERIVED.cyclic.forEach((nid) => {
+      const node = nodeById.get(nid);
+      const b = h("button", "jump-chip", node ? `${node.name} (${node.file}:${node.line})` : nid);
+      if(node) b.addEventListener("click", () => jumpToNode(node.id));
+      chips.appendChild(b);
+    });
+    row.appendChild(chips);
+    paneEl.appendChild(row);
+  }
+  UNRESOLVED.forEach((u) => {
+    const row = h("div", "diag-row");
+    const b = h("button", "jump-chip", `${u.caller} (${u.file}:${u.line})`);
+    b.addEventListener("click", () => jumpToNode(u.callerId));
+    row.appendChild(b);
+    row.append(` — ${u.expr}${u.args || ""} (${u.reason})`);
+    paneEl.appendChild(row);
+  });
+}
+
+function clearSearch(blurInput){
+  searchInput.value = "";
+  searchTerm = "";
+  if(blurInput) searchInput.blur();
+  renderSidebar();
+  renderSubnav();
+  renderMain();
+}
+
+function renderSearchPage(){
+  const q = searchTerm;
+  const modHits = moduleFiles.filter((f) => (f.path + " " + f.docstring).toLowerCase().includes(q));
+  const fnHits = NODES.filter((n) => [n.name, n.signature, n.docstring, n.file, n.routeLabel,
+    ...(n.params || []).map((p) => p.name + " " + p.annotation)].join(" ").toLowerCase().includes(q));
+  const stepHits = [];
+  STEP_FLOWS.forEach((f, fIdx) => {
+    (f.steps || []).forEach((s) => {
+      if([s.label, s.calleeName, s.args, s.section, ...(s.assignedVars || [])].join(" ").toLowerCase().includes(q)){
+        stepHits.push({flow:f, flowIdx:fIdx, step:s});
+      }
+    });
+  });
+  const envHits = [];
+  (PROJECT_ENV.imported || []).forEach((pkg) => {
+    if(pkg.name.toLowerCase().includes(q)){
+      envHits.push({title:pkg.name, meta:`imported in ${(pkg.fileIds || []).length} file(s)`});
+    }
+  });
+  (PROJECT_ENV.declared || []).forEach((dep) => {
+    if([dep.name, dep.spec, dep.group, dep.source].join(" ").toLowerCase().includes(q)){
+      envHits.push({title:`${dep.name} ${dep.spec || ""}`.trim(), meta:`declared (${dep.group}) in ${dep.source}`});
+    }
+  });
+  (PROJECT_ENV.configs || []).forEach((cfg) => {
+    if([cfg.path, cfg.role, ...(cfg.keys || [])].join(" ").toLowerCase().includes(q)){
+      envHits.push({title:cfg.path, meta:`${cfg.role}${(cfg.keys || []).length ? " · " + cfg.keys.slice(0, 4).join(", ") : ""}`});
+    }
+  });
+
+  const head = h("div", "page-head");
+  const top = h("div", "head-row");
+  top.appendChild(h("h2", "page-title", `Search: "${searchInput.value.trim()}"`));
+  const clr = h("button", "btn sm", "Clear (Esc)");
+  clr.addEventListener("click", () => clearSearch(false));
+  top.appendChild(clr);
+  head.appendChild(top);
+  const sumParts = [`${modHits.length} modules`, `${fnHits.length} functions`, `${stepHits.length} steps`];
+  if(envHits.length) sumParts.push(`${envHits.length} packages & configs`);
+  head.appendChild(h("p", "page-doc", sumParts.join(" · ")));
+  paneEl.appendChild(head);
+
+  if(fnHits.length){
+    paneEl.appendChild(h("div", "sec-heading", `Functions & Symbols (${fnHits.length})`));
+    fnHits.forEach((n) => {
+      const b = h("button", "flat-row");
+      const r = h("div", "step-top");
+      r.appendChild(makeSigEl(n.signature));
+      r.appendChild(h("span", "line-num", n.file + (n.line ? ":" + n.line : "")));
+      b.appendChild(r);
+      if(n.docstring) b.appendChild(h("div", "sb-sub", n.docstring));
+      b.addEventListener("click", () => jumpToNode(n.id));
+      paneEl.appendChild(b);
+    });
+  }
+  if(stepHits.length){
+    paneEl.appendChild(h("div", "sec-heading", `Execution Steps (${stepHits.length})`));
+    stepHits.forEach(({flow, flowIdx, step}) => {
+      const b = h("button", "flat-row");
+      const r = h("div", "step-top");
+      r.appendChild(h("strong", "", `#${step.num} ${step.label}`));
+      r.appendChild(h("span", "line-num", `${flow.displayTitle || flow.name} · line ${step.line}`));
+      b.appendChild(r);
+      b.addEventListener("click", () => {
+        const sIdx = findStageIdxForStep(flow, step.id);
+        navigate({kind:"flow", idx:flowIdx, stageIdx:sIdx >= 0 ? sIdx : 0}, "step-anchor-" + step.id);
+      });
+      paneEl.appendChild(b);
+    });
+  }
+  if(modHits.length){
+    paneEl.appendChild(h("div", "sec-heading", `Modules (${modHits.length})`));
+    const cs = h("div", "rel-chips");
+    modHits.forEach((f) => cs.appendChild(makeFilePill(f.id, () => navigate({kind:"module", fileId:f.id}))));
+    paneEl.appendChild(cs);
+  }
+  if(envHits.length){
+    paneEl.appendChild(h("div", "sec-heading", `Dependencies & Config (${envHits.length})`));
+    envHits.forEach((hit) => {
+      const b = h("button", "flat-row");
+      const r = h("div", "step-top");
+      r.appendChild(h("strong", "", hit.title));
+      r.appendChild(h("span", "line-num", hit.meta));
+      b.appendChild(r);
+      b.addEventListener("click", () => navigate({kind:"env"}));
+      paneEl.appendChild(b);
+    });
+  }
+  if(!modHits.length && !fnHits.length && !stepHits.length && !envHits.length){
+    paneEl.appendChild(h("p", "empty", "No matching modules, functions, steps, or dependencies found."));
+  }
+}
+
+function renderMain(){
+  clearEl(paneEl);
+  contentEl.classList.remove("overview-mode");
+  paneEl.className = "content-inner";
+  fitOverview = null;
+  zoomOverview = null;
+
+  if(searchTerm){ renderSearchPage(); return; }
+  if(view.kind === "overview") renderOverview();
+  else if(view.kind === "env") renderEnvPage();
+  else if(view.kind === "flow") renderFlowPage(view.idx);
+  else if(view.kind === "allRoutes") renderAllRoutesPage();
+  else if(view.kind === "module") renderModulePage(view.fileId);
+  else if(view.kind === "artifacts") renderArtifactsPage();
+  else if(view.kind === "diag") renderDiagPage();
+}
+
+function initHeader(){
+  const title = DATA.title || DATA.root || "Code Map";
+  document.getElementById("sb-title").textContent = title;
+  document.getElementById("mob-title").textContent = title;
+  document.title = "Code Map — " + title;
+  const parts = [`${META.files || FILES.length} files`, `${META.functions || 0} functions`];
+  if(STEP_FLOWS.length) parts.push(`${STEP_FLOWS.length} entry${STEP_FLOWS.length === 1 ? "point" : "points"}`);
+  document.getElementById("sb-sub").textContent = parts.join(" · ");
+  syncThemeBtn();
+}
+
+themeBtn.addEventListener("click", () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+  syncThemeBtn();
+});
+document.getElementById("btn-menu").addEventListener("click", (ev) => {
+  const open = sidebar.classList.toggle("open");
+  ev.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+});
+searchInput.addEventListener("input", () => {
+  searchTerm = searchInput.value.trim().toLowerCase();
+  renderSidebar();
+  renderSubnav();
+  renderMain();
+});
+searchInput.addEventListener("keydown", (ev) => {
+  if(ev.key === "Escape") clearSearch(true);
+});
+document.addEventListener("keydown", (ev) => {
+  if(ev.target === searchInput) return;
+  const k = ev.key.toLowerCase();
+  if(ev.key === "/"){ ev.preventDefault(); searchInput.focus(); }
+  else if(ev.key === "Escape" && searchTerm){ clearSearch(false); }
+  else if(k === "f" && fitOverview) fitOverview();
+  else if((ev.key === "+" || ev.key === "=") && zoomOverview) zoomOverview(1.25);
+  else if(ev.key === "-" && zoomOverview) zoomOverview(0.8);
+});
+window.addEventListener("resize", () => { if(fitOverview) fitOverview(); });
+
+initHeader();
+renderSidebar();
+renderSubnav();
+renderMain();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,813 @@
+"""Tests for code-graph generalization, AST resolution, step flows, and security."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import sys
+import textwrap
+
+import pytest
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import astparse  # noqa: E402
+import model  # noqa: E402
+import render  # noqa: E402
+
+
+def _write(base: pathlib.Path, rel: str, text: str) -> pathlib.Path:
+    target = base / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(textwrap.dedent(text).lstrip("\n"), encoding="utf-8")
+    return target
+
+
+@pytest.fixture()
+def sample_project(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Create a realistic DS/MLE repo with chained calls, parallel work, and tests."""
+    _write(
+        tmp_path,
+        "src/data.py",
+        """
+        \"\"\"Raw data loading and cleaning helpers.\"\"\"
+        from pathlib import Path
+        import pandas as pd
+
+        RAW_CSV = Path("data/raw/sales.csv")
+
+        class Helper:
+            def __repr__(self) -> str:
+                return "Helper()"
+
+        def load_data(path: str = "sales.csv"):
+            \"\"\"Load raw sales table.\"\"\"
+            return pd.read_csv(RAW_CSV)
+
+        def clean_data(df, drop_na: bool = True):
+            return df.dropna() if drop_na else df
+
+        def legacy_loader():
+            return []
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/features.py",
+        """
+        class FeatureScaler:
+            def _validate(self, df):
+                return len(df) > 0
+
+            def fit(self, df, scale: float = 1.0):
+                \"\"\"Fit scaler on training rows.\"\"\"
+                self._validate(df)
+                return self
+
+            def transform(self, df):
+                return df
+
+        def build_price_features(df):
+            scaler = FeatureScaler().fit(df, scale=2.0)
+            return scaler.transform(df)
+
+        def build_text_features(df):
+            return df
+
+        def merge_features(price_df, text_df):
+            return price_df
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/model.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        import joblib
+
+        MODEL_OUT = "models/model.joblib"
+
+        def score_fold(fold: int, weight: float = 1.0) -> float:
+            return fold * weight
+
+        def eval_fold(fold: int) -> float:
+            return float(fold)
+
+        def train_model(df, lr: float = 0.01):
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                fut = ex.submit(score_fold, 1, weight=lr)
+            scores = joblib.Parallel(n_jobs=2)(
+                joblib.delayed(eval_fold)(i) for i in range(2)
+            )
+            return {"fut": fut, "scores": scores}
+
+        def save_model(mdl):
+            joblib.dump(mdl, MODEL_OUT)
+
+        def hash_bundle(path: str) -> str:
+            return path
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/cli.py",
+        """
+        import asyncio
+        from src.data import load_data
+        from src import model as mdl_mod
+
+        async def fetch_a():
+            return 1
+
+        async def fetch_b():
+            return 2
+
+        @app.command()
+        async def run_batch(cb, unknown_obj):
+            a, b = await asyncio.gather(fetch_a(), fetch_b())
+            getattr(mdl_mod, "train_model")(a)
+            cb(b)
+            unknown_obj._validate()
+            return a + b
+
+        if __name__ == "__main__":
+            raw = load_data()
+            mdl_mod.train_model(raw, lr=0.1)
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/01-pipeline.py",
+        '''
+        # %% [markdown]
+        # # Pipeline Overview
+
+        # %%
+        from src.data import clean_data, load_data
+        from src.features import build_price_features, build_text_features, merge_features
+        from src.model import hash_bundle, save_model, train_model
+
+        DOC_NOTE = """
+        # %% [markdown]
+        # Fake Heading Inside Multiline String
+        """
+
+        # %% [markdown]
+        # ## Load & Clean
+
+        # %%
+        raw = load_data()
+        clean = clean_data(raw, drop_na=True)
+
+        # %% [markdown]
+        # ## Feature Engineering
+
+        # %%
+        price_df = build_price_features(clean)
+        text_df = build_text_features(clean)
+        merged = merge_features(price_df, text_df)
+
+        # %% [markdown]
+        # ## Train & Export
+
+        # %%
+        trained = train_model(merged, lr=0.05)
+        save_model(trained)
+        bundle = {"trained": trained, "sha": hash_bundle("models/model.joblib")}
+        ''',
+    )
+    _write(
+        tmp_path,
+        "tests/test_dummy.py",
+        """
+        from src.data import legacy_loader
+
+        def test_legacy():
+            assert legacy_loader() == []
+        """,
+    )
+    return tmp_path
+
+
+def test_build_chained_calls_parallel_and_artifacts(sample_project: pathlib.Path) -> None:
+    graph = model.build(root=str(sample_project))
+    payload = model.to_payload(graph, title="demo")
+
+    file_paths = [f["path"] for f in payload["files"]]
+    assert "tests/test_dummy.py" not in file_paths
+    assert set(file_paths) == {
+        "notebooks/py/01-pipeline.py",
+        "src/cli.py",
+        "src/data.py",
+        "src/features.py",
+        "src/model.py",
+    }
+    data_file = next(f for f in payload["files"] if f["path"] == "src/data.py")
+    assert data_file["docstring"] == "Raw data loading and cleaning helpers."
+
+    by_name = {n["name"]: n for n in payload["nodes"]}
+    assert by_name["01-pipeline.py"]["kind"] == "notebook"
+    assert by_name["cli.__main__"]["kind"] == "entrypoint"
+    assert by_name["run_batch"]["kind"] == "entrypoint"
+    assert by_name["run_batch"]["trigger"] == "cli"
+    assert by_name["load_data"]["kind"] == "function"
+    assert by_name["sales.csv"]["kind"] == "artifact"
+    assert by_name["model.joblib"]["kind"] == "artifact"
+    assert by_name["FeatureScaler._validate"]["isPrivate"] is True
+    assert by_name["FeatureScaler.fit"]["isPrivate"] is False
+
+    # Parameter extraction & docstring
+    assert by_name["load_data"]["docstring"] == "Load raw sales table."
+    assert by_name["train_model"]["params"] == [
+        {"name": "df", "kind": "positional", "annotation": "", "default": ""},
+        {"name": "lr", "kind": "positional", "annotation": "float", "default": "0.01"},
+    ]
+
+    # Call edges, chained calls, and notebook section
+    edges_by_names = {
+        (
+            next(n["name"] for n in payload["nodes"] if n["id"] == e["f"]),
+            next(n["name"] for n in payload["nodes"] if n["id"] == e["t"]),
+            e["kind"],
+        ): e
+        for e in payload["edges"]
+    }
+    train_edge = edges_by_names[("01-pipeline.py", "train_model", "call")]
+    assert train_edge["calls"][0]["args"] == "(merged, lr=0.05)"
+    assert train_edge["calls"][0]["section"] == "Train & Export"
+
+    # Chained constructor.fit() and subsequent method call both resolve cleanly
+    assert ("build_price_features", "FeatureScaler.fit", "call") in edges_by_names
+    assert ("build_price_features", "FeatureScaler.transform", "call") in edges_by_names
+    assert ("FeatureScaler.fit", "FeatureScaler._validate", "call") in edges_by_names
+
+    # All 3 parallel patterns
+    assert edges_by_names[("train_model", "score_fold", "call")]["parallel"] is True
+    assert (
+        "ThreadPoolExecutor.submit"
+        in edges_by_names[("train_model", "score_fold", "call")]["parallelKinds"]
+    )
+    assert edges_by_names[("train_model", "eval_fold", "call")]["parallel"] is True
+    assert (
+        "joblib.Parallel" in edges_by_names[("train_model", "eval_fold", "call")]["parallelKinds"]
+    )
+    assert edges_by_names[("run_batch", "fetch_a", "call")]["parallel"] is True
+    assert edges_by_names[("run_batch", "fetch_b", "call")]["parallel"] is True
+
+    # Literal artifacts read & write + file refs
+    assert ("sales.csv", "load_data", "read") in edges_by_names
+    assert ("save_model", "model.joblib", "write") in edges_by_names
+    assert by_name["sales.csv"]["readFiles"]
+    assert by_name["model.joblib"]["writeFiles"]
+
+    # Unused excludes dunders and resolved chained FeatureScaler.fit/transform
+    unused_names = {
+        next(n["name"] for n in payload["nodes"] if n["id"] == uid)
+        for uid in payload["derived"]["unused"]
+    }
+    assert "legacy_loader" in unused_names
+    assert "FeatureScaler.fit" not in unused_names
+    assert "FeatureScaler.transform" not in unused_names
+    assert "Helper.__repr__" not in unused_names
+
+    # High-signal unresolved flags (and NO false unresolved on scaler.transform or double getattr)
+    unres_reasons = {u["reason"] for u in payload["unresolved"]}
+    assert "dynamic getattr() dispatch" in unres_reasons
+    assert "call on returned callable" not in unres_reasons
+    assert "callback parameter 'cb'" in unres_reasons
+    assert "untyped receiver method '._validate()'" in unres_reasons
+    assert not any(".transform" in u["expr"] for u in payload["unresolved"])
+
+
+def test_stepflow_stages_labels_and_reduction(sample_project: pathlib.Path) -> None:
+    graph = model.build(root=str(sample_project))
+    flows = {f["name"]: f for f in graph.step_flows}
+
+    nb_flow = flows["01-pipeline.py"]
+    # Stages deduplicate steps via stepIds, and ancestry is omitted
+    assert "ancestry" not in graph.derived
+    assert "ancestry" not in graph.file_view
+    assert "ancestry" not in nb_flow
+    step_by_id = {s["id"]: s for s in nb_flow["steps"]}
+    assert [st["title"] for st in nb_flow["stages"]] == [
+        "Load & Clean",
+        "Feature Engineering",
+        "Train & Export",
+    ]
+    feat_stage = nb_flow["stages"][1]
+    assert "rows" not in feat_stage
+    assert feat_stage["stepCount"] == 3
+    assert [step_by_id[sid]["calleeName"] for sid in feat_stage["stepIds"]] == [
+        "build_price_features",
+        "build_text_features",
+        "merge_features",
+    ]
+
+    # Execution order & tiers match runtime flow: notebooks/cli tier 0, src/data < features < model
+    by_file = {f["path"]: f for f in graph.files}
+    assert by_file["notebooks/py/01-pipeline.py"]["tier"] == 0
+    assert by_file["src/cli.py"]["tier"] == 0
+    assert by_file["src/data.py"]["tier"] == 1
+    assert 0 < by_file["src/data.py"]["execOrder"] < by_file["src/features.py"]["execOrder"]
+    assert by_file["src/features.py"]["execOrder"] < by_file["src/model.py"]["execOrder"]
+    assert by_file["notebooks/py/01-pipeline.py"]["hasDefinitions"] is False
+    assert by_file["notebooks/py/01-pipeline.py"]["defCount"] == 0
+    assert by_file["src/data.py"]["hasDefinitions"] is True
+    assert by_file["src/data.py"]["defCount"] >= 4
+    assert by_file["src/cli.py"]["hasDefinitions"] is True
+
+    # Container assignment label & deps must not claim `bundle = hash_bundle(...)` or sibling dep
+    load_step = next(s for s in nb_flow["steps"] if s["calleeName"] == "load_data")
+    assert load_step["assignedInContainer"] is False
+    bundle_step = next(s for s in nb_flow["steps"] if s["calleeName"] == "hash_bundle")
+    assert bundle_step["label"].startswith("hash_bundle(")
+    assert "[in bundle]" in bundle_step["label"]
+    assert bundle_step["assignedInContainer"] is True
+    assert bundle_step["directDeps"] == []
+
+    # Transitive reduction drops direct S1 -> S5 shortcut when S1 -> S2 -> S3/S4 -> S5 exists
+    by_callee = {s["calleeName"]: s for s in nb_flow["steps"]}
+    edge_pairs = {(e["f"], e["t"]) for e in nb_flow["edges"]}
+    assert (by_callee["load_data"]["id"], by_callee["clean_data"]["id"]) in edge_pairs
+    assert (by_callee["load_data"]["id"], by_callee["merge_features"]["id"]) not in edge_pairs
+
+    # asyncio.gather emits two parallel steps inside run_batch
+    cli_flow = flows["run_batch"]
+    gather_steps = [s for s in cli_flow["steps"] if s["parallel"]]
+    assert {s["calleeName"] for s in gather_steps} == {"fetch_a", "fetch_b"}
+
+
+def test_multi_notebook_pipeline_generalization(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "src/common.py",
+        """
+        import pandas as pd
+
+        def load_raw(path: str):
+            return pd.read_csv(path)
+
+        def save_clean(df, out_path: str):
+            df.to_parquet(out_path)
+
+        def train_baseline(df):
+            return df
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/01-eda.py",
+        """
+        # %% [markdown]
+        # # EDA
+        # %%
+        from src.common import load_raw
+        df = load_raw("data/raw.csv")
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/02-prep.py",
+        """
+        # %% [markdown]
+        # # Prep
+        # %%
+        from src.common import load_raw, save_clean
+        df = load_raw("data/raw.csv")
+        save_clean(df, "data/clean.parquet")
+        """,
+    )
+    _write(
+        tmp_path,
+        "notebooks/py/03-modeling.py",
+        """
+        # %% [markdown]
+        # # Modeling
+        # %%
+        from src.common import load_raw, train_baseline
+        df = load_raw("data/clean.parquet")
+        mdl = train_baseline(df)
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    assert [f["name"] for f in graph.step_flows] == [
+        "01-eda.py",
+        "02-prep.py",
+        "03-modeling.py",
+    ]
+    load_raw_node = next(n for n in graph.nodes if n["name"] == "load_raw")
+    callers = {e["f"] for e in graph.edges if e["t"] == load_raw_node["id"]}
+    assert len(callers) == 3
+
+
+def test_pure_api_project_generalization(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "src/inference.py",
+        """
+        def load_features(item_id: int) -> dict:
+            return {"id": item_id}
+
+        def predict_score(feats: dict) -> float:
+            return 0.9
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/api.py",
+        """
+        \"\"\"Prediction FastAPI service.\"\"\"
+        from src.inference import load_features, predict_score
+
+        app = FastAPI()
+
+        @app.get("/health")
+        def health() -> dict:
+            \"\"\"Health probe.\"\"\"
+            return {"ok": True}
+
+        @app.post("/predict")
+        def predict(item_id: int) -> dict:
+            \"\"\"Score one item.\"\"\"
+            feats = load_features(item_id)
+            score = predict_score(feats)
+            return {"score": score}
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    payload = model.to_payload(graph)
+    assert payload["meta"]["apiRoutes"] == 2
+    assert payload["meta"]["scripts"] == 0  # `app = FastAPI()` is NOT a script entrypoint
+
+    flows = {f["routeLabel"]: f for f in graph.step_flows}
+    assert set(flows) == {"GET /health", "POST /predict"}
+    assert [s["calleeName"] for s in flows["POST /predict"]["steps"]] == [
+        "load_features",
+        "predict_score",
+    ]
+    assert flows["POST /predict"]["docstring"] == "Score one item."
+
+
+def test_cli_main_unwrap_and_bare_script(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "src/core.py",
+        """
+        def fetch():
+            return [1, 2]
+
+        def summarize(xs):
+            return len(xs)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/job.py",
+        """
+        from src.core import fetch, summarize
+
+        def main():
+            \"\"\"Run batch job.\"\"\"
+            xs = fetch()
+            return summarize(xs)
+
+        if __name__ == "__main__":
+            raise SystemExit(main())
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/bare_run.py",
+        """
+        from src.core import fetch
+        rows = fetch()
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+    assert flows["job.__main__"]["delegatedTo"] == "main"
+    assert flows["job.__main__"]["displayTitle"] == "job.__main__ → main"
+    assert [s["calleeName"] for s in flows["job.__main__"]["steps"]] == ["fetch", "summarize"]
+    assert "bare_run.py" in flows
+
+
+def test_pure_library_package_generalization(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "src/math_utils.py",
+        """
+        \"\"\"Vector utilities.\"\"\"
+        def norm(xs: list[float]) -> float:
+            return sum(xs)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/stats.py",
+        """
+        from src.math_utils import norm
+
+        def zscore(xs: list[float]) -> float:
+            return norm(xs)
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    assert graph.step_flows == []
+    assert len(graph.files) == 2
+    assert graph.file_view["edges"][0]["callCount"] == 1
+
+
+def test_include_tests_and_cycles_and_syntax_errors(
+    sample_project: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    graph_with_tests = model.build(root=str(sample_project), include_tests=True)
+    assert "tests/test_dummy.py" in [f["path"] for f in graph_with_tests.files]
+
+    _write(
+        tmp_path,
+        "src/cyc.py",
+        """
+        def ping(n):
+            return pong(n)
+
+        def pong(n):
+            return ping(n)
+        """,
+    )
+    _write(tmp_path, "src/broken.py", "def bad(:\n    pass\n")
+
+    graph = model.build(root=str(tmp_path))
+    assert len(graph.parse_errors) == 1
+    assert graph.parse_errors[0]["file"] == "src/broken.py"
+    assert len(graph.derived["cyclic"]) == 2
+
+
+def test_mermaid_determinism_and_security(
+    sample_project: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    _write(
+        sample_project,
+        "src/xss.py",
+        """
+        def evil(x: str = "</script><img src=x onerror=alert(1)>"):
+            return x
+        """,
+    )
+
+    out1 = tmp_path / "out1"
+    out2 = tmp_path / "out2"
+    render.main(["--root", str(sample_project), "--name", "demo", "--out-dir", str(out1)])
+    render.main(["--root", str(sample_project), "--name", "demo", "--out-dir", str(out2)])
+
+    html1 = (out1 / "demo.html").read_text(encoding="utf-8")
+    html2 = (out2 / "demo.html").read_text(encoding="utf-8")
+    mmd1 = (out1 / "demo.mmd").read_text(encoding="utf-8")
+    mmd2 = (out2 / "demo.mmd").read_text(encoding="utf-8")
+
+    assert html1 == html2
+    assert mmd1 == mmd2
+    assert mmd1.startswith("flowchart TD\n")
+    assert "subgraph ARTIFACTS" in mmd1
+    assert "⚡" in mmd1
+    assert '-.->|"read"|' in mmd1
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert tpl.count("%%GRAPH_DATA%%") == 1
+    assert "%%GRAPH_DATA%%" not in html1
+    assert ".par-grid" not in tpl
+    assert "makeNestedTree" not in tpl
+    assert "FILE_COLORS" not in tpl
+    assert ".par-rail" not in tpl
+    assert "side-by-side" not in tpl
+    assert "side-by-side" not in html1
+    ptr_down_block = tpl.split('svg.addEventListener("pointerdown"', 1)[1].split(
+        'svg.addEventListener("pointermove"', 1
+    )[0]
+    assert "setPointerCapture" not in ptr_down_block
+    assert "dragMoved" in tpl and "setPointerCapture" in tpl
+    assert "user-select:none" in tpl
+    assert 'id="subnav"' in tpl
+    assert "groupConsecutiveSteps" in tpl
+    assert "fileEdgeCalledNames" in tpl
+    assert "Project Map" in tpl
+    assert "Dependencies & Config" in tpl
+    assert "Entrypoints" in tpl
+    assert "makeFnAcc" in tpl
+    assert "times total" not in tpl
+    skill_md = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf-8")
+    assert "NOT" in skill_md and ".mmd" in skill_md
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "alert(",
+        "confirm(",
+        "prompt(",
+        "fetch(",
+        "XMLHttpRequest",
+    ):
+        assert forbidden not in tpl
+
+    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    assert "</script><img" not in html1
+    assert "\\u003c/script\\u003e\\u003cimg" in html1
+
+
+def test_dependencies_and_config_extraction_and_secret_safety(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "pyproject.toml",
+        """
+        [project]
+        name = "demo-proj"
+        requires-python = ">=3.12"
+        dependencies = ["pandas>=2.2", "lightgbm>=4.3"]
+
+        [dependency-groups]
+        dev = ["pytest>=8.0"]
+
+        [tool.ruff]
+        line-length = 100
+        """,
+    )
+    _write(tmp_path, "requirements-extra.txt", "scikit-learn>=1.5 # ml\n-e .\n")
+    _write(
+        tmp_path,
+        "requirements-url.txt",
+        "privpkg @ git+https://user:URL_SECRET_TOKEN@example.com/org/repo.git\n",
+    )
+    _write(tmp_path, "configs/train.yaml", "learning_rate: 0.05\napi_key: SUPER_SECRET_YAML_VAL\n")
+    _write(tmp_path, "configs/secrets/db.yaml", "host: SECRET_DIR_VAL\n")
+    _write(tmp_path, ".env", "DB_PASSWORD=SUPER_SECRET_ENV_VAL\n")
+    _write(tmp_path, ".env.example", "DB_URL=postgres://SUPER_SECRET_EXAMPLE_VAL\n")
+    _write(tmp_path, "jupytext.toml", 'formats = "notebooks///ipynb,notebooks/py///py:percent"\n')
+    _write(
+        tmp_path,
+        "src/utils/yaml.py",
+        """
+        def parse_yaml_helper():
+            return 1
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/app.py",
+        """
+        import json
+        import pandas as pd
+        import yaml
+
+        def fit():
+            import lightgbm as lgb
+            return json, pd, yaml, lgb
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    env = graph.project_env
+    assert env["pythonRequires"] == ">=3.12"
+
+    declared = {(d["name"], d["group"], d["source"]): d["spec"] for d in env["declared"]}
+    assert declared[("pandas", "dependencies", "pyproject.toml")] == ">=2.2"
+    assert declared[("lightgbm", "dependencies", "pyproject.toml")] == ">=4.3"
+    assert declared[("pytest", "dev", "pyproject.toml")] == ">=8.0"
+    assert declared[("scikit-learn", "extra", "requirements-extra.txt")] == ">=1.5"
+    assert "URL_SECRET_TOKEN" not in declared[("privpkg", "url", "requirements-url.txt")]
+
+    imported = {item["name"]: item["fileIds"] for item in env["imported"]}
+    assert set(imported) == {"lightgbm", "pandas", "yaml"}
+    assert imported["lightgbm"] == ["M1"]
+    assert "json" not in imported
+
+    cfg_map = {c["path"]: c for c in env["configs"]}
+    assert ".env" not in cfg_map
+    assert "configs/secrets/db.yaml" not in cfg_map
+    assert cfg_map["pyproject.toml"]["keys"] == ["project", "dependency-groups", "tool.ruff"]
+    assert cfg_map["configs/train.yaml"]["keys"] == ["learning_rate", "api_key"]
+    assert cfg_map[".env.example"]["keys"] == ["DB_URL"]
+    assert cfg_map["jupytext.toml"]["role"] == "notebook pairing"
+    assert cfg_map["jupytext.toml"]["keys"] == ["formats"]
+
+    out_dir = tmp_path / "out"
+    render.main(["--root", str(tmp_path), "--name", "demo", "--out-dir", str(out_dir)])
+    html = (out_dir / "demo.html").read_text(encoding="utf-8")
+    assert "SUPER_SECRET_ENV_VAL" not in html
+    assert "SUPER_SECRET_YAML_VAL" not in html
+    assert "SUPER_SECRET_EXAMPLE_VAL" not in html
+    assert "SECRET_DIR_VAL" not in html
+    assert "URL_SECRET_TOKEN" not in html
+    urls = re.findall(r"https?://[^\s\"'<>]+", html)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    assert "learning_rate" in html
+    assert "DB_URL" in html
+
+
+def test_extraction_precision_and_edge_cases(tmp_path: pathlib.Path) -> None:
+    _write(
+        tmp_path,
+        "src/lib.py",
+        """
+        from pathlib import Path
+        import numpy as np
+
+        class Form:
+            def submit(self, payload):
+                return payload
+
+        class Scaler:
+            def transform(self, df):
+                return df
+
+        def worker(x: int) -> int:
+            return x + 1
+
+        def use_annotated(s: Scaler, obj, mdl, df):
+            np.save("models/arr.npy", df)
+            val = getattr(obj, "x", None)
+            dyn = getattr(mdl, "fn")(val)
+            out = Form().submit(dyn)
+            return s.transform(out)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/runner.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from src.lib import worker
+
+        def main(df):
+            with open("data/out.csv", "w") as f:
+                f.write("ok")
+            out_path = Path("data/local.csv")
+            df.to_csv(out_path)
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                return list(ex.map(worker, [1, 2]))
+
+        if __name__ == "__main__":
+            main(None)
+        """,
+    )
+    _write(tmp_path, "tests/test_smoke.py", "def test_ok():\n    assert True\n")
+
+    graph = model.build(root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes}
+    assert "arr.npy" in by_name and by_name["arr.npy"]["kind"] == "artifact"
+
+    edges = {
+        (
+            next(n["name"] for n in graph.nodes if n["id"] == e["f"]),
+            next(n["name"] for n in graph.nodes if n["id"] == e["t"]),
+            e["kind"],
+        ): e
+        for e in graph.edges
+    }
+    assert ("use_annotated", "Scaler.transform", "call") in edges
+    assert edges[("use_annotated", "Form.submit", "call")]["parallel"] is False
+    assert ("use_annotated", "arr.npy", "write") in edges
+
+    # Only `getattr(mdl, "fn")(val)` is flagged, never plain `getattr(obj, "x", None)`
+    assert len(graph.unresolved) == 1
+    assert graph.unresolved[0]["reason"] == "dynamic getattr() dispatch"
+
+    # Unwrapped __main__ -> main() sees `with open(...)`, local Path I/O, and `ex.map`, and lib is tier 1
+    by_file = {f["path"]: f for f in graph.files}
+    assert by_file["src/lib.py"]["tier"] == 1
+    runner_flow = next(f for f in graph.step_flows if f["name"] == "runner.__main__")
+    reads_writes = {p for s in runner_flow["steps"] for p in s["writes"]}
+    assert reads_writes == {"data/out.csv", "data/local.csv"}
+    assert any(s["calleeName"] == "worker" and s["parallel"] for s in runner_flow["steps"])
+
+    # Explicit tests/ path and root *.py + --include-tests
+    explicit_tests, _ = astparse.discover_files(["tests"], tmp_path, include_tests=False)
+    assert [p.relative_to(tmp_path).as_posix() for p in explicit_tests] == ["tests/test_smoke.py"]
+
+    root_proj = tmp_path / "root_only"
+    _write(root_proj, "app.py", "print(1)\n")
+    _write(root_proj, "tests/test_root.py", "def test_r():\n    pass\n")
+    both_files, _ = astparse.discover_files([], root_proj, include_tests=True)
+    assert [p.relative_to(root_proj).as_posix() for p in both_files] == [
+        "app.py",
+        "tests/test_root.py",
+    ]
+
+
+def test_excluded_data_and_models_dirs(tmp_path: pathlib.Path) -> None:
+    _write(tmp_path, "src/app.py", "def run():\n    return 1\n")
+    _write(tmp_path, "data/scratch.py", "x = 1\n")
+    _write(tmp_path, "models/export.py", "y = 2\n")
+    _write(tmp_path, "docs/helper.py", "z = 3\n")
+
+    found, _ = astparse.discover_files(["."], tmp_path)
+    rels = [p.relative_to(tmp_path).as_posix() for p in found]
+    assert rels == ["src/app.py"]

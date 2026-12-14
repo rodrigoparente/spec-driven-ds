@@ -1,0 +1,21 @@
+# Environments & caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+~$*
+
+# Secrets & local agent settings
+.env
+.env.*
+!.env.example
+!.env.template
+.claude/settings.local.json
+
+# Heavy local data & serialized model artifacts
+data/
+models/
