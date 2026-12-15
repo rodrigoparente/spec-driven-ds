@@ -3806,3 +3806,63 @@ def test_template_contract_updated_ui_markers() -> None:
         assert removed not in tpl
     rendered = render.render_html(tpl, {"nodes": [], "files": [], "edges": [], "stepFlows": []})
     _assert_safe_offline_html(rendered, tpl)
+
+
+def test_self_and_mutual_reassignment_no_recursion_error(tmp_path: pathlib.Path) -> None:
+    """Self/mutual var_classes & var_aliases cycles never trigger RecursionError."""
+    _write(
+        tmp_path,
+        "src/rebind.py",
+        """
+        class Builder:
+            def configure(self):
+                return self
+
+            def build(self):
+                self.x = self.x.step()
+                return self
+
+            def step(self):
+                return self
+
+        def direct_self(x):
+            x = x.metodo()
+            return x.outro()
+
+        def preserve_ctor():
+            b = Builder()
+            b = b.configure()
+            return b.build()
+
+        def mutual(a, b):
+            a = b.m()
+            b = a.n()
+            return a.run()
+
+        def alias_cycle(x):
+            f = x.m
+            x = f()
+            return x.outro()
+        """,
+    )
+    _write(
+        tmp_path,
+        "run_rebind.py",
+        """
+        x = x.metodo()
+        x.outro()
+        """,
+    )
+
+    graph = model.build(["src/rebind.py", "run_rebind.py"], root=str(tmp_path))
+    by_name = {n["name"]: n["id"] for n in graph.nodes}
+    call_pairs = {(e["f"], e["t"]) for e in graph.edges if e["kind"] == "call"}
+    assert (by_name["preserve_ctor"], by_name["Builder.build"]) in call_pairs
+
+    out_dir = tmp_path / "out"
+    rc = render.main(
+        ["src/rebind.py", "run_rebind.py", "--root", str(tmp_path), "--out-dir", str(out_dir)]
+    )
+    assert rc == 0
+    html = (out_dir / f"{render._sanitize_name(tmp_path.name)}.html").read_text(encoding="utf-8")
+    _assert_safe_offline_html(html)

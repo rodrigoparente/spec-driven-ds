@@ -1003,6 +1003,7 @@ def _resolve_single_name(
     eff_imports: dict[str, str],
     prefer_exec: bool = False,
     _alias_depth: int = 0,
+    _seen: frozenset[tuple[str, tuple[str, ...]]] = frozenset(),
 ) -> tuple[str | None, str]:
     fid = caller.file_id
     nested_key = f"{caller.qualname}.{name}"
@@ -1020,15 +1021,32 @@ def _resolve_single_name(
         return _pick_class_entry(fid, name, idx, prefer_exec=prefer_exec), ""
     if name in eff_imports:
         return _lookup_dotted_target(eff_imports[name], finfo, idx, prefer_exec=prefer_exec), ""
-    if _alias_depth < 2:
+    if _alias_depth < 2 and (caller.id, (name,)) not in _seen:
         alias_chain = caller.var_aliases.get(name) or finfo.module_var_aliases.get(name)
+        next_seen = _seen | {(caller.id, (name,))}
         if alias_chain and len(alias_chain) == 1 and alias_chain[0] != name:
             return _resolve_single_name(
-                alias_chain[0], caller, finfo, idx, eff_imports, prefer_exec=prefer_exec, _alias_depth=_alias_depth + 1
+                alias_chain[0],
+                caller,
+                finfo,
+                idx,
+                eff_imports,
+                prefer_exec=prefer_exec,
+                _alias_depth=_alias_depth + 1,
+                _seen=next_seen,
             )
         if alias_chain and len(alias_chain) >= 2:
             _, eff_mod = _effective_imports(finfo, caller)
-            return _resolve_chain(alias_chain, caller, finfo, idx, eff_imports, eff_mod, prefer_exec=prefer_exec)
+            return _resolve_chain(
+                alias_chain,
+                caller,
+                finfo,
+                idx,
+                eff_imports,
+                eff_mod,
+                prefer_exec=prefer_exec,
+                _seen=next_seen,
+            )
     return None, ""
 
 
@@ -1066,12 +1084,13 @@ def _resolve_var_method(
     eff_imports: dict[str, str],
     eff_mod_imports: set[str],
     caller: CodeNode | None = None,
+    _seen: frozenset[tuple[str, tuple[str, ...]]] = frozenset(),
 ) -> str | None:
     methods = _lookup_class_methods(var_expr, fid, finfo, idx, eff_imports, eff_mod_imports)
     if method in methods:
         return methods[method]
     parts = tuple(var_expr.split("."))
-    fn_id = _resolve_value_chain(parts, finfo, idx, caller=caller)
+    fn_id = _resolve_value_chain(parts, finfo, idx, caller=caller, _seen=_seen)
     if fn_id is None and "." in var_expr:
         fn_id = _lookup_dotted_target(var_expr, finfo, idx)
     fn_node = idx.node_by_id.get(fn_id) if fn_id else None
@@ -1085,6 +1104,20 @@ def _resolve_var_method(
     return _lookup_class_methods(ret_type, fn_node.file_id, fn_finfo, idx, fn_imp, fn_mod).get(method)
 
 
+def _resolve_self_attr_method(
+    fid: str, cls_name: str, attr: str, method: str, idx: _SymbolIndex
+) -> str | None:
+    attr_info = _lookup_attr_class_in_bases(fid, cls_name, attr, idx)
+    if attr_info is None:
+        return None
+    def_fid, attr_cls = attr_info
+    def_finfo = idx.file_by_id[def_fid]
+    methods = _lookup_class_methods(
+        attr_cls, def_fid, def_finfo, idx, def_finfo.imports, def_finfo.module_imports
+    )
+    return methods.get(method)
+
+
 def _resolve_chain(
     chain: tuple[str, ...],
     caller: CodeNode,
@@ -1093,27 +1126,37 @@ def _resolve_chain(
     eff_imports: dict[str, str],
     eff_mod_imports: set[str],
     prefer_exec: bool = False,
+    _seen: frozenset[tuple[str, tuple[str, ...]]] = frozenset(),
 ) -> tuple[str | None, str]:
+    key = (caller.id, chain)
+    if key in _seen:
+        return None, ""
+    next_seen = _seen | {key}
     fid = caller.file_id
     head, tail = chain[0], chain[1:]
 
     if len(chain) == 2 and head in {"self", "cls"} and caller.class_name:
         return _class_methods_by_location(fid, caller.class_name, idx).get(tail[0]), ""
 
-    if len(chain) == 3 and head == "self" and caller.class_name:
-        attr_info = _lookup_attr_class_in_bases(fid, caller.class_name, chain[1], idx)
-        if attr_info is not None:
-            def_fid, attr_cls = attr_info
-            def_finfo = idx.file_by_id[def_fid]
-            methods = _lookup_class_methods(
-                attr_cls, def_fid, def_finfo, idx, def_finfo.imports, def_finfo.module_imports
-            )
-            if chain[2] in methods:
-                return methods[chain[2]], ""
+    if (
+        len(chain) == 3
+        and head == "self"
+        and caller.class_name
+        and (target := _resolve_self_attr_method(fid, caller.class_name, chain[1], chain[2], idx))
+    ):
+        return target, ""
 
     if len(chain) == 2 and head in caller.var_classes:
         target = _resolve_var_method(
-            caller.var_classes[head], tail[0], fid, finfo, idx, eff_imports, eff_mod_imports, caller=caller
+            caller.var_classes[head],
+            tail[0],
+            fid,
+            finfo,
+            idx,
+            eff_imports,
+            eff_mod_imports,
+            caller=caller,
+            _seen=next_seen,
         )
         if target is not None:
             return target, ""
@@ -1504,14 +1547,15 @@ def _resolve_value_chain(
     finfo: FileInfo,
     idx: _SymbolIndex,
     caller: CodeNode | None = None,
+    _seen: frozenset[tuple[str, tuple[str, ...]]] = frozenset(),
 ) -> str | None:
     if not chain:
         return None
     eff_imports, eff_mods = _effective_imports(finfo, caller)
     if caller is not None:
         if len(chain) == 1:
-            return _resolve_single_name(chain[0], caller, finfo, idx, eff_imports)[0]
-        return _resolve_chain(chain, caller, finfo, idx, eff_imports, eff_mods)[0]
+            return _resolve_single_name(chain[0], caller, finfo, idx, eff_imports, _seen=_seen)[0]
+        return _resolve_chain(chain, caller, finfo, idx, eff_imports, eff_mods, _seen=_seen)[0]
     fid = _file_id_for_finfo(finfo, idx)
     if len(chain) == 1:
         name = chain[0]

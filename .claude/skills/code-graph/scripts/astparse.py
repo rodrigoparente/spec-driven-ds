@@ -1014,7 +1014,7 @@ def _extract_module_var_classes(tree: ast.Module) -> dict[str, str]:
         rhs = value.value if isinstance(value, ast.Await) else value
         if isinstance(rhs, ast.Call):
             chain = _root_call_chain(rhs)
-            if chain:
+            if chain and chain[0] != target.id:
                 var_classes[target.id] = ".".join(chain)
                 continue
         if ann is not None and target.id not in var_classes:
@@ -1036,7 +1036,7 @@ def _record_self_attr_class(
     rhs = value.value if isinstance(value, ast.Await) else value
     if isinstance(rhs, ast.Call):
         chain = _root_call_chain(rhs)
-        if chain:
+        if chain and chain[:2] != ("self", target.attr):
             attrs[target.attr] = ".".join(chain)
             return
     if ann is not None and target.attr not in attrs:
@@ -1916,7 +1916,8 @@ class BodyScanner(ast.NodeVisitor):
             self._record_cmd_ref_binding(target.id, value)
             rhs = value.value if isinstance(value, ast.Await) else value
             if isinstance(rhs, ast.Call) and (chain := _root_call_chain(rhs)):
-                self.var_classes[target.id] = ".".join(chain)
+                if chain[0] != target.id:
+                    self.var_classes[target.id] = ".".join(chain)
                 if chain[-1] in POOL_CONSTRUCTORS:
                     self.pool_vars[target.id] = chain[-1]
                     self.parallel_kinds.add(chain[-1])
@@ -1924,9 +1925,13 @@ class BodyScanner(ast.NodeVisitor):
             self.var_classes[target.id] = ".".join(chain)
 
     def _record_alias_binding(self, target_name: str, value: ast.AST) -> None:
-        if alias_chain := attr_chain(value):
+        if (alias_chain := attr_chain(value)) and alias_chain[0] != target_name:
             self.var_aliases[target_name] = alias_chain
-        elif (unwrapped := unwrap_partial(value)) and (p_chain := attr_chain(unwrapped[0])):
+        elif (
+            (unwrapped := unwrap_partial(value))
+            and (p_chain := attr_chain(unwrapped[0]))
+            and p_chain[0] != target_name
+        ):
             self.var_aliases[target_name] = p_chain
 
     def _build_callback_arg(self, expr: ast.expr) -> CallbackArg:
@@ -3142,9 +3147,13 @@ def _extract_module_var_aliases(stmts: list[ast.stmt]) -> dict[str, tuple[str, .
         elif isinstance(stmt, ast.AnnAssign):
             target, value = stmt.target, stmt.value
         if isinstance(target, ast.Name) and value is not None:
-            if chain := attr_chain(value):
+            if (chain := attr_chain(value)) and chain[0] != target.id:
                 aliases[target.id] = chain
-            elif (unwrapped := unwrap_partial(value)) and (p_chain := attr_chain(unwrapped[0])):
+            elif (
+                (unwrapped := unwrap_partial(value))
+                and (p_chain := attr_chain(unwrapped[0]))
+                and p_chain[0] != target.id
+            ):
                 aliases[target.id] = p_chain
     return aliases
 
