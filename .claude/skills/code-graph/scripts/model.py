@@ -1,22 +1,24 @@
 """Compose the full code-graph model and serialize JSON payload / Mermaid.
 
 Pipeline:
-    astparse.py  -> per-file AST facts
+    astparse.py  -> per-file AST discovery and extraction
     resolve.py   -> cross-file symbols, calls, artifacts, file edges, graph helpers
     stepflow.py  -> per-entrypoint sequential stages & def-use dependencies
-    model.py     -> compose, execution-order ranking, and serialize JSON / Mermaid
+    dagflow.py   -> Airflow DAG task graphs, XCom dataflow & stage expansion
+    model.py     -> compose, rank modules/files, extract project env, serialize JSON / Mermaid
 """
 
 from __future__ import annotations
 
 import json
 import re
-import sys
 import tomllib
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import astparse
+import dagflow
 import resolve
 import stepflow
 
@@ -28,15 +30,6 @@ _MAKE_TARGET_RE = re.compile(r"^([A-Za-z0-9_.-]+):")
 _INI_SECTION_RE = re.compile(r"^\[([^\]]+)\]")
 _SAFE_ENV_FILES = frozenset({".env.example", ".env.template"})
 _SECRET_EXTENSIONS = frozenset({".pem", ".key", ".p12", ".pfx", ".jks", ".crt", ".der"})
-_SECRET_TOKENS = (
-    "secret",
-    "credential",
-    "token",
-    "password",
-    "private_key",
-    "id_rsa",
-    "id_ed25519",
-)
 _NO_KEY_EXTRACT = frozenset(
     {
         "uv.lock",
@@ -81,7 +74,29 @@ _APP_CONFIG_EXTS = frozenset({".yaml", ".yml", ".toml", ".json", ".ini", ".cfg"}
 _DAG_ROOT_DIRS = ("dags", "pipelines", "workflows")
 _DAG_JSON_TOKENS = ("config", "settings", "params", "dag", "variables")
 _DAG_CATEGORY_TOKENS = ("dag", "airflow", "pipeline", "workflow")
-_EXTRA_CODE_ROOTS = ("dags", "plugins", "include", "app", "lib", "pipelines", "workflows")
+
+_NAMESPACE_ROOTS = frozenset(
+    {
+        "google",
+        "azure",
+        "zope",
+        "jaraco",
+        "ruamel",
+        "opentelemetry",
+        "sphinxcontrib",
+        "backports",
+        "mpl_toolkits",
+    }
+)
+_THREE_LEVEL_NAMESPACES = frozenset(
+    {
+        ("google", "cloud"),
+        ("azure", "storage"),
+        ("azure", "mgmt"),
+        ("azure", "monitor"),
+        ("azure", "ai"),
+    }
+)
 
 
 @dataclass
@@ -119,11 +134,10 @@ def _add_req_items(items: object, group: str, source: str, out: list[dict]) -> N
     if not isinstance(items, list):
         return
     for raw in items:
-        if not isinstance(raw, str):
-            continue
-        name, spec = _parse_req_spec(raw)
-        if name:
-            out.append({"name": name, "spec": spec, "group": group, "source": source})
+        if isinstance(raw, str):
+            name, spec = _parse_req_spec(raw)
+            if name:
+                out.append({"name": name, "spec": spec, "group": group, "source": source})
 
 
 def _read_poetry_group(deps_tbl: object, group: str, out: list[dict]) -> None:
@@ -154,26 +168,19 @@ def _read_pyproject_deps(path: Path) -> tuple[str, list[dict]]:
     out: list[dict] = []
 
     _add_req_items(proj.get("dependencies"), "dependencies", "pyproject.toml", out)
-    opt = proj.get("optional-dependencies")
-    if isinstance(opt, dict):
+    if isinstance(opt := proj.get("optional-dependencies"), dict):
         for grp, grp_items in opt.items():
             _add_req_items(grp_items, str(grp), "pyproject.toml", out)
-
-    dep_groups = data.get("dependency-groups")
-    if isinstance(dep_groups, dict):
+    if isinstance(dep_groups := data.get("dependency-groups"), dict):
         for grp, grp_items in dep_groups.items():
             _add_req_items(grp_items, str(grp), "pyproject.toml", out)
 
-    if not proj:
-        tool = data.get("tool")
-        poetry = tool.get("poetry") if isinstance(tool, dict) else None
-        if isinstance(poetry, dict):
-            _read_poetry_group(poetry.get("dependencies"), "dependencies", out)
-            p_groups = poetry.get("group")
-            if isinstance(p_groups, dict):
-                for grp, grp_tbl in p_groups.items():
-                    if isinstance(grp_tbl, dict):
-                        _read_poetry_group(grp_tbl.get("dependencies"), str(grp), out)
+    if not proj and isinstance(tool := data.get("tool"), dict) and isinstance(poetry := tool.get("poetry"), dict):
+        _read_poetry_group(poetry.get("dependencies"), "dependencies", out)
+        if isinstance(p_groups := poetry.get("group"), dict):
+            for grp, grp_tbl in p_groups.items():
+                if isinstance(grp_tbl, dict):
+                    _read_poetry_group(grp_tbl.get("dependencies"), str(grp), out)
     return py_requires, out
 
 
@@ -187,32 +194,46 @@ def _read_requirements_file(path: Path, rel_path: str) -> list[dict]:
     stem = path.stem.lower()
     if stem.startswith(("requirements-", "requirements_")):
         group = stem.split("requirements", 1)[1].lstrip("-_") or "dependencies"
-    elif stem != "requirements":
-        group = stem
     else:
-        group = "dependencies"
+        group = stem if stem != "requirements" else "dependencies"
     out: list[dict] = []
     for raw in lines:
         line = raw.strip()
-        if not line or line.startswith("#") or line.startswith("-"):
-            continue
-        name, spec = _parse_req_spec(line)
-        if name:
-            out.append({"name": name, "spec": spec, "group": group, "source": rel_path})
+        if line and not line.startswith(("#", "-")):
+            name, spec = _parse_req_spec(line)
+            if name:
+                out.append({"name": name, "spec": spec, "group": group, "source": rel_path})
     return out
 
 
 def _split_pip_packages(raw: str) -> list[tuple[str, str]]:
+    """Split runtime `pip_packages` strings, respecting bracketed extras (`pkg[a,b]>=1.0`)."""
     norm = re.sub(r"\s*([<>=!~]+)\s*", r"\1", raw.strip())
     norm = re.sub(r",\s*(?=[<>=!~])", ",", norm)
+    parts: list[str] = []
+    cur: list[str] = []
+    bracket_depth = 0
+    for idx, ch in enumerate(norm):
+        if ch == "[":
+            bracket_depth += 1
+        elif ch == "]" and bracket_depth > 0:
+            bracket_depth -= 1
+        nxt = norm[idx + 1 : idx + 2]
+        if bracket_depth == 0 and (ch.isspace() or (ch == "," and nxt.isalnum())):
+            if cur:
+                parts.append("".join(cur))
+                cur.clear()
+        else:
+            cur.append(ch)
+    if cur:
+        parts.append("".join(cur))
     out: list[tuple[str, str]] = []
-    for part in re.split(r"\s+|,(?=[A-Za-z0-9])", norm):
-        clean_part = part.strip()
-        if not clean_part:
-            continue
-        name, spec = _parse_req_spec(clean_part)
-        if name:
-            out.append((name, spec))
+    for part in parts:
+        clean = part.rstrip(",").strip()
+        if clean:
+            name, spec = _parse_req_spec(clean)
+            if name:
+                out.append((name, spec))
     return out
 
 
@@ -225,24 +246,20 @@ def _collect_declared_deps(
     if req_dir.is_dir() and not req_dir.is_symlink():
         req_files.extend(sorted(req_dir.glob("*.txt")))
     for req_path in req_files:
-        rel = req_path.relative_to(root).as_posix()
-        items.extend(_read_requirements_file(req_path, rel))
+        items.extend(_read_requirements_file(req_path, req_path.relative_to(root).as_posix()))
 
     if resolved is not None:
         for finfo in resolved.file_infos:
             for p_spec in finfo.pip_packages:
                 for name, spec in _split_pip_packages(p_spec.raw):
-                    items.append(
-                        {"name": name, "spec": spec, "group": "runtime", "source": p_spec.source}
-                    )
+                    items.append({"name": name, "spec": spec, "group": "runtime", "source": p_spec.source})
 
     dedup: dict[tuple[str, str, str], dict] = {}
     for item in items:
-        key = (item["name"].lower(), item["group"], item["source"])
-        dedup.setdefault(key, item)
+        dedup.setdefault((item["name"].lower(), item["group"], item["source"]), item)
     ordered = sorted(
         dedup.values(),
-        key=lambda x: (0 if x["group"] == "dependencies" else 1, x["group"], x["name"].lower()),
+        key=lambda x: (0 if x["group"] == "dependencies" else 1, x["group"], x["name"].lower(), x["source"]),
     )
     return py_requires, ordered
 
@@ -255,46 +272,16 @@ def _internal_module_roots(resolved: resolve.ResolvedProject, root: Path) -> set
         if finfo.short_module:
             roots.add(finfo.short_module.split(".")[0])
 
-    base_dirs = [root, root / "src", *(root / sub for sub in _EXTRA_CODE_ROOTS)]
+    base_dirs = [root, *(root / sub for sub in astparse.SOURCE_ROOT_PREFIXES)]
     for base_dir in base_dirs:
         if not base_dir.is_dir() or base_dir.is_symlink():
             continue
         for item in base_dir.iterdir():
-            if (
-                item.is_symlink()
-                or item.name.startswith(".")
-                or item.name in astparse.EXCLUDED_DIRS
-            ):
+            if item.is_symlink() or item.name.startswith(".") or item.name in astparse.EXCLUDED_DIRS:
                 continue
-            if (item.is_file() and item.suffix == ".py") or (
-                item.is_dir() and any(item.glob("*.py"))
-            ):
+            if (item.is_file() and item.suffix == ".py") or (item.is_dir() and any(item.glob("*.py"))):
                 roots.add(item.name if item.is_dir() else item.stem)
     return roots
-
-
-_NAMESPACE_ROOTS = frozenset(
-    {
-        "google",
-        "azure",
-        "zope",
-        "jaraco",
-        "ruamel",
-        "opentelemetry",
-        "sphinxcontrib",
-        "backports",
-        "mpl_toolkits",
-    }
-)
-_THREE_LEVEL_NAMESPACES = frozenset(
-    {
-        ("google", "cloud"),
-        ("azure", "storage"),
-        ("azure", "mgmt"),
-        ("azure", "monitor"),
-        ("azure", "ai"),
-    }
-)
 
 
 def _declared_import_prefixes(declared: list[dict]) -> list[tuple[str, ...]]:
@@ -307,13 +294,10 @@ def _declared_import_prefixes(declared: list[dict]) -> list[tuple[str, ...]]:
 
 
 def _map_import_path(
-    imp_path: str,
-    internal_roots: set[str],
-    stdlib: set[str],
-    declared_prefixes: list[tuple[str, ...]],
+    imp_path: str, internal_roots: set[str], declared_prefixes: list[tuple[str, ...]]
 ) -> str:
     parts = tuple(p for p in imp_path.split(".") if p)
-    if not parts or parts[0] in stdlib or parts[0] in internal_roots:
+    if not parts or parts[0] in resolve.STDLIB_NAMES or parts[0] in internal_roots:
         return ""
     low_parts = tuple(p.lower() for p in parts)
     for pfx in declared_prefixes:
@@ -330,7 +314,6 @@ def _collect_imported_packages(
     resolved: resolve.ResolvedProject, root: Path, declared: list[dict] | None = None
 ) -> list[dict]:
     internal_roots = _internal_module_roots(resolved, root)
-    stdlib = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
     decl_prefixes = _declared_import_prefixes(declared or [])
     pkg_to_files: dict[str, set[str]] = {}
     for fdict, finfo in zip(resolved.files, resolved.file_infos, strict=True):
@@ -340,12 +323,11 @@ def _collect_imported_packages(
             m
             for imp in raw_paths
             if imp.split(".")[0] not in file_leaf_internal
-            and (m := _map_import_path(imp, internal_roots, stdlib, decl_prefixes))
+            and (m := _map_import_path(imp, internal_roots, decl_prefixes))
         }
         for pkg in mapped:
-            if any(other.startswith(pkg + ".") for other in mapped):
-                continue
-            pkg_to_files.setdefault(pkg, set()).add(fdict["id"])
+            if not any(other.startswith(pkg + ".") for other in mapped):
+                pkg_to_files.setdefault(pkg, set()).add(fdict["id"])
 
     return [
         {"name": pkg, "fileIds": sorted(fids, key=resolve.id_sort_key)}
@@ -357,9 +339,7 @@ def _is_secret_config_name(name: str) -> bool:
     low = name.lower()
     if (low == ".env" or low.startswith(".env.")) and low not in _SAFE_ENV_FILES:
         return True
-    if Path(low).suffix in _SECRET_EXTENSIONS:
-        return True
-    return any(tok in low for tok in _SECRET_TOKENS)
+    return Path(low).suffix in _SECRET_EXTENSIONS or astparse.is_secret_name(low)
 
 
 def _extract_toml_keys(text: str) -> list[str]:
@@ -380,16 +360,14 @@ def _extract_regex_keys(lines: list[str], pattern: re.Pattern[str]) -> list[str]
     keys: list[str] = []
     seen: set[str] = set()
     for line in lines:
-        match = pattern.match(line)
-        if not match:
+        if (match := pattern.match(line)) is None:
             continue
         key = match.group(1)
-        if key.startswith(".") or key in seen:
-            continue
-        seen.add(key)
-        keys.append(key)
-        if len(keys) >= 12:
-            break
+        if not key.startswith(".") and key not in seen:
+            seen.add(key)
+            keys.append(key)
+            if len(keys) >= 12:
+                break
     return keys
 
 
@@ -421,29 +399,40 @@ def _safe_config_keys(path: Path) -> list[str]:
         return _extract_regex_keys(lines, _ENV_KEY_RE)
     if low == "makefile":
         return _extract_regex_keys(lines, _MAKE_TARGET_RE)
-    if suf in {".ini", ".cfg"}:
-        return _extract_regex_keys(lines, _INI_SECTION_RE)
-    return []
+    return _extract_regex_keys(lines, _INI_SECTION_RE) if suf in {".ini", ".cfg"} else []
 
 
 def _categorize_config(rel_path: str, role: str) -> str:
     low_rel = rel_path.lower()
-    low_name = Path(low_rel).name
-    if low_name in {"airflow.cfg", "params.yaml", "params.yml", "dvc.yaml"}:
+    if Path(low_rel).name in {"airflow.cfg", "params.yaml", "params.yml", "dvc.yaml"}:
         return "dag"
     if low_rel.startswith(("dags/", "pipelines/", "workflows/")):
         return "dag"
-    if role in {"app config", "dag config"} and any(t in low_rel for t in _DAG_CATEGORY_TOKENS):
-        return "dag"
-    if role in {"app config", "env template"}:
-        return "app"
     if role == "dag config":
         return "dag"
-    return "project"
+    if role == "app config" and any(t in low_rel for t in _DAG_CATEGORY_TOKENS):
+        return "dag"
+    return "app" if role in {"app config", "env template"} else "project"
 
 
-def _walk_config_dir(
-    directory: Path, root: Path, depth: int, out: list[dict], role: str = "app config"
+def _is_standalone_dag_config(item: Path) -> bool:
+    low_name = item.name.lower()
+    if low_name in _ROOT_CONFIG_ROLES:
+        return False
+    suf = item.suffix.lower()
+    if suf in {".yaml", ".yml", ".toml", ".ini", ".cfg"}:
+        return True
+    return suf == ".json" and any(tok in item.stem.lower() for tok in _DAG_JSON_TOKENS)
+
+
+def _walk_configs(
+    directory: Path,
+    root: Path,
+    depth: int,
+    out: list[dict],
+    *,
+    role: str = "app config",
+    standalone_only: bool = False,
 ) -> None:
     if depth > 2 or not directory.is_dir() or directory.is_symlink():
         return
@@ -456,76 +445,51 @@ def _walk_config_dir(
         ):
             continue
         if item.is_dir():
-            _walk_config_dir(item, root, depth + 1, out, role=role)
-        elif item.is_file() and item.suffix.lower() in _APP_CONFIG_EXTS:
-            rel = item.relative_to(root).as_posix()
-            out.append(
-                {
-                    "path": rel,
-                    "role": role,
-                    "category": _categorize_config(rel, role),
-                    "keys": _safe_config_keys(item),
-                }
-            )
-
-
-def _is_standalone_dag_config(item: Path) -> bool:
-    low_name = item.name.lower()
-    if low_name in _ROOT_CONFIG_ROLES:
-        return False
-    suf = item.suffix.lower()
-    if suf in {".yaml", ".yml", ".toml", ".ini", ".cfg"}:
-        return True
-    if suf == ".json":
-        stem = item.stem.lower()
-        return any(tok in stem for tok in _DAG_JSON_TOKENS)
-    return False
-
-
-def _walk_dag_configs(directory: Path, root: Path, depth: int, out: list[dict]) -> None:
-    if depth > 2 or not directory.is_dir() or directory.is_symlink():
-        return
-    for item in sorted(directory.iterdir()):
-        if (
-            item.is_symlink()
-            or item.name.startswith(".")
-            or item.name in astparse.EXCLUDED_DIRS
-            or _is_secret_config_name(item.name)
-        ):
+            _walk_configs(item, root, depth + 1, out, role=role, standalone_only=standalone_only)
             continue
-        if item.is_dir():
-            _walk_dag_configs(item, root, depth + 1, out)
-        elif item.is_file() and _is_standalone_dag_config(item):
-            try:
-                rel = item.relative_to(root).as_posix()
-            except ValueError:
-                rel = item.as_posix()
-            out.append(
-                {
-                    "path": rel,
-                    "role": "dag config",
-                    "category": "dag",
-                    "keys": _safe_config_keys(item),
-                }
-            )
+        if not item.is_file():
+            continue
+        matched = (
+            _is_standalone_dag_config(item) if standalone_only else item.suffix.lower() in _APP_CONFIG_EXTS
+        )
+        if not matched:
+            continue
+        try:
+            rel = item.relative_to(root).as_posix()
+        except ValueError:
+            rel = item.as_posix()
+        out.append(
+            {
+                "path": rel,
+                "role": role,
+                "category": _categorize_config(rel, role),
+                "keys": _safe_config_keys(item),
+            }
+        )
 
 
 def _collect_subdir_configs(root: Path, scan_dirs: list[Path] | None) -> list[dict]:
     sub_items: list[dict] = []
     for sub_name in _CONFIG_SUBDIRS:
-        _walk_config_dir(root / sub_name, root, 1, sub_items)
+        _walk_configs(root / sub_name, root, 1, sub_items)
     for src_dir_name in ("dags", "src", "pipelines", "workflows"):
         role = "dag config" if src_dir_name != "src" else "app config"
         for sub_name in _CONFIG_SUBDIRS:
-            _walk_config_dir(root / src_dir_name / sub_name, root, 1, sub_items, role=role)
+            _walk_configs(root / src_dir_name / sub_name, root, 1, sub_items, role=role)
     for dag_root in _DAG_ROOT_DIRS:
-        _walk_dag_configs(root / dag_root, root, 1, sub_items)
+        _walk_configs(root / dag_root, root, 1, sub_items, role="dag config", standalone_only=True)
     for sdir in scan_dirs or ():
         if sdir == root or sdir.name in {"src", "tests", "test", "notebooks"}:
             continue
+        low_sdir = sdir.name.lower()
+        s_role = (
+            "dag config"
+            if (low_sdir in _DAG_ROOT_DIRS or any(tok in low_sdir for tok in _DAG_CATEGORY_TOKENS))
+            else "app config"
+        )
         for sub_name in _CONFIG_SUBDIRS:
-            _walk_config_dir(sdir / sub_name, root, 1, sub_items)
-        _walk_dag_configs(sdir, root, 1, sub_items)
+            _walk_configs(sdir / sub_name, root, 1, sub_items, role=s_role)
+        _walk_configs(sdir, root, 1, sub_items, role=s_role, standalone_only=True)
     return sub_items
 
 
@@ -541,17 +505,27 @@ def _collect_config_files(root: Path, scan_dirs: list[Path] | None = None) -> li
         if role is None:
             continue
         rel = item.relative_to(root).as_posix()
-        keys = [] if role == "dependencies" else _safe_config_keys(item)
         found[rel] = {
             "path": rel,
             "role": role,
             "category": _categorize_config(rel, role),
-            "keys": keys,
+            "keys": [] if role == "dependencies" else _safe_config_keys(item),
         }
 
     for entry in _collect_subdir_configs(root, scan_dirs):
         found.setdefault(entry["path"], entry)
     return [found[p] for p in sorted(found)]
+
+
+def _summarize_var_key(name: str, items: list[astparse.AirflowVarAccess]) -> dict:
+    req = any(a.required for a in items)
+    has_def = (not req) and any(a.has_default for a in items)
+    def_lit = (
+        next((a.default_literal for a in items if a.default_literal is not None), None)
+        if not req
+        else None
+    )
+    return {"name": name, "required": req, "hasDefault": has_def, "default": def_lit}
 
 
 def _collect_airflow_variable_configs(resolved: resolve.ResolvedProject) -> list[dict]:
@@ -563,35 +537,22 @@ def _collect_airflow_variable_configs(resolved: resolve.ResolvedProject) -> list
     configs: list[dict] = []
     for var_name in sorted(by_var):
         items = by_var[var_name]
-        sources = sorted({a.file_rel for a in items})
         keyed = [a for a in items if a.key]
         key_details: list[dict] = []
         if keyed:
             by_key: dict[str, list[astparse.AirflowVarAccess]] = {}
             for a in keyed:
                 by_key.setdefault(a.key, []).append(a)
-            for k in sorted(by_key):
-                k_items = by_key[k]
-                req = any(a.required for a in k_items)
-                has_def = (not req) and any(a.has_default for a in k_items)
-                def_lit = next((a.default_literal for a in k_items if a.default_literal is not None), None)
-                key_details.append(
-                    {"name": k, "required": req, "hasDefault": has_def, "default": def_lit}
-                )
+            key_details = [_summarize_var_key(k, by_key[k]) for k in sorted(by_key)]
         else:
-            req = any(a.required for a in items)
-            has_def = (not req) and any(a.has_default for a in items)
-            def_lit = next((a.default_literal for a in items if a.default_literal is not None), None)
-            key_details.append(
-                {"name": var_name, "required": req, "hasDefault": has_def, "default": def_lit}
-            )
+            key_details = [_summarize_var_key(var_name, items)]
         configs.append(
             {
                 "path": f"Variable:{var_name}",
                 "role": "airflow variable",
                 "category": "dag",
                 "variableName": var_name,
-                "sources": sources,
+                "sources": sorted({a.file_rel for a in items}),
                 "keys": [kd["name"] for kd in key_details],
                 "keyDetails": key_details,
             }
@@ -606,60 +567,42 @@ def _extract_project_env(
     imported = _collect_imported_packages(resolved, root, declared=declared)
     configs = _collect_config_files(root, scan_dirs=scan_dirs)
     configs.extend(_collect_airflow_variable_configs(resolved))
-    return {
-        "pythonRequires": py_requires,
-        "declared": declared,
-        "imported": imported,
-        "configs": configs,
-    }
+    return {"pythonRequires": py_requires, "declared": declared, "imported": imported, "configs": configs}
 
 
 def _is_private_symbol(qualname: str) -> bool:
     short_name = qualname.rsplit(".", 1)[-1]
-    return short_name.startswith("_") and not (
-        short_name.startswith("__") and short_name.endswith("__")
-    )
+    return short_name.startswith("_") and not (short_name.startswith("__") and short_name.endswith("__"))
 
 
 def _serialize_nodes(
-    resolved: resolve.ResolvedProject,
-    parallel_nodes: set[str],
-    unused_set: set[str],
+    resolved: resolve.ResolvedProject, parallel_nodes: set[str], unused_set: set[str]
 ) -> list[dict]:
     file_of_node = {n.id: n.file_id for n in resolved.nodes}
-    out: list[dict] = []
-    for node in resolved.nodes:
-        out.append(
-            {
-                "id": node.id,
-                "kind": node.kind,
-                "trigger": node.trigger,
-                "routeLabel": node.route_label,
-                "name": node.name,
-                "fileId": node.file_id,
-                "file": node.file,
-                "line": node.line,
-                "signature": node.signature,
-                "params": node.params,
-                "docstring": node.docstring,
-                "isAsync": node.is_async,
-                "isPrivate": _is_private_symbol(node.qualname),
-                "isParallel": node.id in parallel_nodes,
-                "isUnused": node.id in unused_set,
-                "hasStepFlow": node.has_stepflow,
-            }
-        )
+    out: list[dict] = [
+        {
+            "id": node.id,
+            "kind": node.kind,
+            "trigger": node.trigger,
+            "routeLabel": node.route_label,
+            "name": node.name,
+            "fileId": node.file_id,
+            "file": node.file,
+            "line": node.line,
+            "signature": node.signature,
+            "params": node.params,
+            "docstring": node.docstring,
+            "isAsync": node.is_async,
+            "isPrivate": _is_private_symbol(node.qualname),
+            "isParallel": node.id in parallel_nodes,
+            "isUnused": node.id in unused_set,
+            "hasStepFlow": node.has_stepflow,
+        }
+        for node in resolved.nodes
+    ]
     for art in resolved.artifacts:
         reads_by = sorted(art.reads_by, key=resolve.id_sort_key)
         writes_by = sorted(art.writes_by, key=resolve.id_sort_key)
-        read_files = sorted(
-            {file_of_node[nid] for nid in reads_by if nid in file_of_node},
-            key=resolve.id_sort_key,
-        )
-        write_files = sorted(
-            {file_of_node[nid] for nid in writes_by if nid in file_of_node},
-            key=resolve.id_sort_key,
-        )
         out.append(
             {
                 "id": art.id,
@@ -678,8 +621,8 @@ def _serialize_nodes(
                 "isParallel": False,
                 "isUnused": False,
                 "hasStepFlow": False,
-                "readFiles": read_files,
-                "writeFiles": write_files,
+                "readFiles": sorted({file_of_node[nid] for nid in reads_by if nid in file_of_node}, key=resolve.id_sort_key),
+                "writeFiles": sorted({file_of_node[nid] for nid in writes_by if nid in file_of_node}, key=resolve.id_sort_key),
                 "artifactKind": art.artifact_kind,
                 "zone": art.zone,
                 "namespace": art.namespace,
@@ -694,10 +637,9 @@ def _serialize_nodes(
 def _ordered_call_targets(resolved: resolve.ResolvedProject) -> dict[str, list[str]]:
     raw: dict[str, list[tuple[int, tuple[str, int, str], str]]] = {}
     for edge in resolved.edges:
-        if edge["kind"] != "call":
-            continue
-        first_ln = min((c["line"] for c in edge["calls"]), default=0)
-        raw.setdefault(edge["f"], []).append((first_ln, resolve.id_sort_key(edge["t"]), edge["t"]))
+        if edge["kind"] == "call":
+            first_ln = min((c["line"] for c in edge["calls"]), default=0)
+            raw.setdefault(edge["f"], []).append((first_ln, resolve.id_sort_key(edge["t"]), edge["t"]))
     return {caller: [t for _, _, t in sorted(items)] for caller, items in raw.items()}
 
 
@@ -711,28 +653,20 @@ def _direct_called_files(
     direct = {
         node_file[e["t"]]
         for e in resolved.edges
-        if e["kind"] == "call"
-        and (e["f"] in ep_nodes or node_file.get(e["f"]) in ep_file_ids)
-        and e["t"] in node_file
+        if e["kind"] == "call" and (e["f"] in ep_nodes or node_file.get(e["f"]) in ep_file_ids) and e["t"] in node_file
     }
     for flow in flows:
         for stage in flow.get("stages", []):
             direct.update(stage.get("fileIds", ()))
         for step in flow.get("steps", []):
             src_fid = step.get("sourceFileId")
-            if src_fid and src_fid not in ep_file_ids:
-                continue
-            tid = step.get("targetNodeId")
-            if tid in node_file:
+            if (not src_fid or src_fid in ep_file_ids) and (tid := step.get("targetNodeId")) in node_file:
                 direct.add(node_file[tid])
     return direct - ep_file_ids
 
 
 def _order_flow_files(
-    flows: list[dict],
-    ep_file_ids: set[str],
-    node_file: dict[str, str],
-    call_targets: dict[str, list[str]],
+    flows: list[dict], ep_file_ids: set[str], node_file: dict[str, str], call_targets: dict[str, list[str]]
 ) -> list[str]:
     visited_nodes: set[str] = set()
     ordered_fids: list[str] = []
@@ -760,10 +694,7 @@ def _order_flow_files(
     return ordered_fids
 
 
-def _collect_dag_stage_info(
-    flows: list[dict], ep_file_ids: set[str]
-) -> tuple[dict[str, int], dict[str, list[str]]]:
-    """Return contiguous DAG `(stage_order, file_task_ids)` for delegated stage files."""
+def _collect_dag_stage_info(flows: list[dict], ep_file_ids: set[str]) -> tuple[dict[str, int], dict[str, list[str]]]:
     stage_order: dict[str, int] = {}
     file_task_ids: dict[str, list[str]] = {}
     next_ord = 1
@@ -785,18 +716,8 @@ def _collect_dag_stage_info(
 
 
 def _compute_file_layout(
-    resolved: resolve.ResolvedProject,
-    flows: list[dict],
-    file_layers: dict[str, int],
-) -> tuple[
-    dict[str, int],
-    dict[str, int],
-    dict[str, int],
-    dict[str, int],
-    set[str],
-    dict[str, list[str]],
-]:
-    """Return `(tiers, exec_order, stage_order, module_rank, ep_file_ids, file_task_ids)`."""
+    resolved: resolve.ResolvedProject, flows: list[dict], file_layers: dict[str, int]
+) -> tuple[dict[str, int], dict[str, int], dict[str, int], dict[str, int], set[str], dict[str, list[str]]]:
     ep_nodes = {f["entrypointId"] for f in flows}
     node_file = {n.id: n.file_id for n in resolved.nodes}
     ep_file_ids = {node_file[nid] for nid in ep_nodes if nid in node_file}
@@ -804,22 +725,16 @@ def _compute_file_layout(
     direct_file_ids = _direct_called_files(resolved, flows, ep_nodes, ep_file_ids, node_file)
     stage_order, file_task_ids = _collect_dag_stage_info(flows, ep_file_ids)
 
-    tiers: dict[str, int] = {}
-    for f in resolved.files:
-        fid = f["id"]
-        if not ep_file_ids:
-            tiers[fid] = file_layers.get(fid, 0)
-        elif fid in ep_file_ids:
-            tiers[fid] = 0
-        elif fid in direct_file_ids:
-            tiers[fid] = 1
-        else:
-            tiers[fid] = 2
-
-    flow_fids = _order_flow_files(flows, ep_file_ids, node_file, call_targets)
-    stage_fids = sorted(stage_order, key=lambda fid: stage_order[fid])
-    ordered_fids: list[str] = list(stage_fids)
-    for fid in flow_fids:
+    tiers = {
+        f["id"]: (
+            file_layers.get(f["id"], 0)
+            if not ep_file_ids
+            else (0 if f["id"] in ep_file_ids else (1 if f["id"] in direct_file_ids else 2))
+        )
+        for f in resolved.files
+    }
+    ordered_fids = sorted(stage_order, key=lambda fid: stage_order[fid])
+    for fid in _order_flow_files(flows, ep_file_ids, node_file, call_targets):
         if fid not in ordered_fids:
             ordered_fids.append(fid)
     remaining = sorted(
@@ -829,50 +744,29 @@ def _compute_file_layout(
     ordered_fids.extend(f["id"] for f in remaining)
     exec_order = {fid: idx for idx, fid in enumerate(ordered_fids, 1)}
 
-    non_ep_files = [f for f in resolved.files if f["id"] not in ep_file_ids]
     topo_sorted = sorted(
-        non_ep_files,
-        key=lambda f: (
-            file_layers.get(f["id"], 0),
-            tiers.get(f["id"], 0),
-            exec_order.get(f["id"], 9999),
-            f["path"],
-        ),
+        (f for f in resolved.files if f["id"] not in ep_file_ids),
+        key=lambda f: (file_layers.get(f["id"], 0), tiers.get(f["id"], 0), exec_order.get(f["id"], 9999), f["path"]),
     )
     module_rank = {f["id"]: idx for idx, f in enumerate(topo_sorted, 1)}
     return tiers, exec_order, stage_order, module_rank, ep_file_ids, file_task_ids
 
 
-def _file_purpose(
-    fdict: dict, finfo: astparse.FileInfo | None, task_ids: list[str]
-) -> str:
+def _file_purpose(fdict: dict, finfo: astparse.FileInfo | None, task_ids: list[str]) -> str:
     if fdict.get("docstring"):
         return str(fdict["docstring"])
     if finfo is not None and finfo.header_comment:
         return finfo.header_comment
-    if task_ids:
-        return ", ".join(task_ids)
-    return ""
+    return ", ".join(task_ids) if task_ids else ""
 
 
-def _build_file_view(
-    resolved: resolve.ResolvedProject, flows: list[dict]
-) -> tuple[list[dict], dict]:
+def _build_file_view(resolved: resolve.ResolvedProject, flows: list[dict]) -> tuple[list[dict], dict]:
     file_ids = [f["id"] for f in resolved.files]
-    edge_pairs = [(e["source"], e["target"]) for e in resolved.file_edges]
-    layer_map, _ = resolve.layers_of(file_ids, edge_pairs)
-    (
-        tiers,
-        exec_order,
-        stage_order,
-        module_rank,
-        ep_file_ids,
-        file_task_ids,
-    ) = _compute_file_layout(resolved, flows, layer_map)
-    finfo_by_id = {
-        f["id"]: fi for f, fi in zip(resolved.files, resolved.file_infos, strict=True)
-    }
-
+    layer_map, _ = resolve.layers_of(file_ids, [(e["source"], e["target"]) for e in resolved.file_edges])
+    tiers, exec_order, stage_order, module_rank, ep_file_ids, file_task_ids = _compute_file_layout(
+        resolved, flows, layer_map
+    )
+    finfo_by_id = {f["id"]: fi for f, fi in zip(resolved.files, resolved.file_infos, strict=True)}
     def_counts: dict[str, int] = {fid: 0 for fid in file_ids}
     for n in resolved.nodes:
         is_block_dag = n.trigger == "dag" and n.signature.endswith(" [dag]")
@@ -924,42 +818,32 @@ def build(
     """Discover, parse, resolve, and derive the complete `CodeGraph`."""
     root_path = Path(root or ".").resolve()
     scan_dirs, scan_prefixes = _scan_dir_targets(paths, root_path)
-    discovered, _ = astparse.discover_files(paths or [], root_path, include_tests=include_tests)
+    discovered = astparse.discover_files(paths or [], root_path, include_tests=include_tests)
     file_infos = [astparse.parse_file(p, root_path) for p in discovered]
     resolved = resolve.resolve_project(file_infos, scan_prefixes=scan_prefixes)
-    flows = stepflow.build_stepflows(resolved)
+
+    dag_flows, absorbed_ep_ids = dagflow.build_dag_flows(resolved)
+    flows = stepflow.build_stepflows(resolved, absorbed_ep_ids=absorbed_ep_ids, extra_flows=dag_flows)
 
     raw_node_dicts = [{"id": n.id, "kind": n.kind, "name": n.name} for n in resolved.nodes] + [
         {"id": a.id, "kind": "artifact", "name": a.name} for a in resolved.artifacts
     ]
-
-    all_ids = [n["id"] for n in raw_node_dicts]
-    edge_pairs = [(e["f"], e["t"]) for e in resolved.edges]
-    _, cyclic = resolve.layers_of(all_ids, edge_pairs)
+    code_ids = [n.id for n in resolved.nodes]
+    call_edge_pairs = [(e["f"], e["t"]) for e in resolved.edges if e["kind"] == "call"]
+    _, cyclic = resolve.layers_of(code_ids, call_edge_pairs)
 
     edge_tuples = [(e["f"], e["t"], e["kind"]) for e in resolved.edges]
-    unused = resolve.orphans_of(
-        raw_node_dicts, edge_tuples, referenced=resolved.referenced_nodes
-    )
-    unused_set = set(unused)
+    unused = resolve.orphans_of(raw_node_dicts, edge_tuples, referenced=resolved.referenced_nodes)
 
     parallel_nodes: set[str] = set(resolved.parallel_helpers)
     for edge in resolved.edges:
         if edge["parallel"]:
             parallel_nodes.add(edge["f"])
             parallel_nodes.add(edge["t"])
-    for node in resolved.nodes:
-        if node.parallel_calls > 0 or node.parallel_kinds:
-            parallel_nodes.add(node.id)
 
-    nodes_out = _serialize_nodes(resolved, parallel_nodes, unused_set)
+    nodes_out = _serialize_nodes(resolved, parallel_nodes, set(unused))
     enriched_files, file_view = _build_file_view(resolved, flows)
     project_env = _extract_project_env(resolved, root_path, scan_dirs=scan_dirs)
-
-    derived = {
-        "unused": unused,
-        "cyclic": cyclic,
-    }
 
     return CodeGraph(
         root=root_path.name,
@@ -968,7 +852,7 @@ def build(
         edges=resolved.edges,
         step_flows=flows,
         file_view=file_view,
-        derived=derived,
+        derived={"unused": unused, "cyclic": cyclic},
         unresolved=resolved.unresolved,
         parse_errors=resolved.parse_errors,
         project_env=project_env,
@@ -976,19 +860,14 @@ def build(
 
 
 def _build_meta(graph: CodeGraph) -> dict:
-    nodes = graph.nodes
-    edges = graph.edges
+    nodes, edges = graph.nodes, graph.edges
     active_ep_ids = {f["entrypointId"] for f in graph.step_flows}
     return {
         "files": len(graph.files),
-        "entrypoints": sum(
-            1 for n in nodes if n["kind"] == "entrypoint" and n["id"] in active_ep_ids
-        ),
+        "entrypoints": sum(1 for n in nodes if n["kind"] == "entrypoint" and n["id"] in active_ep_ids),
         "notebooks": sum(1 for n in nodes if n["kind"] == "notebook"),
         "dags": sum(1 for n in nodes if n.get("trigger") == "dag" and n["id"] in active_ep_ids),
-        "scripts": sum(
-            1 for n in nodes if n.get("trigger") in {"main", "script"} and n["id"] in active_ep_ids
-        ),
+        "scripts": sum(1 for n in nodes if n.get("trigger") in {"main", "script"} and n["id"] in active_ep_ids),
         "apiRoutes": sum(1 for n in nodes if n.get("trigger") == "api"),
         "functions": sum(1 for n in nodes if n["kind"] == "function"),
         "artifacts": sum(1 for n in nodes if n["kind"] == "artifact"),
@@ -1051,9 +930,8 @@ def _mmd_collapsed_private_nodes(graph: CodeGraph) -> set[str]:
         nid = node["id"]
         if node["kind"] != "function" or not node.get("isPrivate") or nid in ep_ids:
             continue
-        fid = node.get("fileId", "")
         cids = callers_of.get(nid, ())
-        if all(node_file.get(cid) == fid for cid in cids):
+        if cids and all(node_file.get(cid) == node.get("fileId", "") for cid in cids):
             collapsed.add(nid)
     return collapsed
 
@@ -1065,17 +943,16 @@ def _mmd_trace_collapsed(
     collapsed: set[str],
 ) -> tuple[dict[str, bool], set[str]]:
     seen: dict[str, bool] = {}
-    queue: list[tuple[str, bool]] = list(start_nodes)
+    queue: deque[tuple[str, bool]] = deque(start_nodes)
     direct_vis: dict[str, bool] = {}
     write_arts: set[str] = set()
     while queue:
-        cur, par = queue.pop(0)
+        cur, par = queue.popleft()
         if cur in collapsed:
             if cur in seen and (seen[cur] or not par):
                 continue
             seen[cur] = seen.get(cur, False) or par
-            for art in write_adj.get(cur, ()):
-                write_arts.add(art)
+            write_arts.update(write_adj.get(cur, ()))
             for nxt, n_par in call_adj.get(cur, ()):
                 queue.append((nxt, par or n_par))
         else:
@@ -1084,32 +961,25 @@ def _mmd_trace_collapsed(
 
 
 def _mmd_collect_read_bridges(
-    graph: CodeGraph,
-    collapsed: set[str],
-    rev_call_adj: dict[str, list[str]],
+    graph: CodeGraph, collapsed: set[str], rev_call_adj: dict[str, list[str]]
 ) -> set[tuple[str, str]]:
     extra_reads: set[tuple[str, str]] = set()
     for edge in graph.edges:
         if edge["kind"] != "read" or edge["t"] not in collapsed:
             continue
         seen_c: set[str] = set()
-        queue = [edge["t"]]
+        queue = deque([edge["t"]])
         while queue:
-            cur = queue.pop(0)
+            cur = queue.popleft()
             if cur in seen_c:
                 continue
             seen_c.add(cur)
             for caller in rev_call_adj.get(cur, ()):
-                if caller in collapsed:
-                    queue.append(caller)
-                else:
-                    extra_reads.add((edge["f"], caller))
+                queue.append(caller) if caller in collapsed else extra_reads.add((edge["f"], caller))
     return extra_reads
 
 
-def _mmd_index_edges(
-    edges: list[dict], collapsed: set[str]
-) -> tuple[
+def _mmd_index_edges(edges: list[dict], collapsed: set[str]) -> tuple[
     dict[str, list[tuple[str, bool]]],
     dict[str, list[str]],
     dict[str, list[str]],
@@ -1132,11 +1002,9 @@ def _mmd_index_edges(
                 direct_calls[(src, dst)] = dict(edge)
         elif kind == "write" and src in collapsed:
             write_adj.setdefault(src, []).append(dst)
-        elif src not in collapsed and dst not in collapsed:
-            key = (src, dst, kind)
-            if key not in seen_art:
-                seen_art.add(key)
-                visible_art.append(edge)
+        elif src not in collapsed and dst not in collapsed and (key := (src, dst, kind)) not in seen_art:
+            seen_art.add(key)
+            visible_art.append(edge)
     return call_adj, rev_call_adj, write_adj, direct_calls, visible_art, seen_art
 
 
@@ -1147,19 +1015,12 @@ def _mmd_merge_bridged_calls(
         if (src, dst) in direct_calls:
             direct_calls[(src, dst)]["parallel"] = bool(direct_calls[(src, dst)].get("parallel") or par)
         else:
-            direct_calls[(src, dst)] = {
-                "f": src,
-                "t": dst,
-                "kind": "call",
-                "calls": [{"line": 0, "args": ""}],
-                "parallel": par,
-            }
+            direct_calls[(src, dst)] = {"f": src, "t": dst, "kind": "call", "calls": [{"line": 0, "args": ""}], "parallel": par}
 
 
 def _mmd_bridge_edges(graph: CodeGraph, collapsed: set[str]) -> list[dict]:
     if not collapsed:
         return list(graph.edges)
-
     call_adj, rev_call_adj, write_adj, direct_calls, visible_art, seen_art = _mmd_index_edges(
         graph.edges, collapsed
     )
@@ -1206,29 +1067,25 @@ def _mmd_stage_label(st: dict) -> str:
 
 def _mmd_stage_targets(
     st: dict,
-    fl: dict,
     ep_id: str,
     step_by_id: dict[str, dict],
     node_by_id: dict[str, dict],
     ep_calls: dict[str, list[str]],
     collapsed: set[str],
 ) -> list[str]:
-    st_fids = set(st.get("fileIds", ()))
     targets: list[str] = []
-    for nid in ep_calls.get(ep_id, ()):
-        if nid in collapsed or nid not in node_by_id:
-            continue
-        if node_by_id[nid].get("fileId") in st_fids and nid not in targets:
-            targets.append(nid)
     for sid in st.get("stepIds", ()):
         step = step_by_id.get(sid, {})
         for key in ("callerNodeId", "targetNodeId"):
             nid = step.get(key) or ""
-            if not nid or nid == ep_id or nid in collapsed or nid not in node_by_id:
-                continue
-            nfid = node_by_id[nid].get("fileId")
-            if (nfid in st_fids or nid in ep_calls.get(ep_id, ())) and nid not in targets:
+            if nid and nid != ep_id and nid not in collapsed and nid in node_by_id and nid not in targets:
                 targets.append(nid)
+    if targets:
+        return targets
+    st_fids = set(st.get("fileIds", ()))
+    for nid in ep_calls.get(ep_id, ()):
+        if nid not in collapsed and nid in node_by_id and node_by_id[nid].get("fileId") in st_fids and nid not in targets:
+            targets.append(nid)
     return targets
 
 
@@ -1246,8 +1103,8 @@ def _mmd_format_stage_edge(fi: int, se: dict, stages: list[dict]) -> str:
     dst_st = stages[d_i] if 0 <= d_i < len(stages) else {}
     labels = list(se.get("labels", ()))
     if dst_st.get("conditional") and dst_st.get("condition"):
-        cond_lbl = _mmd_clean(f"if {dst_st['condition']}")
-        full_lbl = f"{cond_lbl} · {', '.join(labels)}" if labels else cond_lbl
+        cond_lbl = f"if {dst_st['condition']}"
+        full_lbl = _mmd_clean(f"{cond_lbl} · {', '.join(labels)}" if labels else cond_lbl)
         return f'    ST_{fi}_{s_i} -.->|"{full_lbl}"| ST_{fi}_{d_i}'
     if labels:
         return f'    ST_{fi}_{s_i} -->|"{_mmd_clean(", ".join(labels))}"| ST_{fi}_{d_i}'
@@ -1255,9 +1112,7 @@ def _mmd_format_stage_edge(fi: int, se: dict, stages: list[dict]) -> str:
 
 
 def _mmd_collect_dag_lines(
-    graph: CodeGraph,
-    bridged_edges: list[dict],
-    collapsed: set[str],
+    graph: CodeGraph, bridged_edges: list[dict], collapsed: set[str]
 ) -> tuple[dict[str, list[str]], list[str], set[tuple[str, str]]]:
     dag_flows = [fl for fl in graph.step_flows if fl.get("trigger") == "dag" and fl.get("stages")]
     if not dag_flows:
@@ -1284,7 +1139,7 @@ def _mmd_collect_dag_lines(
         for si, st in enumerate(stages):
             st_nid = f"ST_{fi}_{si}"
             bucket.append(_mmd_format_stage_node(st_nid, st))
-            for tid in _mmd_stage_targets(st, fl, ep_id, step_by_id, node_by_id, ep_calls, collapsed):
+            for tid in _mmd_stage_targets(st, ep_id, step_by_id, node_by_id, ep_calls, collapsed):
                 extra_edges.append(f"    {st_nid} --> {tid}")
                 suppressed_calls.add((ep_id, tid))
 
@@ -1294,7 +1149,11 @@ def _mmd_collect_dag_lines(
 
         root_indices = [i for i in range(len(stages)) if i not in incoming_stages] or [0]
         for r_i in root_indices if ep_id else ():
-            extra_edges.append(f"    {ep_id} --> ST_{fi}_{r_i}")
+            dst_st = stages[r_i]
+            if dst_st.get("conditional") and dst_st.get("condition"):
+                extra_edges.append(f'    {ep_id} -.->|"{_mmd_clean("if " + str(dst_st["condition"]))}"| ST_{fi}_{r_i}')
+            else:
+                extra_edges.append(f"    {ep_id} --> ST_{fi}_{r_i}")
 
     return stage_nodes_by_file, extra_edges, suppressed_calls
 
@@ -1320,8 +1179,7 @@ def _mmd_render_edge_line(edge: dict, suppressed_calls: set[tuple[str, str]]) ->
         if (src, dst) in suppressed_calls:
             return None
         lbl = _mmd_edge_label(edge)
-        arrow = f'-->|"{lbl}"|' if lbl else "-->"
-        return f"    {src} {arrow} {dst}"
+        return f'    {src} -->|"{lbl}"| {dst}' if lbl else f"    {src} --> {dst}"
     return f'    {src} -.->|"{kind}"| {dst}'
 
 
@@ -1346,12 +1204,11 @@ def to_mermaid(graph: CodeGraph) -> str:
         fid = finfo["id"]
         group = nodes_by_file.get(fid, [])
         dag_st_lines = stage_nodes_by_file.get(fid, [])
-        if not group and not dag_st_lines:
-            continue
-        lines.append(f'    subgraph {fid}["{_mmd_clean(finfo["path"])}"]')
-        lines.extend(_mmd_node_line(node) for node in group)
-        lines.extend(dag_st_lines)
-        lines.append("    end")
+        if group or dag_st_lines:
+            lines.append(f'    subgraph {fid}["{_mmd_clean(finfo["path"])}"]')
+            lines.extend(_mmd_node_line(node) for node in group)
+            lines.extend(dag_st_lines)
+            lines.append("    end")
 
     if "" in stage_nodes_by_file:
         lines.append('    subgraph DAG_STAGES["DAG Stages"]')
@@ -1365,8 +1222,7 @@ def to_mermaid(graph: CodeGraph) -> str:
 
     lines.extend(dag_stage_edges)
     for edge in bridged_edges:
-        rendered = _mmd_render_edge_line(edge, suppressed_calls)
-        if rendered:
+        if rendered := _mmd_render_edge_line(edge, suppressed_calls):
             lines.append(rendered)
 
     return "\n".join(lines) + "\n"

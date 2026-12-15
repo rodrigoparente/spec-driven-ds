@@ -25,6 +25,34 @@ def _write(base: pathlib.Path, rel: str, text: str) -> pathlib.Path:
     return target
 
 
+def _extract_payload(html: str) -> dict:
+    raw = html.split('<script type="application/json" id="graph-data">', 1)[1].split(
+        "</script>", 1
+    )[0]
+    return json.loads(raw)
+
+
+def _assert_safe_offline_html(html: str, tpl: str | None = None) -> None:
+    tpl_text = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8") if tpl is None else tpl
+    assert "%%GRAPH_DATA%%" not in html
+    urls = re.findall(r"https?://[^\s\"'<>]+", html)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "alert(",
+        "confirm(",
+        "prompt(",
+        "fetch(",
+        "XMLHttpRequest",
+    ):
+        assert forbidden not in tpl_text
+
+
 @pytest.fixture()
 def sample_project(tmp_path: pathlib.Path) -> pathlib.Path:
     """Create a realistic DS/MLE repo with chained calls, parallel work, and tests."""
@@ -635,23 +663,7 @@ def test_mermaid_determinism_and_security(
     assert 'kind:"artifacts"' in jump_block
     skill_md = (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf-8")
     assert "NOT" in skill_md and ".mmd" in skill_md
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-        "alert(",
-        "confirm(",
-        "prompt(",
-        "fetch(",
-        "XMLHttpRequest",
-    ):
-        assert forbidden not in tpl
-
-    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    _assert_safe_offline_html(html1, tpl)
     assert "</script><img" not in html1
     assert "\\u003c/script\\u003e\\u003cimg" in html1
 
@@ -739,8 +751,7 @@ def test_dependencies_and_config_extraction_and_secret_safety(tmp_path: pathlib.
     assert "SUPER_SECRET_EXAMPLE_VAL" not in html
     assert "SECRET_DIR_VAL" not in html
     assert "URL_SECRET_TOKEN" not in html
-    urls = re.findall(r"https?://[^\s\"'<>]+", html)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    _assert_safe_offline_html(html)
     assert "learning_rate" in html
     assert "DB_URL" in html
 
@@ -823,13 +834,13 @@ def test_extraction_precision_and_edge_cases(tmp_path: pathlib.Path) -> None:
     assert any(s["calleeName"] == "worker" and s["parallel"] for s in runner_flow["steps"])
 
     # Explicit tests/ path and root *.py + --include-tests
-    explicit_tests, _ = astparse.discover_files(["tests"], tmp_path, include_tests=False)
+    explicit_tests = astparse.discover_files(["tests"], tmp_path, include_tests=False)
     assert [p.relative_to(tmp_path).as_posix() for p in explicit_tests] == ["tests/test_smoke.py"]
 
     root_proj = tmp_path / "root_only"
     _write(root_proj, "app.py", "print(1)\n")
     _write(root_proj, "tests/test_root.py", "def test_r():\n    pass\n")
-    both_files, _ = astparse.discover_files([], root_proj, include_tests=True)
+    both_files = astparse.discover_files([], root_proj, include_tests=True)
     assert [p.relative_to(root_proj).as_posix() for p in both_files] == [
         "app.py",
         "tests/test_root.py",
@@ -842,7 +853,7 @@ def test_excluded_data_and_models_dirs(tmp_path: pathlib.Path) -> None:
     _write(tmp_path, "models/export.py", "y = 2\n")
     _write(tmp_path, "docs/helper.py", "z = 3\n")
 
-    found, _ = astparse.discover_files(["."], tmp_path)
+    found = astparse.discover_files(["."], tmp_path)
     rels = [p.relative_to(tmp_path).as_posix() for p in found]
     assert rels == ["src/app.py"]
 
@@ -2289,24 +2300,11 @@ def test_html_callsite_chips_context_badges_and_nested_steps(tmp_path: pathlib.P
     ):
         assert marker in tpl
 
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-        "fetch(",
-        "XMLHttpRequest",
-        "makeNestedTree",
-        "times total",
-    ):
-        assert forbidden not in tpl
+    _assert_safe_offline_html(html1, tpl)
+    assert "makeNestedTree" not in tpl
+    assert "times total" not in tpl
 
-    payload_raw = html1.split('<script type="application/json" id="graph-data">', 1)[1].split(
-        "</script>", 1
-    )[0]
-    data = json.loads(payload_raw)
+    data = _extract_payload(html1)
     shared_node = next(n for n in data["nodes"] if n["name"] == "check_code")
     inc_edges = [e for e in data["edges"] if e["t"] == shared_node["id"] and e["kind"] == "call"]
     all_calls = [c for e in inc_edges for c in e["calls"]]
@@ -2534,10 +2532,7 @@ def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.P
     ):
         assert marker in tpl
 
-    payload_raw = html1.split('<script type="application/json" id="graph-data">', 1)[1].split(
-        "</script>", 1
-    )[0]
-    data = json.loads(payload_raw)
+    data = _extract_payload(html1)
     nb_flow = next(f for f in data["stepFlows"] if f["name"] == "01_notes_and_code.py")
     assert nb_flow["stageKind"] == "stages"
     assert nb_flow["stages"] == [
@@ -2545,21 +2540,9 @@ def test_html_ordered_module_calls_pinned_map_and_wide_menus(tmp_path: pathlib.P
     ]
     assert nb_flow["steps"][0]["sectionDisplay"] == "Execute Helper"
 
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-        "fetch(",
-        "XMLHttpRequest",
-        "makeNestedTree",
-        "times total",
-    ):
-        assert forbidden not in tpl
-    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    _assert_safe_offline_html(html1, tpl)
+    assert "makeNestedTree" not in tpl
+    assert "times total" not in tpl
 
 
 def test_dag_multi_file_stage_emits_all_file_ids_and_depth_one_unwrap(
@@ -2836,19 +2819,7 @@ def test_same_file_phase_collapse_depth_two_modules_and_cross_module_phases(
         "nav-sub-lbl",
     ):
         assert removed not in tpl
-    for forbidden in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "document.write",
-        "eval(",
-        "new Function",
-        "fetch(",
-        "XMLHttpRequest",
-    ):
-        assert forbidden not in tpl
-    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    _assert_safe_offline_html(html1, tpl)
 
 
 def test_notebook_and_dag_non_regression_with_same_file_helpers(
@@ -3500,15 +3471,338 @@ def test_p3_entrypoint_defined_in_file_and_sidebar_modules(tmp_path: pathlib.Pat
         assert present in tpl
     stage_sec_body = tpl.split("function renderStageSections(", 1)[1].split("function renderFlowPage(", 1)[0]
     assert "appendDefinedInFileSection" not in stage_sec_body
-    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
-        assert forbidden not in tpl
-    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
-    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+    _assert_safe_offline_html(html1, tpl)
 
 
+def test_astparse_while_encoding_and_pep701_fstrings(tmp_path: pathlib.Path) -> None:
+    """Airflow while loops, bad indentation/encoding, and multiline f-strings parse safely."""
+    _write(
+        tmp_path,
+        "dags/while_dag.py",
+        """
+        from airflow import DAG
+        from airflow.operators.python import PythonOperator
+
+        def run_step():
+            return 1
+
+        with DAG("while_dag") as dag:
+            flag = True
+            while flag:
+                t1 = PythonOperator(task_id="loop_step", python_callable=run_step)
+                flag = False
+        """,
+    )
+    _write(tmp_path, "src/bad_indent.py", "def broken():\nreturn 1\n")
+    raw_bin = tmp_path / "src/non_utf8.py"
+    raw_bin.write_bytes(b"x = '\xff\xfe'\n")
+    _write(
+        tmp_path,
+        "src/fstring_cells.py",
+        '''
+        def render_sql():
+            q = f"""
+        # %% not a cell
+        SELECT {1 + 1}
+        """
+            return q
+        ''',
+    )
+
+    graph = model.build([], root=str(tmp_path))
+    by_path = {f["path"]: f for f in graph.files}
+    assert any("bad_indent.py" in pe["file"] for pe in graph.parse_errors)
+    assert by_path["src/fstring_cells.py"]["isNotebook"] is False
+    assert any(fl["name"] == "while_dag" for fl in graph.step_flows)
 
 
+def test_secret_redaction_nested_defaults_and_filenames(tmp_path: pathlib.Path) -> None:
+    """Secrets in defaults, nested args, Variable defaults, and secret filenames never leak."""
+    _write(
+        tmp_path,
+        "dags/secret_dag.py",
+        """
+        from airflow import DAG
+        from airflow.models import Variable
+        from airflow.operators.python import PythonOperator
+
+        def connect(cfg, token=None):
+            return cfg
+
+        def run(api_key: str = "sk-default-secret"):
+            sec = Variable.get("SECRET_API_CFG", default_var='{"api_key": "v-secret-99"}')
+            return connect({"password": "nested-secret", "ok": "safe_val"}, token="tok-secret")
+        """,
+    )
+    _write(tmp_path, "config/api_key.json", '{"key": "file-secret"}\n')
+    _write(tmp_path, "config/passwd.cfg", '[auth]\npass = file-secret\n')
+
+    payload = model.to_payload(model.build([], root=str(tmp_path)))
+    dumped = json.dumps(payload)
+    for leaked in ("sk-default-secret", "v-secret-99", "nested-secret", "tok-secret", "file-secret"):
+        assert leaked not in dumped
+    assert "***" in dumped
+    cfg_paths = {c["path"] for c in payload["projectEnv"]["configs"]}
+    assert "config/api_key.json" not in cfg_paths
+    assert "config/passwd.cfg" not in cfg_paths
+    var_cfg = next(
+        c for c in payload["projectEnv"]["configs"] if c["path"] == "Variable:SECRET_API_CFG"
+    )
+    secret_kd = next(k for k in var_cfg["keyDetails"] if k["name"] == "SECRET_API_CFG")
+    assert secret_kd["required"] is False
+    assert secret_kd["default"] is None
+    assert secret_kd["hasDefault"] is True
 
 
+def test_tarjan_scc_and_read_write_non_cycle(tmp_path: pathlib.Path) -> None:
+    """Read/write artifact edges never form call cycles; downstream acyclic nodes stay acyclic."""
+    _write(
+        tmp_path,
+        "src/cycles.py",
+        """
+        import pandas as pd
+
+        def refresh():
+            df = pd.read_csv("data/state.csv")
+            df.to_csv("data/state.csv")
+
+        def cycle_a():
+            return cycle_b()
+
+        def cycle_b():
+            return cycle_a()
+
+        def acyclic_caller():
+            refresh()
+            return cycle_a()
+        """,
+    )
+    payload = model.to_payload(model.build([], root=str(tmp_path)))
+    by_name = {n["name"]: n["id"] for n in payload["nodes"]}
+    cyclic = set(payload["derived"]["cyclic"])
+    assert by_name["cycle_a"] in cyclic
+    assert by_name["cycle_b"] in cyclic
+    assert by_name["refresh"] not in cyclic
+    assert by_name["acyclic_caller"] not in cyclic
 
 
+def test_alias_collision_internal_roots_and_duplicate_mains(tmp_path: pathlib.Path) -> None:
+    """Nested modules never shadow stdlib/third-party names; colliding mains get unique titles."""
+    _write(tmp_path, "src/app/yaml.py", "def parse():\n    return {}\n")
+    _write(tmp_path, "src/app/other.py", "def noop():\n    return 1\n")
+    _write(
+        tmp_path,
+        "src/jobs/a/main.py",
+        """
+        import yaml
+        from app.other import noop
+
+        yaml.safe_load("{}")
+        noop()
+        """,
+    )
+    _write(tmp_path, "src/jobs/b/main.py", "from app.yaml import parse\nparse()\n")
+
+    payload = model.to_payload(model.build([], root=str(tmp_path)))
+    imported = {p["name"] for p in payload["projectEnv"]["imported"]}
+    assert "yaml" in imported
+    titles = [f["displayTitle"] for f in payload["stepFlows"]]
+    assert len(titles) == 2
+    assert len(set(titles)) == 2
+
+
+def test_subclass_mro_param_shadowing_and_callback_propagation(tmp_path: pathlib.Path) -> None:
+    """Empty subclasses inherit methods, params shadow globals, and 2-hop callbacks propagate."""
+    _write(
+        tmp_path,
+        "src/service.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        class BaseRepo:
+            def fetch(self):
+                return 1
+
+        class ChildRepo(BaseRepo):
+            pass
+
+        def helper():
+            return 2
+
+        def shadow(helper):
+            return helper()
+
+        def worker(x):
+            return x + 1
+
+        def dispatch(cb):
+            with ThreadPoolExecutor() as pool:
+                return list(pool.map(cb, [1, 2]))
+
+        def runner(fn):
+            return dispatch(cb=fn)
+
+        def entry():
+            repo = ChildRepo()
+            repo.fetch()
+            shadow(worker)
+            return runner(worker)
+        """,
+    )
+    graph = model.build([], root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes}
+    call_pairs = {(e["f"], e["t"]) for e in graph.edges if e["kind"] == "call"}
+    assert (by_name["entry"]["id"], by_name["BaseRepo.fetch"]["id"]) in call_pairs
+    assert (by_name["shadow"]["id"], by_name["helper"]["id"]) not in call_pairs
+    assert (by_name["dispatch"]["id"], by_name["worker"]["id"]) in call_pairs
+    assert by_name["runner"]["isParallel"] is True
+
+
+def test_artifact_gating_chained_io_and_for_defuse(tmp_path: pathlib.Path) -> None:
+    """Non-path literals are gated out; chained I/O and for-loop def-use resolve accurately."""
+    _write(
+        tmp_path,
+        "src/pipeline.py",
+        """
+        import pandas as pd
+
+        def read_env(name):
+            return name
+
+        def load_config(env):
+            return env
+
+        def fetch_rows():
+            return pd.read_sql("SELECT * FROM events", object())
+
+        def process_row(row):
+            return row
+        """,
+    )
+    _write(
+        tmp_path,
+        "run_it.py",
+        """
+        from pathlib import Path
+        from src.pipeline import fetch_rows, load_config, process_row, read_env
+
+        def main():
+            cfg = load_config("prod")
+            env = read_env("prod")
+            df = fetch_rows()
+            Path("data/out.txt").write_text("hi")
+            df.dropna().to_csv("data/clean.csv")
+            for item in fetch_rows():
+                process_row(item)
+            return cfg, env
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    payload = model.to_payload(model.build(["src/pipeline.py", "run_it.py"], root=str(tmp_path)))
+    art_files = {n["file"] for n in payload["nodes"] if n["kind"] == "artifact"}
+    assert "data/out.txt" in art_files
+    assert "data/clean.csv" in art_files
+    assert "prod" not in art_files
+    assert "SELECT * FROM events" not in art_files
+    reasons = [u["reason"] for u in payload["unresolved"]]
+    assert "non-literal read dataset" not in reasons
+
+    flow = payload["stepFlows"][0]
+    proc_step = next(s for s in flow["steps"] if s["calleeName"] == "process_row")
+    assert proc_step["directDeps"]
+
+
+def test_dag_self_xcom_nested_tg_partial_expand_and_mermaid(tmp_path: pathlib.Path) -> None:
+    """DAG handles self-XCom, nested TaskGroups, partial().expand(), pip extras, and Mermaid."""
+    _write(
+        tmp_path,
+        "dags/complex_dag.py",
+        """
+        from airflow.decorators import dag, task
+        from airflow.utils.task_group import TaskGroup
+        from airflow.operators.bash import BashOperator
+
+        def _private_helper():
+            return 1
+
+        @task
+        def extract():
+            return [1, 2]
+
+        @task
+        def transform(x):
+            return x * 2
+
+        @task
+        def load(rows):
+            return len(rows)
+
+        @dag(dag_id="complex_dag")
+        def build_dag():
+            if ENV == "prod":
+                cond = BashOperator(
+                    task_id="prod_only",
+                    bash_command="echo prod",
+                    metadata={"PIP_PACKAGES": "pandas>=2.2,<3.0, pkg[a,b]>=1.0,"},
+                )
+            with TaskGroup("outer"):
+                with TaskGroup("inner"):
+                    data = extract()
+                    data = transform.partial(multiplier=2).expand(x=data)
+                    load(data)
+        build_dag()
+        """,
+    )
+    graph = model.build([], root=str(tmp_path))
+    mmd = model.to_mermaid(graph)
+    declared = {d["name"]: d["spec"] for d in graph.project_env["declared"]}
+    assert "pandas" in declared and declared["pandas"] == ">=2.2,<3.0"
+    assert "pkg[a,b]" in declared or (
+        "pkg" in declared and "[a,b]>=1.0" in declared["pkg"]
+    )
+
+    dag_flow = graph.step_flows[0]
+    titles = [st["title"] for st in dag_flow["stages"]]
+    assert titles == ["prod_only", "outer.inner"]
+    inner_stage = dag_flow["stages"][1]
+    assert set(inner_stage["taskIds"]) == {"extract", "transform", "load"}
+    by_callee = {s["calleeName"]: s for s in dag_flow["steps"]}
+    assert any(
+        d["stepId"] == by_callee["extract"]["id"] for d in by_callee["transform"]["directDeps"]
+    )
+    assert any(
+        d["stepId"] == by_callee["transform"]["id"] for d in by_callee["load"]["directDeps"]
+    )
+    assert any(
+        s.get("parallel") and s.get("parallelKind") == "airflow.expand"
+        for s in dag_flow["steps"]
+    )
+    assert any(st.get("conditional") and "ENV == 'prod'" in st.get("condition", "") for st in dag_flow["stages"])
+    assert "-.->" in mmd and "ENV == 'prod'" in mmd
+    assert any(n["name"] == "_private_helper" for n in graph.nodes)
+    assert "_private_helper" in mmd
+
+
+def test_template_contract_updated_ui_markers() -> None:
+    """graph-template.html preserves updated UI/security markers and excludes removed legacy code."""
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert tpl.count("%%GRAPH_DATA%%") == 1
+    for present in (
+        "TODO(security)",
+        "--font-mono",
+        "stage-nav-chips",
+        "step-nested-item.flash",
+        "Pinned · 2×click",
+        "appendStageBadges",
+        "appendStageNavChips",
+        "makeExpandCollapseActions",
+        "siblingFlow",
+        "(defaulted)",
+    ):
+        assert present in tpl
+    for removed in (".key-chip.opt", "stepHitsByTargetLine", "openTarget", "edgeRec.callCount"):
+        assert removed not in tpl
+    rendered = render.render_html(tpl, {"nodes": [], "files": [], "edges": [], "stepFlows": []})
+    _assert_safe_offline_html(rendered, tpl)

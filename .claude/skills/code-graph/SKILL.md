@@ -8,14 +8,14 @@ argument-hint: "[paths or options]"
 
 ## Overview
 
-Derive (read-only) a layered, non-redundant **Project Mental Map** directly from Python source files via Python's `ast` module. The source files (`src/`, `notebooks/py/*.py`, or explicit paths) are the **single source of truth** — the map reflects only what static AST parsing observes and flags dynamic/ambiguous calls instead of guessing edges.
+Derive (read-only) a layered, non-redundant **Project Mental Map** directly from Python source files via Python's `ast` module. Project files (`src/`, `notebooks/py/`, `dags/`, `plugins/`, `include/`, `app/`, `pipelines/`, `workflows/`, explicit paths, or root fallback) are the **single source of truth** — the map reflects only what static AST parsing observes and flags dynamic/ambiguous calls instead of guessing edges.
 
-This skill only *renders a view*. It never modifies project source files, specs, or notebooks, and never executes project code. Each section compounds understanding without repeating information:
+This skill only *renders a view*. It never modifies project source files, specs, or notebooks, and never executes project code. Each view compounds understanding without repeating information (detailed rules live in [extraction.md](references/extraction.md) and [interaction.md](references/interaction.md)):
 
-- **Project Map:** Full-viewport pan/zoom project dependency map with tiers stacked top-to-bottom (`ENTRYPOINTS` → `MODULES` → `HELPERS` → `ARTIFACTS`) and modules ordered left-to-right within each tier, function-count edge labels, and `fn ×N` hover chips.
-- **Dependencies & Config:** Declared dependencies (`pyproject.toml`, `requirements*.txt`, and runtime operator `PIP_PACKAGES`), third-party imports mapped to files (with submodule resolution for namespace/compound packages such as `google.genai` and `google.cloud.bigquery`), and structural key/section names separated into **DAG & Pipeline** (including `Variable.get(...)` required vs. defaulted key names), **Application**, and **Project & Tooling** configuration (secret files, raw values, and secret defaults strictly excluded).
-- **Entrypoints:** Sequential step walkthroughs per entrypoint (`notebook`, Airflow `dag`, `__main__`/script, CLI, API); multi-stage/task/step entrypoints open a 2nd-column navigation menu (`Tasks`/`Stages`/`Steps`) and merge consecutive calls to the same function. Captures full Airflow operator metadata (`task_id`, operator class, `main`, `arguments`, `pyfiles`, safe `metadata`, `outlets`/`inlets`), Dummy/non-delegated operators, and conditional stages (`if ...`). Below the steps on each entrypoint page, a **`Defined in this file (N)`** section lists functions/classes defined in that file once per file, badged `"in flow · step #N"` (jumping to the step) or `"not called directly"`.
-- **Modules:** Called modules defining functions/classes (`def`/`class`, including absorbed step scripts numbered by `execOrder`), clearly distinguishing DAG `Stage #N` from topological `Module rank #M`, with 2-column collapsible function rows, file purpose fallback (docstring → leading comment block → operator `task_id`), parent-qualified names when basenames collide (`extract/main.py`), and cross-file call links. Entrypoint files appear once under **Entrypoints** rather than in a duplicate **Modules** subgroup.
+- **Project Map:** Pan/zoom execution-ordered module & artifact map (`ENTRYPOINTS` → `MODULES` → `HELPERS` → `ARTIFACTS`) with function-count edge labels, reads/writes edges, and pinned card/edge inspection.
+- **Dependencies & Config:** Declared & runtime packages (`pyproject.toml`, `requirements*.txt`, operator `PIP_PACKAGES`), third-party imports mapped to files, and structural key/section names split into **DAG & Pipeline**, **Application**, and **Project & Tooling** tables (secrets strictly excluded).
+- **Entrypoints:** Sequential step walkthroughs (`notebook`, Airflow `dag`, `__main__`/script, CLI, API) with adaptive `Tasks`/`Stages`/`Phases`/`Steps` subnav, merged repeated calls (`×N`), def-use `uses #N` & literal artifact tags, and once-per-file `Defined in this file (N)` listings.
+- **Modules & Diagnostics:** 2-column collapsible function accordions (`Called by`, `Calls`, `Reads`/`Writes`, signatures, param tables, `Stage #N` vs. `Module rank #M` badges), literal artifact accordions, and explicit call cycles / parse errors / unresolved dynamic calls.
 
 ## When to Use
 
@@ -27,10 +27,10 @@ Do **NOT** use to edit project code (`code` skill).
 
 ## Source of Truth Contract
 
-- Parse **only** `.py` files via Python's `ast` module (never `.ipynb`, `.env*`, or `~/.ssh`). For **Dependencies & Config**, extract only package specs (`pyproject.toml`, `requirements*.txt`) and structural top-level key/section names (`.env` / credential files and raw config values are never read or serialized).
-- Default scan scope: `src/`, `notebooks/py/`, `dags/`, `plugins/`, `include/`, `app/`, `pipelines/`, and `workflows/` (skipping `tests/`, `data/`, `models/`, `docs/`, `mlruns/`, `wandb/`, etc. unless explicitly targeted or `--include-tests` is passed; falling back to root `*.py` and top-level package directories with `__init__.py` when none exist).
-- Never execute project code, import project modules dynamically, or invent edges for dynamic dispatch (`getattr`, subscript lookups, dynamic callbacks). Value references (`.transform(fn)`, `type=fn`, UDFs, decorators, parameter defaults, aliases) count as uses rather than `unused`, and static call-site callbacks (`worker_fn=`, `write_batch=`, lambdas, closures) resolve `wrapper → target` edges while flagging genuinely dynamic/unknown values on the **Diagnostics** page.
-- Variable dependencies (`uses #N`) and literal dataset/file I/O tags inside each step are derived strictly from static AST variable def-use, `Config.*` literal class constants, and literal path analysis (dataset `zone`/`namespace`/`dataset`, `mode`/`partition_by`, and producer→consumer edges; non-literal paths become `unresolved`); explicit concurrency (`ThreadPoolExecutor`, `ProcessPoolExecutor`, `joblib.Parallel`, `asyncio.gather`) and parallel wrapper helpers (`⚡`) propagate to callers/workers without guessing hidden mutations or side effects.
+- Parse **only** `.py` files via Python's `ast` module (never `.ipynb`, `.env*`, or `~/.ssh`). For **Dependencies & Config**, extract only package specs and structural key/section names — secret files, secret keys/defaults, and raw values are never read or serialized.
+- Default scan scope matches `CODE_DEFAULT_DIRS`: `src/`, `notebooks/py/`, `dags/`, `plugins/`, `include/`, `app/`, `pipelines/`, and `workflows/` (falling back to root `*.py` + top-level package directories with `__init__.py` when none exist; skipping `tests/`, `test/`, `data/`, `models/`, `docs/`, `mlruns/`, `wandb/`, etc. unless explicitly targeted or `--include-tests` is passed).
+- Never execute project code, import project modules dynamically, or invent edges for dynamic dispatch (`getattr`, subscript lookups, unknown dynamic callbacks). Value references and static call-site callbacks count as uses and resolve where statically known, while genuine unknowns surface on **Diagnostics**.
+- Variable def-use (`uses #N`), literal dataset/file artifacts (`mode`/`partition_by`/producer→consumer edges), and explicit concurrency propagation (`⚡`) come strictly from static AST analysis. See [extraction.md](references/extraction.md) for exact rules.
 
 ## How to Run
 
@@ -63,18 +63,18 @@ Report only the one-line summary counts and the written `.html` / `.mmd` paths (
 scripts/
   astparse.py         file discovery, Jupytext `# %%` & comment sections, command/script targets, Airflow decorators
   resolve.py          cross-file symbols, multi-root/re-export & script/module resolution, calls, artifacts, DAG layers
-  dagflow.py          Airflow DAG tasks, any operator/factory target expansion, TaskGroups, `>>` edges, stage grouping
-  stepflow.py         two-pass flow orchestration, delegated step absorption, `__main__` & phase unwrapping
-  model.py            compose model, active-flow tiers & `execOrder` ranking, categorized configs, JSON & Mermaid
+  stepflow.py         shared spine phase builder, depth-1 closure expansion, transitive reduction, standard Step Flows
+  dagflow.py          Airflow DAG tasks, operator/factory expansion, TaskGroups, `>>` & XCom edges, stage grouping
+  model.py            orchestrate DAG + Step Flows, active-flow tiers & `execOrder` ranking, categorized configs, JSON & Mermaid
   render.py           CLI entrypoint, single-placeholder compact JSON injection, write HTML + `.mmd`
   graph-template.html static offline Project Mental Map (Sidebar + Tasks/Stages/Steps subnav + Project Map / Modules)
-  test_code_graph.py  pytest suite (single/multi-notebook, Airflow Classic/TaskFlow, API, CLI, library, security, determinism)
+  test_code_graph.py  pytest suite (notebooks, Airflow Classic/TaskFlow, API, CLI, library, security, determinism)
 references/
-  extraction.md       AST rules, notebook/comment sections, Airflow extraction, chained calls, execution order, Step Flow
+  extraction.md       AST rules, notebook/comment sections, Airflow extraction, resolution, execution order, Step Flow
   interaction.md      adaptive sidebar/stage navigation, collapsible Module rows, separated configs, offline/XSS rules
 ```
 
-**Division of responsibility.** `astparse.py`, `resolve.py`, `dagflow.py`, and `stepflow.py` own all extraction and graph derivation; `model.py` composes, computes `execOrder`/`tier`, and serializes; `graph-template.html` owns presentation only using strict DOM APIs (`createElement` / `textContent` / `createElementNS`, zero unsafe HTML injection). Never hand-write a custom HTML page; modify the template or Python modules and re-run `render.py`.
+**Division of responsibility.** Pipeline order is strictly acyclic (`astparse` → `resolve` → `stepflow` → `dagflow` → `model` → `render`). Extraction and graph derivation live in the five analysis modules; `model.py` orchestrates `dagflow.build_dag_flows` → `stepflow.build_stepflows(resolved, absorbed_ep_ids=...)`, computes `execOrder`/`tier`, and serializes; `graph-template.html` owns presentation only using strict DOM APIs (`createElement` / `textContent` / `createElementNS`, zero unsafe HTML injection). Never hand-write a custom HTML page; modify the template or Python modules and re-run `render.py`.
 
 **Determinism.** Identical inputs always produce byte-identical `.html` and `.mmd` files.
 

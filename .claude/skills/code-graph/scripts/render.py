@@ -51,7 +51,9 @@ def _sanitize_name(raw: str) -> str:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Render code-graph HTML and Mermaid artifacts.")
     parser.add_argument(
-        "paths", nargs="*", help="Files or directories to scan (default: src/ & notebooks/py/)"
+        "paths",
+        nargs="*",
+        help="Files or directories to scan (default: standard project dirs such as src/, dags/, app/, notebooks/py/, or root fallback)",
     )
     parser.add_argument("--root", default=".", help="Project root directory (default: .)")
     parser.add_argument(
