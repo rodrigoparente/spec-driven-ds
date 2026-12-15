@@ -669,6 +669,12 @@ def _is_same_file_step(
     return target is not None and target.file_id == exec_file_id
 
 
+def _has_cross_file_step(
+    run: list[_RawStep], exec_file_id: str, node_by_id: dict[str, CodeNode]
+) -> bool:
+    return any(_is_cross_file_step(s, exec_file_id, node_by_id) for s in run)
+
+
 def _can_merge_repeated(
     phases: list[tuple[list[_RawStep], str, bool]],
     step: _RawStep,
@@ -796,6 +802,8 @@ def _annotate_phases(
     exec_node: CodeNode,
     node_by_id: dict[str, CodeNode],
     phase_start: int = 1,
+    *,
+    collapse_same_file: bool = False,
 ) -> tuple[list[_RawStep], int]:
     top_steps, children_by_parent = _partition_nested_steps(steps)
     if exec_node.kind == "notebook":
@@ -812,6 +820,12 @@ def _annotate_phases(
         if sec_title:
             anchor = _section_phase_anchor(run, exec_node.file_id, node_by_id)
             raw_phases.append((run, anchor, sec_title))
+        elif (
+            collapse_same_file
+            and not use_sections
+            and not _has_cross_file_step(run, exec_node.file_id, node_by_id)
+        ):
+            raw_phases.append((run, None, exec_node.name))
         else:
             raw_phases.extend(
                 _segment_unsectioned_run(run, deps_of, exec_node.file_id, node_by_id, has_nested)
@@ -840,6 +854,8 @@ def _build_body_steps(
     node_by_id: dict[str, CodeNode],
     start_num: int = 1,
     phase_start: int = 1,
+    *,
+    collapse_same_file: bool = False,
 ) -> tuple[list[_RawStep], list[dict], int]:
     """Flatten, link, transitive-reduce, and annotate spine phases for one body."""
     standalone_defs = {(n.file_id, n.line, n.name) for n in node_by_id.values()}
@@ -862,6 +878,7 @@ def _build_body_steps(
         exec_node,
         node_by_id,
         phase_start=phase_start,
+        collapse_same_file=collapse_same_file,
     )
     return annotated, reduced_edges, next_phase
 
@@ -928,7 +945,9 @@ def _serialize_standard_flow(
     node_by_id: dict[str, CodeNode],
 ) -> tuple[list[dict], list[dict], list[dict], str, str]:
     exec_node, delegated_to = _unwrap_main_delegate(node, finfo, resolved, node_by_id)
-    steps, reduced_edges, _ = _build_body_steps(exec_node, finfo, resolved, node_by_id)
+    steps, reduced_edges, _ = _build_body_steps(
+        exec_node, finfo, resolved, node_by_id, collapse_same_file=True
+    )
     is_notebook = exec_node.kind == "notebook"
     stage_kind = "stages" if (is_notebook or _use_explicit_sections(steps)) else "phases"
 

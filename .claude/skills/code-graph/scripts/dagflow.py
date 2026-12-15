@@ -598,23 +598,23 @@ def _walk_try_stmt(stmt: ast.Try, ctx: _DagExtractCtx, cur_group: str) -> None:
     _walk_stmts(stmt.finalbody, ctx, cur_group)
 
 
+def _walk_assign_leaf(
+    target: ast.AST, value: ast.AST, ctx: _DagExtractCtx, cur_group: str
+) -> None:
+    if isinstance(target, ast.Name):
+        val = _eval_path_expr(value, ctx.constants)
+        if val is not None:
+            ctx.constants[target.id] = val
+    rhs = value.value if isinstance(value, ast.Await) else value
+    if isinstance(rhs, ast.Call):
+        _try_extract_call_task(rhs, _target_names(target), ctx, cur_group)
+
+
 def _walk_leaf_stmt(stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str) -> None:
     if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-        if isinstance(stmt.targets[0], ast.Name):
-            val = _eval_path_expr(stmt.value, ctx.constants)
-            if val is not None:
-                ctx.constants[stmt.targets[0].id] = val
-        rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
-        if isinstance(rhs, ast.Call):
-            _try_extract_call_task(rhs, _target_names(stmt.targets[0]), ctx, cur_group)
+        _walk_assign_leaf(stmt.targets[0], stmt.value, ctx, cur_group)
     elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-        if isinstance(stmt.target, ast.Name):
-            val = _eval_path_expr(stmt.value, ctx.constants)
-            if val is not None:
-                ctx.constants[stmt.target.id] = val
-        rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
-        if isinstance(rhs, ast.Call):
-            _try_extract_call_task(rhs, _target_names(stmt.target), ctx, cur_group)
+        _walk_assign_leaf(stmt.target, stmt.value, ctx, cur_group)
     elif isinstance(stmt, ast.Return) and stmt.value is not None:
         rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
         if isinstance(rhs, ast.BinOp) and isinstance(rhs.op, (ast.RShift, ast.LShift)):

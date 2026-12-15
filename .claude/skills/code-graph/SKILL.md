@@ -15,7 +15,7 @@ This skill only *renders a view*. It never modifies project source files, specs,
 - **Project Map:** Full-viewport pan/zoom project dependency map with tiers stacked top-to-bottom (`ENTRYPOINTS` → `MODULES` → `HELPERS` → `ARTIFACTS`) and modules ordered left-to-right within each tier, function-count edge labels, and `fn ×N` hover chips.
 - **Dependencies & Config:** Declared dependencies (`pyproject.toml` / `requirements*.txt`), third-party imports mapped to files, and top-level config key names separated into **DAG & Pipeline**, **Application**, and **Project & Tooling** configuration (secret files and raw values strictly excluded).
 - **Entrypoints:** Sequential step walkthroughs per entrypoint (`notebook`, Airflow `dag`, `__main__`/script, CLI, API); multi-stage/task/step entrypoints open a 2nd-column navigation menu (`Tasks`/`Stages`/`Steps`) and merge consecutive calls to the same function. In Airflow orchestrator DAGs, delegated step scripts (`src/*/main.py`) invoked via any operator are absorbed as DAG stages rather than listed as competing top-level entrypoints.
-- **Modules:** Files defining functions/classes (`def`/`class`, including absorbed step scripts and entrypoint files with definitions), with 2-column collapsible function rows, parameter tables, parent-qualified names when basenames collide (`extract/main.py`), and cross-file call links.
+- **Modules:** Files defining functions/classes (`def`/`class`, including absorbed step scripts numbered by `execOrder` and entrypoint files with definitions in a separate unnumbered subgroup), with 2-column collapsible function rows, parameter tables, parent-qualified names when basenames collide (`extract/main.py`), and cross-file call links.
 
 ## When to Use
 

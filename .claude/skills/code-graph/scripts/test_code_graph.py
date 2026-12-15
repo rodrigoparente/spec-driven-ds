@@ -1189,7 +1189,13 @@ def test_production_reexports_comment_sections_and_phase_unwrapping(
 
     phase_flow = flows["phase_job.__main__"]
     assert phase_flow["stageKind"] == "phases"
-    assert [st["title"] for st in phase_flow["stages"]] == ["load_phase", "export_phase"]
+    assert phase_flow["delegatedTo"] == "main"
+    assert phase_flow["stages"] == [{"title": "main", "stepCount": 2, "stepIds": ["S1", "S2"]}]
+    assert [s["calleeName"] for s in phase_flow["steps"]] == ["load_phase", "export_phase"]
+    assert all(
+        s["phaseTitle"] == "main" and s["phaseAnchorStepId"] is None
+        for s in phase_flow["steps"]
+    )
     assert all("sectionDisplay" not in s for s in phase_flow["steps"])
 
 
@@ -1936,25 +1942,42 @@ def test_spine_negative_cases_unwrap_local_chain_and_recursion(tmp_path: pathlib
     graph = model.build(["src"], root=str(tmp_path))
     flows = {f["name"]: f for f in graph.step_flows}
 
-    assert flows["two_locals.__main__"]["delegatedTo"] == ""
-    assert [s["calleeName"] for s in flows["two_locals.__main__"]["steps"]] == [
+    two_flow = flows["two_locals.__main__"]
+    assert two_flow["delegatedTo"] == ""
+    assert two_flow["stages"] == [
+        {"title": "two_locals.__main__", "stepCount": 2, "stepIds": ["S1", "S2"]}
+    ]
+    assert [s["calleeName"] for s in two_flow["steps"]] == [
         "setup_local",
         "run_local",
     ]
-    assert flows["non_terminal.__main__"]["delegatedTo"] == ""
-    assert [s["calleeName"] for s in flows["non_terminal.__main__"]["steps"]] == [
+    assert all(s["phaseAnchorStepId"] is None for s in two_flow["steps"])
+
+    non_term_flow = flows["non_terminal.__main__"]
+    assert non_term_flow["delegatedTo"] == ""
+    assert non_term_flow["stages"] == [
+        {"title": "emit_result", "stepCount": 2, "stepIds": ["S1", "S2"]}
+    ]
+    assert [s["calleeName"] for s in non_term_flow["steps"]] == [
         "run_local",
         "emit_result",
     ]
+    assert all(s["phaseAnchorStepId"] == "S2" for s in non_term_flow["steps"])
 
     local_flow = flows["local_chain.__main__"]
     assert local_flow["delegatedTo"] == "main"
-    assert [st["title"] for st in local_flow["stages"]] == ["step_one", "step_two", "step_three"]
+    assert local_flow["stages"] == [{"title": "main", "stepCount": 3, "stepIds": ["S1", "S2", "S3"]}]
     assert [s["calleeName"] for s in local_flow["steps"]] == ["step_one", "step_two", "step_three"]
+    assert all(
+        s["phaseTitle"] == "main" and s["phaseAnchorStepId"] is None
+        for s in local_flow["steps"]
+    )
 
     rec_flow = flows["recursive_job.__main__"]
     assert rec_flow["delegatedTo"] == "main"
+    assert rec_flow["stages"] == [{"title": "main", "stepCount": 1, "stepIds": ["S1"]}]
     assert [s["calleeName"] for s in rec_flow["steps"]] == ["main"]
+    assert rec_flow["steps"][0]["phaseAnchorStepId"] is None
 
 
 def test_calls_source_order_and_html_spine_rendering(tmp_path: pathlib.Path) -> None:
@@ -2617,6 +2640,338 @@ def test_dag_multi_file_stage_emits_all_file_ids_and_depth_one_unwrap(
     assert "run_inner" in callees
     assert "finish" in callees
     assert "leaf_op" not in callees
+
+
+def test_same_file_phase_collapse_depth_two_modules_and_cross_module_phases(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Same-file unsectioned entrypoints collapse to 1 phase; depth>=2 stays in Modules; cross-module keeps anchored phases."""
+    _write(
+        tmp_path,
+        "src/deep_lib.py",
+        """
+        def deep_leaf(x: int) -> int:
+            return x + 1
+
+        def deep_transform(x: int) -> int:
+            return deep_leaf(x) * 2
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/service.py",
+        """
+        def fetch_remote():
+            return [1, 2]
+
+        def publish_remote(val):
+            return len(val)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/same_file_delegated.py",
+        """
+        from src.deep_lib import deep_transform
+
+        def helper_a():
+            return deep_transform(1)
+
+        def helper_b(v):
+            return v + 1
+
+        def run_pipeline():
+            a = helper_a()
+            return helper_b(a)
+
+        if __name__ == "__main__":
+            run_pipeline()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/same_file_cli.py",
+        """
+        def prep_one():
+            return "a"
+
+        def prep_two(x):
+            return x + "b"
+
+        @app.command()
+        def run_local_cli():
+            x = prep_one()
+            return prep_two(x)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/cross_module_job.py",
+        """
+        from src.service import fetch_remote, publish_remote
+
+        def _local_side():
+            return "side"
+
+        def _local_prep(x):
+            return list(x)
+
+        def main():
+            raw = fetch_remote()
+            _local_side()
+            prepped = _local_prep(raw)
+            return publish_remote(prepped)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+
+    graph = model.build(["src"], root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+
+    deleg_flow = flows["same_file_delegated.__main__"]
+    assert deleg_flow["delegatedTo"] == "run_pipeline"
+    assert deleg_flow["stageKind"] == "phases"
+    assert deleg_flow["stages"] == [
+        {"title": "run_pipeline", "stepCount": 2, "stepIds": ["S1", "S2"]}
+    ]
+    assert [s["calleeName"] for s in deleg_flow["steps"]] == ["helper_a", "helper_b"]
+    assert all(
+        s["phaseTitle"] == "run_pipeline" and s["phaseAnchorStepId"] is None
+        for s in deleg_flow["steps"]
+    )
+
+    cli_flow = flows["run_local_cli"]
+    assert cli_flow["stageKind"] == "phases"
+    assert cli_flow["stages"] == [
+        {"title": "run_local_cli", "stepCount": 2, "stepIds": ["S1", "S2"]}
+    ]
+    assert [s["calleeName"] for s in cli_flow["steps"]] == ["prep_one", "prep_two"]
+    assert all(
+        s["phaseTitle"] == "run_local_cli" and s["phaseAnchorStepId"] is None
+        for s in cli_flow["steps"]
+    )
+
+    # Depth >= 2 functions stay out of StepFlow steps and remain indexed in Modules + edges
+    assert "deep_transform" not in {s["calleeName"] for s in deleg_flow["steps"]}
+    assert "deep_leaf" not in {s["calleeName"] for s in deleg_flow["steps"]}
+    by_name = {n["name"]: n for n in graph.nodes}
+    assert "deep_transform" in by_name
+    assert "deep_leaf" in by_name
+    edge_pairs = {
+        (e["f"], e["t"]) for e in graph.edges if e["kind"] == "call"
+    }
+    assert (by_name["helper_a"]["id"], by_name["deep_transform"]["id"]) in edge_pairs
+    assert (by_name["deep_transform"]["id"], by_name["deep_leaf"]["id"]) in edge_pairs
+
+    # Cross-module unsectioned entrypoint keeps anchored phases without reordering steps
+    cross_flow = flows["cross_module_job.__main__"]
+    assert cross_flow["stageKind"] == "phases"
+    assert [st["title"] for st in cross_flow["stages"]] == [
+        "fetch_remote",
+        "_local_side",
+        "publish_remote",
+    ]
+    assert [st["stepCount"] for st in cross_flow["stages"]] == [1, 1, 2]
+    assert [s["calleeName"] for s in cross_flow["steps"]] == [
+        "fetch_remote",
+        "_local_side",
+        "_local_prep",
+        "publish_remote",
+    ]
+    by_callee = {s["calleeName"]: s for s in cross_flow["steps"]}
+    assert by_callee["_local_prep"]["phaseId"] == by_callee["publish_remote"]["phaseId"]
+    assert (
+        by_callee["_local_prep"]["phaseAnchorStepId"]
+        == by_callee["publish_remote"]["id"]
+    )
+
+    # Modules & execOrder contract unchanged: entrypoints have execOrder == 0, called modules > 0
+    by_file = {f["path"]: f for f in graph.files}
+    for ep_path in (
+        "src/same_file_delegated.py",
+        "src/same_file_cli.py",
+        "src/cross_module_job.py",
+    ):
+        assert by_file[ep_path]["isEntrypointFile"] is True
+        assert by_file[ep_path]["hasDefinitions"] is True
+        assert by_file[ep_path]["execOrder"] == 0
+    for mod_path in ("src/service.py", "src/deep_lib.py"):
+        assert by_file[mod_path]["isEntrypointFile"] is False
+        assert by_file[mod_path]["hasDefinitions"] is True
+    assert {by_file["src/service.py"]["execOrder"], by_file["src/deep_lib.py"]["execOrder"]} == {
+        1,
+        2,
+    }
+
+    # HTML + Mermaid determinism, offline/XSS checks, and template markers
+    out1 = tmp_path / "out1"
+    out2 = tmp_path / "out2"
+    render.main(["--root", str(tmp_path), "--name", "phase_check", "--out-dir", str(out1)])
+    render.main(["--root", str(tmp_path), "--name", "phase_check", "--out-dir", str(out2)])
+    html1 = (out1 / "phase_check.html").read_text(encoding="utf-8")
+    html2 = (out2 / "phase_check.html").read_text(encoding="utf-8")
+    mmd1 = (out1 / "phase_check.mmd").read_text(encoding="utf-8")
+    mmd2 = (out2 / "phase_check.mmd").read_text(encoding="utf-8")
+    assert html1 == html2
+    assert mmd1 == mmd2
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert tpl.count("%%GRAPH_DATA%%") == 1
+    for marker in (
+        "calledModuleFiles",
+        "entrypointModuleFiles",
+        "Entrypoint files",
+        "nav-subgroup",
+        "nav-sub-lbl",
+        'ph.anchorStepId || (showTitle && ph.title)',
+    ):
+        assert marker in tpl
+    for forbidden in (
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+        "fetch(",
+        "XMLHttpRequest",
+    ):
+        assert forbidden not in tpl
+    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+
+
+def test_notebook_and_dag_non_regression_with_same_file_helpers(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Notebooks and Airflow DAGs keep their exact stage/task behavior with same-file helpers."""
+    _write(
+        tmp_path,
+        "notebooks/py/01_local_only.py",
+        """
+        # %% [markdown]
+        # # 1. Prep
+
+        # %%
+        def nb_prep():
+            return [1, 2]
+
+        def nb_finish(xs):
+            return sum(xs)
+
+        data = nb_prep()
+
+        # %% [markdown]
+        # # 2. Run
+
+        # %%
+        result = nb_finish(data)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/local_step/inner.py",
+        """
+        def inner_op(x):
+            return x * 10
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/local_step/main.py",
+        """
+        from src.local_step.inner import inner_op
+
+        def local_a():
+            return inner_op(2)
+
+        def local_b(v):
+            return v + 1
+
+        def main():
+            a = local_a()
+            return local_b(a)
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/remote_step/svc.py",
+        """
+        def run_svc():
+            return "done"
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/remote_step/main.py",
+        """
+        from src.remote_step.svc import run_svc
+
+        def main():
+            return run_svc()
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/mix_dag.py",
+        """
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+
+        with DAG(dag_id="mix_dag") as dag:
+            task_local = BashOperator(
+                task_id="task_local",
+                bash_command="python src/local_step/main.py",
+            )
+            task_remote = BashOperator(
+                task_id="task_remote",
+                bash_command="python src/remote_step/main.py",
+            )
+            task_local >> task_remote
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    flows = {f["name"]: f for f in graph.step_flows}
+
+    nb_flow = flows["01_local_only.py"]
+    assert nb_flow["stageKind"] == "stages"
+    assert nb_flow["stages"] == [
+        {"title": "01_local_only.py", "stepCount": 2, "stepIds": ["S1", "S2"]}
+    ]
+    assert [s["calleeName"] for s in nb_flow["steps"]] == ["nb_prep", "nb_finish"]
+    assert [s["sectionDisplay"] for s in nb_flow["steps"]] == ["Prep", "Run"]
+
+    dag_flow = flows["mix_dag"]
+    assert dag_flow["stageKind"] == "tasks"
+    assert [st["title"] for st in dag_flow["stages"]] == ["task_local", "task_remote"]
+    by_file = {f["path"]: f for f in graph.files}
+    assert dag_flow["stages"][0]["fileIds"] == [by_file["src/local_step/main.py"]["id"]]
+    assert dag_flow["stages"][1]["fileIds"] == [by_file["src/remote_step/main.py"]["id"]]
+
+    dag_callees = [s["calleeName"] for s in dag_flow["steps"]]
+    assert dag_callees == ["local_a", "local_b", "run_svc"]
+    assert "inner_op" not in dag_callees
+    assert any(n["name"] == "inner_op" for n in graph.nodes)
+
+    assert by_file["notebooks/py/01_local_only.py"]["isEntrypointFile"] is True
+    assert by_file["notebooks/py/01_local_only.py"]["hasDefinitions"] is True
+    assert by_file["notebooks/py/01_local_only.py"]["execOrder"] == 0
+    assert by_file["dags/mix_dag.py"]["isEntrypointFile"] is True
+    assert by_file["dags/mix_dag.py"]["execOrder"] == 0
+    assert by_file["src/local_step/main.py"]["isEntrypointFile"] is False
+    assert by_file["src/local_step/main.py"]["execOrder"] > 0
+    assert by_file["src/remote_step/main.py"]["isEntrypointFile"] is False
+    assert by_file["src/remote_step/main.py"]["execOrder"] > 0
+
 
 
 

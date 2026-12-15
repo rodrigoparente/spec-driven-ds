@@ -106,6 +106,12 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
   color:var(--text-muted);padding:0 10px 6px;
 }
 .nav-list{display:flex;flex-direction:column;gap:2px}
+.nav-subgroup{display:flex;flex-direction:column;gap:2px}
+.nav-subgroup.has-sep{margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle)}
+.nav-sub-lbl{
+  font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--text-muted);padding:0 10px 4px;
+}
 .nav-item{
   width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:6px;
   padding:7px 9px;font-size:13px;cursor:pointer;text-align:left;color:var(--text-secondary);
@@ -370,6 +376,8 @@ svg#module-map.grabbing{cursor:grabbing}
   font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;word-break:break-word;
 }
 .phase-block .step-row{padding:6px 4px;border-bottom:0}
+.phase-block .step-list .step-row{padding:10px 6px;border-bottom:1px solid var(--border-subtle)}
+.phase-block .step-list .step-row:last-child{border-bottom:0}
 .phase-details{
   margin:6px 0 2px 35px;padding:6px 0 2px 12px;border-left:2px solid var(--border-subtle);
   display:flex;flex-direction:column;gap:4px;
@@ -706,6 +714,8 @@ FILES.forEach((f) => {
 const moduleFiles = FILES.filter((f) => f.hasDefinitions).slice().sort((a, b) => {
   return ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
 });
+const calledModuleFiles = moduleFiles.filter((f) => !f.isEntrypointFile);
+const entrypointModuleFiles = moduleFiles.filter((f) => f.isEntrypointFile);
 const moduleTintClass = new Map(moduleFiles.map((f, idx) => [f.id, "mod-t" + (idx % 6)]));
 const fileIdByPath = new Map(FILES.map((f) => [f.path, f.id]));
 
@@ -1011,16 +1021,32 @@ function renderSidebar(){
   if(moduleFiles.length){
     const gMod = h("div");
     gMod.appendChild(h("div", "nav-sec-lbl", "Modules"));
-    const lMod = h("div", "nav-list");
-    moduleFiles.forEach((f) => {
-      const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
-      const ord = (!f.isEntrypointFile && f.execOrder) ? f.execOrder + "." : "•";
-      const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
-      lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
-        ord, dotClass: moduleTintClass.get(f.id) || "", title: f.path
-      }));
-    });
-    gMod.appendChild(lMod);
+    if(calledModuleFiles.length){
+      const lMod = h("div", "nav-list");
+      calledModuleFiles.forEach((f) => {
+        const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
+        const ord = f.execOrder ? f.execOrder + "." : "";
+        const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
+        lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
+          ord, dotClass: moduleTintClass.get(f.id) || "", title: f.path
+        }));
+      });
+      gMod.appendChild(lMod);
+    }
+    if(entrypointModuleFiles.length){
+      const epSub = h("div", "nav-subgroup" + (calledModuleFiles.length ? " has-sep" : ""));
+      epSub.appendChild(h("div", "nav-sub-lbl", "Entrypoint files"));
+      const lEp = h("div", "nav-list");
+      entrypointModuleFiles.forEach((f) => {
+        const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
+        const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
+        lEp.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
+          dotClass: moduleTintClass.get(f.id) || "", title: f.path
+        }));
+      });
+      epSub.appendChild(lEp);
+      gMod.appendChild(epSub);
+    }
     navEl.appendChild(gMod);
   }
 
@@ -2160,7 +2186,15 @@ function makePhaseBlock(phase, flow, showTitle){
   if(!phase.anchorStepId){
     const wrap = h("div", "step-list");
     groupConsecutiveSteps(topSteps).forEach((grp) => wrap.appendChild(makeStepGroupRow(grp, flow, nestedByParent)));
-    return wrap;
+    if(!showTitle || !phase.title) return wrap;
+    const block = h("div", "phase-block");
+    const head = h("div", "phase-head");
+    head.appendChild(h("span", "phase-title", phase.title));
+    const cnt = phase.steps.length;
+    head.appendChild(h("span", "nav-cnt", `${cnt} step${cnt === 1 ? "" : "s"}`));
+    block.appendChild(head);
+    block.appendChild(wrap);
+    return block;
   }
   const anchorStep = topSteps.find((s) => s.id === phase.anchorStepId) || topSteps[topSteps.length - 1];
   const anchorKey = stepTargetKey(anchorStep);
@@ -2195,7 +2229,7 @@ function renderStepListInto(container, steps, flow, opts){
   const hasStructuredPhases = phases.some((p) => p.hasPhase);
   if(hasStructuredPhases){
     phases.forEach((ph) => {
-      if(ph.anchorStepId){
+      if(ph.anchorStepId || (showTitle && ph.title)){
         list.appendChild(makePhaseBlock(ph, flow, showTitle));
       } else {
         const {topSteps, nestedByParent} = splitNestedSteps(ph.steps);
