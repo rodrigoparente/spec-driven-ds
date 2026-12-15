@@ -106,12 +106,6 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
   color:var(--text-muted);padding:0 10px 6px;
 }
 .nav-list{display:flex;flex-direction:column;gap:2px}
-.nav-subgroup{display:flex;flex-direction:column;gap:2px}
-.nav-subgroup.has-sep{margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle)}
-.nav-sub-lbl{
-  font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
-  color:var(--text-muted);padding:0 10px 4px;
-}
 .nav-item{
   width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:6px;
   padding:7px 9px;font-size:13px;cursor:pointer;text-align:left;color:var(--text-secondary);
@@ -202,6 +196,26 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.
 .badge.unused{background:var(--surface-subtle);color:var(--text-muted);border:1px solid var(--border)}
 .badge.neutral{background:var(--surface-subtle);color:var(--text-secondary);border:1px solid var(--border);font-family:ui-monospace,monospace}
 .badge.assign{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-border);font-family:ui-monospace,monospace}
+.badge.cond{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-border);font-family:ui-monospace,monospace}
+.flow-step-pill{
+  border:1px solid var(--accent-border);background:var(--accent-bg);color:var(--accent);
+  border-radius:5px;padding:2px 7px;font-size:11px;font-weight:600;cursor:pointer;
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;transition:border-color .12s,background .12s;
+}
+.flow-step-pill:hover{border-color:var(--accent);background:var(--surface)}
+.op-meta-strip{
+  margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+}
+.op-meta-item{
+  display:inline-flex;align-items:baseline;gap:5px;padding:2px 8px;border-radius:5px;
+  background:var(--surface-subtle);border:1px solid var(--border-subtle);
+  font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:11.5px;
+}
+.op-meta-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--text-muted)}
+.op-meta-val{color:var(--text-secondary);word-break:break-word}
+.defined-in-file{margin-top:28px;padding-top:18px;border-top:1px solid var(--border)}
+.defined-in-file-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.defined-in-file-head .sec-heading{margin:0}
 .dep-link{
   border:0;background:transparent;padding:0;margin:0;cursor:pointer;
   font-size:12px;color:var(--text-muted);text-decoration:underline;
@@ -506,6 +520,9 @@ svg#module-map.grabbing{cursor:grabbing}
   padding:2px 7px;border-radius:5px;background:var(--surface-subtle);border:1px solid var(--border);
   color:var(--text-secondary);
 }
+.key-chip.req{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-border);font-weight:600}
+.key-chip.opt{background:var(--surface-subtle);color:var(--text-secondary)}
+.env-src{font-size:11px;color:var(--text-muted);margin-top:2px;font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
 .rel-row{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;font-size:12.5px}
 .rel-lbl{min-width:76px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);padding-top:4px}
 .rel-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -715,7 +732,6 @@ const moduleFiles = FILES.filter((f) => f.hasDefinitions).slice().sort((a, b) =>
   return ((a.execOrder || 9999) - (b.execOrder || 9999)) || a.path.localeCompare(b.path);
 });
 const calledModuleFiles = moduleFiles.filter((f) => !f.isEntrypointFile);
-const entrypointModuleFiles = moduleFiles.filter((f) => f.isEntrypointFile);
 const moduleTintClass = new Map(moduleFiles.map((f, idx) => [f.id, "mod-t" + (idx % 6)]));
 const fileIdByPath = new Map(FILES.map((f) => [f.path, f.id]));
 
@@ -956,6 +972,23 @@ function jumpToNode(nodeId, ctx){
     navigate({kind:"flow", idx:fIdx, stageIdx:defaultStageIdx(STEP_FLOWS[fIdx])}, null, ctx);
     return;
   }
+  const nf = fileById.get(n.fileId);
+  if(nf && nf.isEntrypointFile){
+    let fIdx = flowByEpId.has(n.id) ? flowByEpId.get(n.id) : -1;
+    if(fIdx < 0 && ctx && typeof ctx.flowIdx === "number" && STEP_FLOWS[ctx.flowIdx] && STEP_FLOWS[ctx.flowIdx].file === nf.path){
+      fIdx = ctx.flowIdx;
+    }
+    if(fIdx < 0 && view.kind === "flow" && STEP_FLOWS[view.idx] && STEP_FLOWS[view.idx].file === nf.path){
+      fIdx = view.idx;
+    }
+    if(fIdx < 0) fIdx = STEP_FLOWS.findIndex((sf) => sf.file === nf.path);
+    if(fIdx >= 0){
+      const sameFlow = view.kind === "flow" && view.idx === fIdx;
+      const nextStage = sameFlow ? view.stageIdx : defaultStageIdx(STEP_FLOWS[fIdx]);
+      navigate({kind:"flow", idx:fIdx, stageIdx:nextStage}, "fn-acc-" + n.id, ctx);
+      return;
+    }
+  }
   navigate({kind:"module", fileId:n.fileId}, "fn-acc-" + n.id, ctx);
 }
 
@@ -1018,35 +1051,20 @@ function renderSidebar(){
     navEl.appendChild(gRun);
   }
 
-  if(moduleFiles.length){
+  if(calledModuleFiles.length){
     const gMod = h("div");
     gMod.appendChild(h("div", "nav-sec-lbl", "Modules"));
-    if(calledModuleFiles.length){
-      const lMod = h("div", "nav-list");
-      calledModuleFiles.forEach((f) => {
-        const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
-        const ord = f.execOrder ? f.execOrder + "." : "";
-        const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
-        lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
-          ord, dotClass: moduleTintClass.get(f.id) || "", title: f.path
-        }));
-      });
-      gMod.appendChild(lMod);
-    }
-    if(entrypointModuleFiles.length){
-      const epSub = h("div", "nav-subgroup" + (calledModuleFiles.length ? " has-sep" : ""));
-      epSub.appendChild(h("div", "nav-sub-lbl", "Entrypoint files"));
-      const lEp = h("div", "nav-list");
-      entrypointModuleFiles.forEach((f) => {
-        const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
-        const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
-        lEp.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
-          dotClass: moduleTintClass.get(f.id) || "", title: f.path
-        }));
-      });
-      epSub.appendChild(lEp);
-      gMod.appendChild(epSub);
-    }
+    const lMod = h("div", "nav-list");
+    calledModuleFiles.forEach((f) => {
+      const shortName = fileDisplayName.get(f.id) || f.path.split("/").pop() || f.path;
+      const ord = f.execOrder ? f.execOrder + "." : "";
+      const cnt = f.hasDefinitions ? f.defCount : f.nodeCount;
+      const orderNote = f.stageOrder ? ` · Stage #${f.stageOrder}` : (f.moduleRank ? ` · Module rank #${f.moduleRank}` : "");
+      lMod.appendChild(makeNavBtn(shortName, cnt, {kind:"module", fileId:f.id}, {
+        ord, dotClass: moduleTintClass.get(f.id) || "", title: f.path + orderNote
+      }));
+    });
+    gMod.appendChild(lMod);
     navEl.appendChild(gMod);
   }
 
@@ -1124,7 +1142,9 @@ function renderSubnav(){
         const cnt = st.stepCount ?? stageSteps.length;
         const desc = isStages ? describeStageSteps(stageSteps) : "";
         const isActive = activeStage === sIdx || (stages.length === 1 && activeStage === "all");
-        const btn = makeSubBtn(st.title || `Stage ${sIdx + 1}`, cnt, isActive, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx}), desc);
+        const stTitle = (st.title || `Stage ${sIdx + 1}`) + (st.conditional ? " (if)" : "");
+        const btn = makeSubBtn(stTitle, cnt, isActive, () => navigate({kind:"flow", idx:view.idx, stageIdx:sIdx}), desc);
+        if(st.conditional && st.condition) btn.title = "if " + st.condition;
         if(cnt === 0) btn.classList.add("is-empty");
         sec.appendChild(btn);
       });
@@ -1183,6 +1203,10 @@ function clipSvg(text, maxW, font){
   let out = s;
   while(out.length > 1 && _ctx.measureText(out + "…").width > maxW) out = out.slice(0, -1);
   return out + "…";
+}
+
+function filePurpose(f){
+  return (f && (f.purpose || f.docstring)) || "";
 }
 
 function fileRole(f){
@@ -1431,6 +1455,14 @@ function populateOverviewSvg(svg, hoverCard){
       hoverCard.appendChild(head);
       const rCnt = (art.readFiles || []).length, wCnt = (art.writeFiles || []).length;
       hoverCard.appendChild(h("div", "ov-hc-meta", `${wCnt} writer${wCnt === 1 ? "" : "s"} · ${rCnt} reader${rCnt === 1 ? "" : "s"}`));
+      if(art.artifactKind === "dataset"){
+        const dsMeta = [];
+        if(art.zone) dsMeta.push("zone: " + art.zone);
+        if(art.namespace) dsMeta.push("ns: " + art.namespace);
+        if(art.writeModes && art.writeModes.length) dsMeta.push("mode: " + art.writeModes.join(", "));
+        if(art.partitionBy && art.partitionBy.length) dsMeta.push("part: " + art.partitionBy.join(", "));
+        if(dsMeta.length) hoverCard.appendChild(h("div", "ov-hc-meta", dsMeta.join(" · ")));
+      }
       if(isPinned){
         const acts = h("div", "ov-hc-actions");
         const openBtn = h("button", "btn sm", "Inspect Artifact →");
@@ -1449,7 +1481,7 @@ function populateOverviewSvg(svg, hoverCard){
     head.appendChild(h("div", "ov-hc-title", f.path));
     if(isPinned) head.appendChild(makeDismissBtn());
     hoverCard.appendChild(head);
-    hoverCard.appendChild(h("div", "ov-hc-meta", f.docstring || (f.hasDefinitions ? `${f.defCount} function${f.defCount === 1 ? "" : "s"}` : "Entrypoint")));
+    hoverCard.appendChild(h("div", "ov-hc-meta", filePurpose(f) || (f.hasDefinitions ? `${f.defCount} function${f.defCount === 1 ? "" : "s"}` : "Entrypoint")));
     appendConnGroup(hoverCard, "Calls", outs, (e) => e.dst, isPinned);
     appendConnGroup(hoverCard, "Called by", ins, (e) => e.src, isPinned);
     if(isPinned){
@@ -1637,8 +1669,8 @@ function populateOverviewSvg(svg, hoverCard){
     kt.textContent = role.label;
     g.appendChild(kt);
 
-    if(!f.isEntrypointFile && f.execOrder){
-      const ordStr = "#" + f.execOrder;
+    if(!f.isEntrypointFile && (f.stageOrder || f.moduleRank || f.execOrder)){
+      const ordStr = f.stageOrder ? `Stage ${f.stageOrder}` : (f.moduleRank ? `rank ${f.moduleRank}` : `#${f.execOrder}`);
       if(tint) g.appendChild(sEl("circle", {cx:p.w - 14 - ordStr.length * 7.2 - 7, cy:16.5, r:3.5, class:"m-mod-dot"}));
       const ot = sEl("text", {x:p.w - 14, y:20, "text-anchor":"end", class:"m-ord"});
       ot.textContent = ordStr;
@@ -1650,7 +1682,7 @@ function populateOverviewSvg(svg, hoverCard){
     tt.textContent = clipSvg(fname, p.w - 28, '700 13.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
     g.appendChild(tt);
 
-    const sub = f.docstring || (f.path !== fname ? f.path : "");
+    const sub = filePurpose(f) || (f.path !== fname ? f.path : "");
     const st = sEl("text", {x:14, y:57, class:"m-sub"});
     st.textContent = clipSvg(sub, p.w - 28, '11.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif');
     g.appendChild(st);
@@ -2249,6 +2281,80 @@ function stageFileIds(stage){
   return stage.fileId ? [stage.fileId] : [];
 }
 
+function appendStageMeta(parent, stage){
+  if(!parent || !stage) return;
+  const meta = stage.operatorMeta;
+  if(!meta) return;
+  const items = [];
+  if(meta.main) items.push(["main", String(meta.main)]);
+  if(Array.isArray(meta.arguments) && meta.arguments.length) items.push(["args", meta.arguments.join(" ")]);
+  if(Array.isArray(meta.pyfiles) && meta.pyfiles.length) items.push(["pyfiles", meta.pyfiles.join(", ")]);
+  if(meta.metadata && typeof meta.metadata === "object"){
+    const mParts = Object.entries(meta.metadata).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : v}`);
+    if(mParts.length) items.push(["metadata", mParts.join(" · ")]);
+  }
+  if(Array.isArray(meta.outlets) && meta.outlets.length) items.push(["outlets", meta.outlets.join(", ")]);
+  if(Array.isArray(meta.inlets) && meta.inlets.length) items.push(["inlets", meta.inlets.join(", ")]);
+  if(!items.length) return;
+  const strip = h("div", "op-meta-strip");
+  items.forEach(([lbl, val]) => {
+    const it = h("span", "op-meta-item");
+    it.appendChild(h("span", "op-meta-lbl", lbl));
+    it.appendChild(h("span", "op-meta-val", val));
+    strip.appendChild(it);
+  });
+  parent.appendChild(strip);
+}
+
+function appendDefinedInFileSection(container, flow, flowIdx){
+  const epNode = flow.entrypointId ? nodeById.get(flow.entrypointId) : null;
+  const flowFileId = (epNode && epNode.fileId) || fileIdByPath.get(flow.file) || "";
+  const syms = defsByFile.get(flowFileId) || [];
+  if(!syms.length) return;
+
+  const stages = flow.stages || [];
+  const firstStepByTarget = new Map();
+  (flow.steps || []).forEach((s) => {
+    if(!s.targetNodeId || firstStepByTarget.has(s.targetNodeId)) return;
+    firstStepByTarget.set(s.targetNodeId, s);
+  });
+  const ordered = [...syms.filter((n) => !n.isPrivate), ...syms.filter((n) => n.isPrivate)];
+
+  const sec = h("div", "defined-in-file");
+  const head = h("div", "defined-in-file-head");
+  head.appendChild(h("div", "sec-heading", `Defined in this file (${ordered.length})`));
+  const actions = h("div", "head-actions");
+  const expBtn = h("button", "btn sm", "Expand All");
+  const colBtn = h("button", "btn sm", "Collapse All");
+  actions.appendChild(expBtn);
+  actions.appendChild(colBtn);
+  head.appendChild(actions);
+  sec.appendChild(head);
+
+  const list = h("div", "fn-list");
+  const allAccs = [];
+  ordered.forEach((n) => {
+    const step = firstStepByTarget.get(n.id);
+    let flowStepBadge;
+    if(step){
+      const sIdx = stages.findIndex((sg) => (sg.stepIds || []).includes(step.id));
+      const stageIdx = flow.stageKind === "phases" ? "all" : (sIdx >= 0 ? sIdx : defaultStageIdx(flow));
+      flowStepBadge = {kind:"step", stepNum:step.num, hit:{flowIdx, stageIdx, stepId:step.id}};
+    } else if(n.id === flow.entrypointId){
+      flowStepBadge = {kind:"entrypoint"};
+    } else {
+      flowStepBadge = {kind:"indirect"};
+    }
+    const acc = makeFnAcc(n, false, {flowStepBadge, hideOpenFlowBtn: n.id === flow.entrypointId});
+    list.appendChild(acc);
+    allAccs.push(acc);
+  });
+  expBtn.addEventListener("click", () => allAccs.forEach((d) => { d.open = true; }));
+  colBtn.addEventListener("click", () => allAccs.forEach((d) => { d.open = false; }));
+  sec.appendChild(list);
+  container.appendChild(sec);
+}
+
 function renderStageSections(stages, stepMap, flow){
   if(flow.stageKind === "phases"){
     const allSteps = flow.steps || [];
@@ -2267,17 +2373,21 @@ function renderStageSections(stages, stepMap, flow){
   stages.forEach((st) => {
     const stageSteps = collectStageSteps(st, stepMap);
     const stFileIds = stageFileIds(st);
-    const hideSingletonDivider = stages.length === 1 && st.title === flowTitle && !st.operator && !stFileIds.length;
+    const hasMeta = Boolean(st.conditional || st.isDummy || (st.operatorMeta && Object.keys(st.operatorMeta).length));
+    const hideSingletonDivider = stages.length === 1 && st.title === flowTitle && !st.operator && !stFileIds.length && !hasMeta;
     if(st.title && !hideSingletonDivider){
       const d = h("div", "stage-divider" + (stageSteps.length ? "" : " is-empty"));
       const top = h("div", "head-row");
       top.appendChild(h("h3", "stage-divider-title", st.title));
       const right = h("div", "step-right");
+      if(st.conditional && st.condition) right.appendChild(h("span", "badge cond", "if " + st.condition));
+      if(st.isDummy) right.appendChild(h("span", "badge neutral", "dummy"));
       if(st.operator) right.appendChild(h("span", "badge neutral", st.operator));
-      stFileIds.forEach((fid) => right.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid}))));
+      stFileIds.forEach((fid) => right.appendChild(makeFilePill(fid, () => openFileTarget(fid))));
       right.appendChild(h("span", "nav-cnt", `${stageSteps.length} step${stageSteps.length === 1 ? "" : "s"}`));
       top.appendChild(right);
       d.appendChild(top);
+      appendStageMeta(d, st);
       if(flow.stageKind === "stages" && stageSteps.length){
         const desc = describeStageSteps(stageSteps);
         if(desc) d.appendChild(h("p", "stage-desc", desc));
@@ -2295,6 +2405,9 @@ function renderStageSections(stages, stepMap, flow){
 function renderFlowPage(flowIdx){
   const flow = STEP_FLOWS[flowIdx] || STEP_FLOWS[0];
   if(!flow) return;
+  const epNode = flow.entrypointId ? nodeById.get(flow.entrypointId) : null;
+  const flowFile = fileById.get((epNode && epNode.fileId) || fileIdByPath.get(flow.file) || "");
+  const flowDoc = flow.docstring || filePurpose(flowFile);
   const stepMap = new Map((flow.steps || []).map((s) => [s.id, s]));
   const stages = flow.stages || [];
   const multi = flowHasMultiStages(flow);
@@ -2309,8 +2422,10 @@ function renderFlowPage(flowIdx){
     const top = h("div", "head-row");
     const left = h("div", "head-left");
     left.appendChild(h("h2", "page-title", stage.title || `Stage ${sIdx + 1}`));
+    if(stage.conditional && stage.condition) left.appendChild(h("span", "badge cond", "if " + stage.condition));
+    if(stage.isDummy) left.appendChild(h("span", "badge neutral", "dummy"));
     if(stage.operator) left.appendChild(h("span", "badge neutral", stage.operator));
-    stageFileIds(stage).forEach((fid) => left.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid}))));
+    stageFileIds(stage).forEach((fid) => left.appendChild(makeFilePill(fid, () => openFileTarget(fid))));
     top.appendChild(left);
 
     const actions = h("div", "head-actions");
@@ -2324,7 +2439,8 @@ function renderFlowPage(flowIdx){
     actions.appendChild(nextBtn);
     top.appendChild(actions);
     head.appendChild(top);
-    if(sIdx === 0 && flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+    appendStageMeta(head, stage);
+    if(sIdx === 0 && flowDoc) head.appendChild(h("p", "page-doc", flowDoc));
     if(flow.stageKind === "stages" && stageSteps.length){
       const desc = describeStageSteps(stageSteps);
       if(desc) head.appendChild(h("p", "stage-desc", desc));
@@ -2352,6 +2468,7 @@ function renderFlowPage(flowIdx){
     pager.appendChild(pFoot);
     pager.appendChild(nFoot);
     paneEl.appendChild(pager);
+    appendDefinedInFileSection(paneEl, flow, flowIdx);
     return;
   }
 
@@ -2363,7 +2480,7 @@ function renderFlowPage(flowIdx){
   top.appendChild(left);
   top.appendChild(h("span", "line-num", `${flow.file}:${flow.line}`));
   head.appendChild(top);
-  if(flow.docstring) head.appendChild(h("p", "page-doc", flow.docstring));
+  if(flowDoc) head.appendChild(h("p", "page-doc", flowDoc));
   if(flow.stageKind === "stages" && stages.length === 1 && (flow.steps || []).length){
     const desc = describeStageSteps(collectStageSteps(stages[0], stepMap));
     if(desc) head.appendChild(h("p", "stage-desc", desc));
@@ -2376,12 +2493,16 @@ function renderFlowPage(flowIdx){
   paneEl.appendChild(head);
 
   renderStageSections(stages, stepMap, flow);
+  appendDefinedInFileSection(paneEl, flow, flowIdx);
 }
 
 function renderAllRoutesPage(){
   if(!STEP_FLOWS.length) return;
   const rIdx = Math.max(0, Math.min(STEP_FLOWS.length - 1, view.routeIdx || 0));
   const f = STEP_FLOWS[rIdx];
+  const epNode = f.entrypointId ? nodeById.get(f.entrypointId) : null;
+  const fFile = fileById.get((epNode && epNode.fileId) || fileIdByPath.get(f.file) || "");
+  const fDoc = f.docstring || filePurpose(fFile);
   const stepMap = new Map((f.steps || []).map((s) => [s.id, s]));
 
   const head = h("div", "page-head");
@@ -2399,7 +2520,7 @@ function renderAllRoutesPage(){
   actions.appendChild(openBtn);
   top.appendChild(actions);
   head.appendChild(top);
-  if(f.docstring) head.appendChild(h("p", "page-doc", f.docstring));
+  if(fDoc) head.appendChild(h("p", "page-doc", fDoc));
   const fStages = f.stages || [];
   if(f.stageKind === "stages" && fStages.length === 1 && (f.steps || []).length){
     const desc = describeStageSteps(collectStageSteps(fStages[0], stepMap));
@@ -2414,6 +2535,7 @@ function renderAllRoutesPage(){
   paneEl.appendChild(head);
 
   renderStageSections(f.stages || [], stepMap, f);
+  appendDefinedInFileSection(paneEl, f, rIdx);
 }
 
 /* ==========================================================================
@@ -2655,7 +2777,8 @@ function makeFnCallsSection(outItems, activeCtx){
   return sec;
 }
 
-function makeFnAcc(n, startOpen){
+function makeFnAcc(n, startOpen, opts){
+  const cfg = opts || {};
   const isCtxTarget = Boolean(navContext && navContext.targetFocusId === n.id);
   const activeCtx = isCtxTarget ? navContext : null;
   const det = h("details", "fn-acc");
@@ -2674,6 +2797,27 @@ function makeFnAcc(n, startOpen){
   const incItems = expandAndSortCallsites(incCalls.get(n.id) || [], "in", n);
   const outItems = expandAndSortCallsites(outCalls.get(n.id) || [], "out", n);
   const right = h("div", "fn-sum-right");
+  if(cfg.flowStepBadge){
+    if(cfg.flowStepBadge.kind === "step"){
+      const pill = h("button", "flow-step-pill", `in flow · step #${cfg.flowStepBadge.stepNum}`);
+      pill.type = "button";
+      pill.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        jumpToStep(cfg.flowStepBadge.hit);
+      });
+      right.appendChild(pill);
+    } else if(cfg.flowStepBadge.kind === "entrypoint"){
+      right.appendChild(h("span", "badge ep", "flow entrypoint"));
+    } else if(cfg.flowStepBadge.kind === "indirect"){
+      right.appendChild(h("span", "badge neutral", "not called directly"));
+    }
+  }
+  if(n.kind === "artifact" && n.artifactKind === "dataset"){
+    right.appendChild(h("span", "badge neutral", "dataset"));
+    if(n.zone) right.appendChild(h("span", "badge neutral", "zone: " + n.zone));
+    if(n.namespace) right.appendChild(h("span", "badge neutral", n.namespace));
+  }
   if(n.trigger === "api") right.appendChild(h("span", "badge api", n.routeLabel || "api"));
   else if(n.trigger === "cli") right.appendChild(h("span", "badge ep", n.routeLabel || "cli"));
   else if(n.trigger === "lifecycle") right.appendChild(h("span", "badge ep", n.routeLabel || "lifecycle"));
@@ -2690,8 +2834,24 @@ function makeFnAcc(n, startOpen){
 
   const body = h("div", "fn-body");
   if(activeCtx) body.appendChild(makeContextBanner(activeCtx, det));
+  if(n.kind === "artifact" && ((n.writeModes && n.writeModes.length) || (n.partitionBy && n.partitionBy.length))){
+    const strip = h("div", "op-meta-strip");
+    if(n.writeModes && n.writeModes.length){
+      const it = h("span", "op-meta-item");
+      it.appendChild(h("span", "op-meta-lbl", "mode"));
+      it.appendChild(h("span", "op-meta-val", n.writeModes.join(", ")));
+      strip.appendChild(it);
+    }
+    if(n.partitionBy && n.partitionBy.length){
+      const it = h("span", "op-meta-item");
+      it.appendChild(h("span", "op-meta-lbl", "partition_by"));
+      it.appendChild(h("span", "op-meta-val", n.partitionBy.join(", ")));
+      strip.appendChild(it);
+    }
+    body.appendChild(strip);
+  }
   if(n.params && n.params.length) body.appendChild(makeParamTable(n.params));
-  if(n.hasStepFlow && flowByEpId.has(n.id)){
+  if(!cfg.hideOpenFlowBtn && n.hasStepFlow && flowByEpId.has(n.id)){
     const go = h("button", "btn sm", "Open in Entrypoints →");
     go.style.alignSelf = "flex-start";
     go.addEventListener("click", () => {
@@ -2742,7 +2902,11 @@ function renderModulePage(fileId){
   left.appendChild(h("h2", "page-title", f.path));
   const role = fileRole(f);
   left.appendChild(h("span", "badge " + epBadgeClass(role.kind, role.kind), role.label));
-  if(!f.isEntrypointFile && f.execOrder) left.appendChild(h("span", "badge neutral", "#" + f.execOrder + " in flow"));
+  if(f.stageOrder > 0){
+    left.appendChild(h("span", "badge neutral", "Stage #" + f.stageOrder));
+  } else if(!f.isEntrypointFile && f.moduleRank){
+    left.appendChild(h("span", "badge neutral", "Module rank #" + f.moduleRank));
+  }
   top.appendChild(left);
 
   const actions = h("div", "head-actions");
@@ -2751,7 +2915,8 @@ function renderModulePage(fileId){
   actions.appendChild(expBtn); actions.appendChild(colBtn);
   top.appendChild(actions);
   head.appendChild(top);
-  if(f.docstring) head.appendChild(h("p", "page-doc", f.docstring));
+  const doc = filePurpose(f);
+  if(doc) head.appendChild(h("p", "page-doc", doc));
 
   const deps = (FILE_VIEW.edges || []).filter((e) => e.source === f.id).map((e) => e.target);
   const callers = (FILE_VIEW.edges || []).filter((e) => e.target === f.id).map((e) => e.source);
@@ -2762,7 +2927,7 @@ function renderModulePage(fileId){
       const cs = h("div", "rel-chips");
       deps.forEach((fid) => {
         const tf = fileById.get(fid);
-        if(tf && tf.hasDefinitions) cs.appendChild(makeFilePill(fid, () => navigate({kind:"module", fileId:fid})));
+        if(tf && tf.hasDefinitions) cs.appendChild(makeFilePill(fid, () => openFileTarget(fid)));
         else if(tf) cs.appendChild(h("span", "step-args", tf.path));
       });
       if(cs.childNodes.length){ r.appendChild(cs); rel.appendChild(r); }
@@ -2882,12 +3047,27 @@ function renderEnvPage(){
     const {tbl, tb} = makeSimpleTable(["File", "Role", "Sections / Keys"]);
     list.forEach((cfg) => {
       const tr = h("tr");
-      tr.appendChild(h("td", "", cfg.path));
+      const tdPath = h("td", "");
+      tdPath.appendChild(h("div", "", cfg.path));
+      if(cfg.sources && cfg.sources.length){
+        tdPath.appendChild(h("div", "env-src", cfg.sources.join(", ")));
+      }
+      tr.appendChild(tdPath);
       const tdRole = h("td", "");
       tdRole.appendChild(h("span", "badge neutral", cfg.role || "config"));
       tr.appendChild(tdRole);
       const tdKeys = h("td", "");
-      if(cfg.keys && cfg.keys.length){
+      if(cfg.keyDetails && cfg.keyDetails.length){
+        const chips = h("div", "rel-chips");
+        cfg.keyDetails.forEach((kd) => {
+          const cls = kd.required ? "key-chip req" : "key-chip opt";
+          const lbl = kd.required
+            ? `${kd.name} (required)`
+            : ((kd.default !== null && kd.default !== undefined) ? `${kd.name} = ${kd.default}` : `${kd.name} (optional)`);
+          chips.appendChild(h("span", cls, lbl));
+        });
+        tdKeys.appendChild(chips);
+      } else if(cfg.keys && cfg.keys.length){
         const chips = h("div", "rel-chips");
         cfg.keys.forEach((k) => chips.appendChild(h("span", "key-chip", k)));
         tdKeys.appendChild(chips);
@@ -2975,7 +3155,7 @@ function clearSearch(blurInput){
 
 function renderSearchPage(){
   const q = searchTerm;
-  const modHits = moduleFiles.filter((f) => (f.path + " " + f.docstring).toLowerCase().includes(q));
+  const modHits = calledModuleFiles.filter((f) => (f.path + " " + filePurpose(f)).toLowerCase().includes(q));
   const fnHits = NODES.filter((n) => [n.name, n.signature, n.docstring, n.file, n.routeLabel,
     ...(n.params || []).map((p) => p.name + " " + p.annotation)].join(" ").toLowerCase().includes(q));
   const stepHits = [];
@@ -3050,7 +3230,7 @@ function renderSearchPage(){
   if(modHits.length){
     paneEl.appendChild(h("div", "sec-heading", `Modules (${modHits.length})`));
     const cs = h("div", "rel-chips");
-    modHits.forEach((f) => cs.appendChild(makeFilePill(f.id, () => navigate({kind:"module", fileId:f.id}))));
+    modHits.forEach((f) => cs.appendChild(makeFilePill(f.id, () => openFileTarget(f.id))));
     paneEl.appendChild(cs);
   }
   if(envHits.length){

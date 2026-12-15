@@ -226,8 +226,17 @@ def _extract_stmt_steps(
     assigned, rhs, mutated = _extract_assign_parts(stmt)
     used = sorted(set(_loaded_names(rhs if rhs is not None else stmt)) | set(mutated))
     effective_assigned = assigned or mutated
-    reads = sorted({a.path for a in scanner.artifacts if a.mode == "read"})
-    writes = sorted({a.path for a in scanner.artifacts if a.mode == "write"})
+    reads_set = {a.path for a in scanner.artifacts if a.mode == "read"}
+    writes_set = {a.path for a in scanner.artifacts if a.mode == "write"}
+    end_ln = stmt.end_lineno or stmt.lineno
+    for ln in range(stmt.lineno, end_ln + 1):
+        for art_mode, art_key in resolved.node_artifacts_by_line.get((ep_node.id, ln), ()):
+            if art_mode == "read":
+                reads_set.add(art_key)
+            else:
+                writes_set.add(art_key)
+    reads = sorted(reads_set)
+    writes = sorted(writes_set)
 
     resolved_calls = [
         (c, resolved.call_target_map.get((ep_node.id, c.line, c.callee_expr)))
@@ -272,6 +281,17 @@ def _extract_stmt_steps(
         chosen_call, chosen_tid = next(
             ((c, tid) for c, tid in significant if tid is not None), significant[0]
         )
+        if chosen_tid and chosen_tid in resolved.node_all_artifacts:
+            t_reads, t_writes = resolved.node_all_artifacts[chosen_tid]
+            reads = sorted(reads_set | t_reads)
+            writes = sorted(writes_set | t_writes)
+        is_par = any(c.parallel for c, _ in significant) or (
+            chosen_tid is not None and chosen_tid in resolved.parallel_helpers
+        )
+        p_kind = next((c.parallel_kind for c, _ in significant if c.parallel), "")
+        if not p_kind and chosen_tid is not None and chosen_tid in resolved.parallel_helpers:
+            kinds = resolved.parallel_helpers[chosen_tid]
+            p_kind = kinds[0] if kinds else "parallel"
         is_container_assign = bool(effective_assigned) and not _is_direct_call_expr(rhs)
         step_used = _call_used_vars(chosen_call) if is_container_assign else used
         return [
@@ -290,13 +310,17 @@ def _extract_stmt_steps(
                 writes=writes,
                 line=chosen_call.line,
                 section=chosen_call.section,
-                parallel=any(c.parallel for c, _ in significant),
-                parallel_kind=next((c.parallel_kind for c, _ in significant if c.parallel), ""),
+                parallel=is_par,
+                parallel_kind=p_kind,
                 assigned_in_container=is_container_assign,
             )
         ]
 
-    via = scanner.artifacts[0].via if scanner.artifacts else "io"
+    via = (
+        scanner.artifacts[0].via
+        if scanner.artifacts
+        else (scanner.data_io_calls[0].via if scanner.data_io_calls else "io")
+    )
     return [
         _RawStep(
             id=f"S{next_num}",
@@ -465,6 +489,8 @@ def _expand_closure_steps(
                 section=parent_step.section or c_step.section,
                 nested_in_step_id=parent_step.id,
                 via_scope=closure_def.name,
+                parallel=c_step.parallel or parent_step.parallel,
+                parallel_kind=c_step.parallel_kind or (parent_step.parallel_kind if parent_step.parallel else ""),
             )
             nested_steps.append(tagged)
             _record_step_links(tagged, nested_last_def, last_write, edges_map)
@@ -992,6 +1018,7 @@ def _compose_flow_dict(
     stages: list[dict],
     stage_kind: str,
     delegated_to: str,
+    stage_edges: list[dict] | None = None,
 ) -> dict:
     if node.trigger == "dag":
         display_title = node.route_label or f"DAG {node.name}"
@@ -1002,7 +1029,7 @@ def _compose_flow_dict(
     else:
         display_title = node.name
 
-    return {
+    flow = {
         "entrypointId": node.id,
         "name": node.name,
         "displayTitle": display_title,
@@ -1020,6 +1047,9 @@ def _compose_flow_dict(
         "steps": step_dicts,
         "edges": reduced_edges,
     }
+    if stage_edges is not None:
+        flow["stageEdges"] = stage_edges
+    return flow
 
 
 def build_stepflows(resolved: ResolvedProject) -> list[dict]:
@@ -1047,11 +1077,14 @@ def build_stepflows(resolved: ResolvedProject) -> list[dict]:
             _unwrap_main_delegate,
         )
         if dag_res is not None:
-            step_dicts, reduced_edges, stages, stage_kind, absorbed = dag_res
+            step_dicts, reduced_edges, stages, stage_kind, absorbed, stage_edges = dag_res
             absorbed_ep_ids.update(absorbed)
             handled_ids.add(node.id)
             flows.append(
-                _compose_flow_dict(node, step_dicts, reduced_edges, stages, stage_kind, "")
+                _compose_flow_dict(
+                    node, step_dicts, reduced_edges, stages, stage_kind, "",
+                    stage_edges=stage_edges,
+                )
             )
 
     for node in resolved.nodes:

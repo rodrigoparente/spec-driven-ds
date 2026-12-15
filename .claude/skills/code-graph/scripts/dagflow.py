@@ -19,10 +19,14 @@ from astparse import (
     _CALLABLE_KWARGS,
     FileInfo,
     _attr_chain,
+    _eval_literal_val,
     _eval_path_expr,
+    _extract_dict_literal,
     _first_str_arg,
     _format_arg_list,
+    _is_main_guard,
     _is_operator_call_node,
+    _is_secret_var_name,
     _kw_arg,
     _safe_unparse,
 )
@@ -31,6 +35,7 @@ from resolve import CodeNode, ResolvedProject, id_sort_key
 _SKIP_OP_KWARGS = frozenset({"task_id", "dag", "default_args", "task_group", "doc_md"})
 _LIFECYCLE_CALLABLE_KWARGS = _CALLABLE_KWARGS - {"python_callable"}
 _MAX_LABEL_CHARS = 88
+_DUMMY_OPERATORS = frozenset({"DummyOperator", "EmptyOperator"})
 
 
 @dataclass
@@ -50,6 +55,9 @@ class _DagTask:
     parallel: bool = False
     parallel_kind: str = ""
     caller_node_id: str = ""
+    condition: str = ""
+    op_meta: dict[str, object] = field(default_factory=dict)
+    is_dummy: bool = False
 
 
 @dataclass
@@ -396,6 +404,111 @@ def _resolve_operator_task_id(
     return assigned[0] if assigned else op_name
 
 
+def _extract_op_str_list(expr: ast.AST | None, ctx: _DagExtractCtx) -> list[str]:
+    if expr is None:
+        return []
+    val = _eval_literal_val(
+        expr, ctx.constants, ctx.finfo.list_constants, ctx.finfo.class_constants
+    )
+    if isinstance(val, list):
+        return val
+    if isinstance(val, str):
+        return [val]
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        out: list[str] = []
+        for elt in expr.elts:
+            sub = _eval_literal_val(
+                elt, ctx.constants, ctx.finfo.list_constants, ctx.finfo.class_constants
+            )
+            if isinstance(sub, str):
+                out.append(sub)
+            elif txt := _safe_unparse(elt):
+                out.append(txt)
+        return out
+    txt = _safe_unparse(expr)
+    return [txt] if txt else []
+
+
+def _extract_op_outlets(expr: ast.AST | None, ctx: _DagExtractCtx) -> list[str]:
+    if expr is None:
+        return []
+    elts = list(expr.elts) if isinstance(expr, (ast.List, ast.Tuple, ast.Set)) else [expr]
+    out: list[str] = []
+    for elt in elts:
+        if isinstance(elt, ast.Call) and _attr_chain(elt.func)[-1:] in {("Dataset",), ("Asset",)}:
+            uri_expr = _kw_arg(elt, "uri") or (elt.args[0] if elt.args else None)
+            uri_val = (
+                _eval_literal_val(
+                    uri_expr, ctx.constants, ctx.finfo.list_constants, ctx.finfo.class_constants
+                )
+                if uri_expr is not None
+                else None
+            )
+            out.append(uri_val if isinstance(uri_val, str) else (_safe_unparse(elt) or "Dataset"))
+            continue
+        val = _eval_literal_val(
+            elt, ctx.constants, ctx.finfo.list_constants, ctx.finfo.class_constants
+        )
+        if isinstance(val, str):
+            out.append(val)
+        elif txt := _safe_unparse(elt):
+            out.append(txt)
+    return out
+
+
+def _extract_op_metadata_dict(expr: ast.AST | None, ctx: _DagExtractCtx) -> dict[str, object]:
+    if expr is None:
+        return {}
+    raw: dict[str, str | list[str]] = {}
+    if isinstance(expr, ast.Name) and expr.id in ctx.finfo.dict_constants:
+        raw = dict(ctx.finfo.dict_constants[expr.id])
+    elif isinstance(expr, ast.Dict):
+        raw = _extract_dict_literal(
+            expr,
+            ctx.constants,
+            ctx.finfo.list_constants,
+            ctx.finfo.dict_constants,
+            ctx.finfo.class_constants,
+        )
+    return {k: v for k, v in raw.items() if not _is_secret_var_name(k)}
+
+
+def _extract_operator_meta(call: ast.Call, ctx: _DagExtractCtx) -> dict[str, object]:
+    meta: dict[str, object] = {}
+    main_expr = _kw_arg(call, "main") or _kw_arg(call, "main_python_file_uri")
+    if main_expr is not None:
+        m_val = _eval_literal_val(
+            main_expr, ctx.constants, ctx.finfo.list_constants, ctx.finfo.class_constants
+        )
+        meta["main"] = m_val if isinstance(m_val, str) else _safe_unparse(main_expr)
+
+    args_expr = _kw_arg(call, "arguments") or _kw_arg(call, "application_args")
+    if args_expr is not None and (args_vals := _extract_op_str_list(args_expr, ctx)):
+        meta["arguments"] = args_vals
+
+    pyf_expr = (
+        _kw_arg(call, "pyfiles")
+        or _kw_arg(call, "py_files")
+        or _kw_arg(call, "python_file_uris")
+    )
+    if pyf_expr is not None and (pyf_vals := _extract_op_str_list(pyf_expr, ctx)):
+        meta["pyfiles"] = pyf_vals
+
+    md_expr = _kw_arg(call, "metadata") or _kw_arg(call, "properties") or _kw_arg(call, "conf")
+    if md_expr is not None and (md_vals := _extract_op_metadata_dict(md_expr, ctx)):
+        meta["metadata"] = md_vals
+
+    if (out_expr := _kw_arg(call, "outlets")) is not None and (
+        outs := _extract_op_outlets(out_expr, ctx)
+    ):
+        meta["outlets"] = outs
+    if (in_expr := _kw_arg(call, "inlets")) is not None and (
+        ins := _extract_op_outlets(in_expr, ctx)
+    ):
+        meta["inlets"] = ins
+    return meta
+
+
 def _extract_operator_task(
     call: ast.Call,
     assigned: list[str],
@@ -403,6 +516,7 @@ def _extract_operator_task(
     arg_nodes: list[ast.AST],
     ctx: _DagExtractCtx,
     cur_group: str,
+    cur_condition: str = "",
 ) -> list[str]:
     direct_callee = ".".join(chain)
     direct_tid = ctx.resolved.call_target_map.get((ctx.caller_id, call.lineno, direct_callee))
@@ -420,6 +534,7 @@ def _extract_operator_task(
     target_id, callee_expr, args_text, used_vars = _choose_operator_target(
         call, arg_nodes, cmd_hits, direct_callee, direct_tid, ctx
     )
+    op_meta = _extract_operator_meta(call, ctx)
     task = _DagTask(
         uid=ctx.next_uid(),
         task_id=task_id,
@@ -434,6 +549,9 @@ def _extract_operator_task(
         line=call.lineno,
         sort_line=call.lineno,
         caller_node_id=ctx.caller_id,
+        condition=cur_condition,
+        op_meta=op_meta,
+        is_dummy=op_name in _DUMMY_OPERATORS,
     )
     return [_register_task(ctx, task)]
 
@@ -443,6 +561,7 @@ def _try_extract_call_task(
     assigned: list[str],
     ctx: _DagExtractCtx,
     cur_group: str,
+    cur_condition: str = "",
 ) -> list[str]:
     """Extract a TaskFlow task, TaskGroup call, or Airflow Operator from `call`."""
     callee, line, parallel, p_kind, override_tid, args_exprs, kw_exprs = _unwrap_taskflow_call(
@@ -477,6 +596,7 @@ def _try_extract_call_task(
             parallel=parallel,
             parallel_kind=p_kind,
             caller_node_id=ctx.caller_id,
+            condition=cur_condition,
         )
         uid = _register_task(ctx, task)
         for src_uid in inline_up:
@@ -487,7 +607,9 @@ def _try_extract_call_task(
     chain = _attr_chain(call.func)
     if not chain or chain[-1:] in {("DAG",), ("TaskGroup",)}:
         return []
-    return _extract_operator_task(call, assigned, chain, arg_nodes, ctx, cur_group)
+    return _extract_operator_task(
+        call, assigned, chain, arg_nodes, ctx, cur_group, cur_condition=cur_condition
+    )
 
 
 def _boundary_uids(uids: list[str], edges: list[tuple[str, str, str]]) -> tuple[list[str], list[str]]:
@@ -524,12 +646,12 @@ def _connect_refs(
 
 
 def _eval_dep_expr(
-    expr: ast.AST, ctx: _DagExtractCtx, cur_group: str
+    expr: ast.AST, ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
 ) -> list[tuple[str, str]]:
     """Evaluate a dependency expression (`>>`, `<<`, list, name, inline call) to refs."""
     if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.RShift, ast.LShift)):
-        left = _eval_dep_expr(expr.left, ctx, cur_group)
-        right = _eval_dep_expr(expr.right, ctx, cur_group)
+        left = _eval_dep_expr(expr.left, ctx, cur_group, cur_condition)
+        right = _eval_dep_expr(expr.right, ctx, cur_group, cur_condition)
         if isinstance(expr.op, ast.RShift):
             _connect_refs(left, right, ctx)
         else:
@@ -538,7 +660,7 @@ def _eval_dep_expr(
     if isinstance(expr, (ast.List, ast.Tuple)):
         refs: list[tuple[str, str]] = []
         for elt in expr.elts:
-            refs.extend(_eval_dep_expr(elt, ctx, cur_group))
+            refs.extend(_eval_dep_expr(elt, ctx, cur_group, cur_condition))
         return refs
     if isinstance(expr, ast.Name):
         if expr.id in ctx.group_vars:
@@ -547,37 +669,44 @@ def _eval_dep_expr(
             return [("task", uid) for uid in ctx.var_to_tasks[expr.id]]
         return []
     if isinstance(expr, ast.Call):
-        uids = _try_extract_call_task(expr, [], ctx, cur_group)
+        uids = _try_extract_call_task(expr, [], ctx, cur_group, cur_condition=cur_condition)
         return [("task", uid) for uid in uids]
     return []
 
 
-def _handle_dep_call(call: ast.Call, ctx: _DagExtractCtx, cur_group: str) -> bool:
+def _handle_dep_call(
+    call: ast.Call, ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
+) -> bool:
     chain = _attr_chain(call.func)
     if len(chain) >= 2 and chain[-1] in {"set_downstream", "set_upstream"} and call.args:
-        src_refs = _eval_dep_expr(call.func.value, ctx, cur_group)  # type: ignore[attr-defined]
-        dst_refs = _eval_dep_expr(call.args[0], ctx, cur_group)
+        src_refs = _eval_dep_expr(call.func.value, ctx, cur_group, cur_condition)  # type: ignore[attr-defined]
+        dst_refs = _eval_dep_expr(call.args[0], ctx, cur_group, cur_condition)
         if chain[-1] == "set_downstream":
             _connect_refs(src_refs, dst_refs, ctx)
         else:
             _connect_refs(dst_refs, src_refs, ctx)
         return True
     if chain[-1:] == ("chain",) and len(call.args) >= 2:
-        prev = _eval_dep_expr(call.args[0], ctx, cur_group)
+        prev = _eval_dep_expr(call.args[0], ctx, cur_group, cur_condition)
         for nxt_arg in call.args[1:]:
-            nxt = _eval_dep_expr(nxt_arg, ctx, cur_group)
+            nxt = _eval_dep_expr(nxt_arg, ctx, cur_group, cur_condition)
             _connect_refs(prev, nxt, ctx)
             prev = nxt
         return True
     if chain[-1:] == ("cross_downstream",) and len(call.args) >= 2:
-        src_refs = _eval_dep_expr(call.args[0], ctx, cur_group)
-        dst_refs = _eval_dep_expr(call.args[1], ctx, cur_group)
+        src_refs = _eval_dep_expr(call.args[0], ctx, cur_group, cur_condition)
+        dst_refs = _eval_dep_expr(call.args[1], ctx, cur_group, cur_condition)
         _connect_refs(src_refs, dst_refs, ctx)
         return True
     return False
 
 
-def _handle_with_stmt(stmt: ast.With | ast.AsyncWith, ctx: _DagExtractCtx, cur_group: str) -> None:
+def _handle_with_stmt(
+    stmt: ast.With | ast.AsyncWith,
+    ctx: _DagExtractCtx,
+    cur_group: str,
+    cur_condition: str = "",
+) -> None:
     next_group = cur_group
     for item in stmt.items:
         call = item.context_expr
@@ -587,19 +716,25 @@ def _handle_with_stmt(stmt: ast.With | ast.AsyncWith, ctx: _DagExtractCtx, cur_g
             if isinstance(item.optional_vars, ast.Name):
                 ctx.group_vars[item.optional_vars.id] = next_group
             ctx.group_tasks.setdefault(next_group, [])
-    _walk_stmts(stmt.body, ctx, next_group)
+    _walk_stmts(stmt.body, ctx, next_group, cur_condition)
 
 
-def _walk_try_stmt(stmt: ast.Try, ctx: _DagExtractCtx, cur_group: str) -> None:
-    _walk_stmts(stmt.body, ctx, cur_group)
+def _walk_try_stmt(
+    stmt: ast.Try, ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
+) -> None:
+    _walk_stmts(stmt.body, ctx, cur_group, cur_condition)
     for handler in stmt.handlers:
-        _walk_stmts(handler.body, ctx, cur_group)
-    _walk_stmts(stmt.orelse, ctx, cur_group)
-    _walk_stmts(stmt.finalbody, ctx, cur_group)
+        _walk_stmts(handler.body, ctx, cur_group, cur_condition)
+    _walk_stmts(stmt.orelse, ctx, cur_group, cur_condition)
+    _walk_stmts(stmt.finalbody, ctx, cur_group, cur_condition)
 
 
 def _walk_assign_leaf(
-    target: ast.AST, value: ast.AST, ctx: _DagExtractCtx, cur_group: str
+    target: ast.AST,
+    value: ast.AST,
+    ctx: _DagExtractCtx,
+    cur_group: str,
+    cur_condition: str = "",
 ) -> None:
     if isinstance(target, ast.Name):
         val = _eval_path_expr(value, ctx.constants)
@@ -607,48 +742,83 @@ def _walk_assign_leaf(
             ctx.constants[target.id] = val
     rhs = value.value if isinstance(value, ast.Await) else value
     if isinstance(rhs, ast.Call):
-        _try_extract_call_task(rhs, _target_names(target), ctx, cur_group)
+        _try_extract_call_task(
+            rhs, _target_names(target), ctx, cur_group, cur_condition=cur_condition
+        )
 
 
-def _walk_leaf_stmt(stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str) -> None:
+def _walk_leaf_stmt(
+    stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
+) -> None:
     if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
-        _walk_assign_leaf(stmt.targets[0], stmt.value, ctx, cur_group)
+        _walk_assign_leaf(stmt.targets[0], stmt.value, ctx, cur_group, cur_condition)
     elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-        _walk_assign_leaf(stmt.target, stmt.value, ctx, cur_group)
+        _walk_assign_leaf(stmt.target, stmt.value, ctx, cur_group, cur_condition)
     elif isinstance(stmt, ast.Return) and stmt.value is not None:
         rhs = stmt.value.value if isinstance(stmt.value, ast.Await) else stmt.value
         if isinstance(rhs, ast.BinOp) and isinstance(rhs.op, (ast.RShift, ast.LShift)):
-            _eval_dep_expr(rhs, ctx, cur_group)
+            _eval_dep_expr(rhs, ctx, cur_group, cur_condition)
         elif isinstance(rhs, ast.Call):
-            _try_extract_call_task(rhs, [], ctx, cur_group)
+            _try_extract_call_task(rhs, [], ctx, cur_group, cur_condition=cur_condition)
     elif isinstance(stmt, ast.Expr):
         val = stmt.value
         if isinstance(val, ast.BinOp) and isinstance(val.op, (ast.RShift, ast.LShift)):
-            _eval_dep_expr(val, ctx, cur_group)
-        elif isinstance(val, ast.Call) and not _handle_dep_call(val, ctx, cur_group):
-            _try_extract_call_task(val, [], ctx, cur_group)
+            _eval_dep_expr(val, ctx, cur_group, cur_condition)
+        elif isinstance(val, ast.Call) and not _handle_dep_call(val, ctx, cur_group, cur_condition):
+            _try_extract_call_task(val, [], ctx, cur_group, cur_condition=cur_condition)
 
 
-def _walk_single_stmt(stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str) -> None:
+def _walk_if_stmt(
+    stmt: ast.If, ctx: _DagExtractCtx, cur_group: str, cur_condition: str
+) -> None:
+    if _is_main_guard(stmt):
+        return
+    cond_txt = _safe_unparse(stmt.test)
+    then_cond = (
+        f"{cur_condition} and {cond_txt}"
+        if (cur_condition and cond_txt)
+        else (cond_txt or cur_condition)
+    )
+    _walk_stmts(stmt.body, ctx, cur_group, then_cond)
+    if stmt.orelse:
+        if len(stmt.orelse) == 1 and isinstance(stmt.orelse[0], ast.If):
+            _walk_if_stmt(stmt.orelse[0], ctx, cur_group, cur_condition)
+        else:
+            else_cond = f"not ({cond_txt})" if cond_txt else ""
+            next_else = (
+                f"{cur_condition} and {else_cond}"
+                if (cur_condition and else_cond)
+                else (else_cond or cur_condition)
+            )
+            _walk_stmts(stmt.orelse, ctx, cur_group, next_else)
+
+
+def _walk_single_stmt(
+    stmt: ast.stmt, ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
+) -> None:
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return
     if isinstance(stmt, (ast.With, ast.AsyncWith)):
-        _handle_with_stmt(stmt, ctx, cur_group)
-    elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.If)):
-        _walk_stmts(stmt.body, ctx, cur_group)
+        _handle_with_stmt(stmt, ctx, cur_group, cur_condition)
+    elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+        _walk_stmts(stmt.body, ctx, cur_group, cur_condition)
         if stmt.orelse:
-            _walk_stmts(stmt.orelse, ctx, cur_group)
+            _walk_stmts(stmt.orelse, ctx, cur_group, cur_condition)
+    elif isinstance(stmt, ast.If):
+        _walk_if_stmt(stmt, ctx, cur_group, cur_condition)
     elif isinstance(stmt, ast.Try) or (
         hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)
     ):
-        _walk_try_stmt(stmt, ctx, cur_group)  # type: ignore[arg-type]
+        _walk_try_stmt(stmt, ctx, cur_group, cur_condition)  # type: ignore[arg-type]
     else:
-        _walk_leaf_stmt(stmt, ctx, cur_group)
+        _walk_leaf_stmt(stmt, ctx, cur_group, cur_condition)
 
 
-def _walk_stmts(stmts: list[ast.stmt], ctx: _DagExtractCtx, cur_group: str) -> None:
+def _walk_stmts(
+    stmts: list[ast.stmt], ctx: _DagExtractCtx, cur_group: str, cur_condition: str = ""
+) -> None:
     for stmt in stmts:
-        _walk_single_stmt(stmt, ctx, cur_group)
+        _walk_single_stmt(stmt, ctx, cur_group, cur_condition)
 
 
 def _stage_title_for_task(task: _DagTask, has_groups: bool, multi_sections: bool) -> str:
@@ -744,6 +914,7 @@ def _emit_single_task_step(
     source_file_id: str = "",
     phase_num: int = 1,
     caller_node_id: str = "",
+    resolved: ResolvedProject | None = None,
 ) -> dict:
     sid = f"S{next_num}"
     if target is not None:
@@ -758,9 +929,28 @@ def _emit_single_task_step(
             else task.task_id
         )
         args = task.args_text
-        label = _compact_label(f"{callee}{args}" if args and args != "()" else callee)
+        if args and args != "()":
+            max_args = max(16, _MAX_LABEL_CHARS - len(callee))
+            args_disp = args if len(args) <= max_args else args[: max_args - 1] + "…"
+            label = f"{callee}{args_disp}"
+        else:
+            label = callee
 
-    return {
+    reads_set, writes_set = (
+        resolved.node_all_artifacts.get(target.id, (set(), set()))
+        if (resolved is not None and target is not None)
+        else (set(), set())
+    )
+    reads = sorted(set(reads_set) | set(task.op_meta.get("inlets", ())))  # type: ignore[arg-type]
+    writes = sorted(set(writes_set) | set(task.op_meta.get("outlets", ())))  # type: ignore[arg-type]
+    is_par = task.parallel or (resolved is not None and target is not None and target.id in resolved.parallel_helpers)
+    p_kind = task.parallel_kind or (
+        resolved.parallel_helpers[target.id][0]
+        if (resolved is not None and target is not None and target.id in resolved.parallel_helpers and resolved.parallel_helpers[target.id])
+        else ""
+    )
+
+    step: dict = {
         "id": sid,
         "num": next_num,
         "label": label,
@@ -768,12 +958,12 @@ def _emit_single_task_step(
         "targetNodeId": target.id if target else None,
         "args": args,
         "assignedVars": list(task.var_names),
-        "reads": [],
-        "writes": [],
+        "reads": reads,
+        "writes": writes,
         "line": task.line,
         "section": stage_title,
-        "parallel": task.parallel,
-        "parallelKind": task.parallel_kind,
+        "parallel": is_par,
+        "parallelKind": p_kind,
         "assignedInContainer": False,
         "phaseId": f"P{phase_num}",
         "phaseTitle": callee,
@@ -784,6 +974,9 @@ def _emit_single_task_step(
         "sourceFileId": source_file_id,
         "callerNodeId": caller_node_id,
     }
+    if task.condition:
+        step["condition"] = task.condition
+    return step
 
 
 def _emit_expanded_body(
@@ -820,6 +1013,8 @@ def _emit_expanded_body(
         if task.parallel and not d["parallel"]:
             d["parallel"] = True
             d["parallelKind"] = task.parallel_kind
+        if task.condition:
+            d["condition"] = task.condition
         step_dicts.append(d)
     for edge in inner_edges:
         step_edge_vars.setdefault((edge["f"], edge["t"]), set()).update(edge["vars"])
@@ -830,19 +1025,56 @@ def _emit_expanded_body(
     return entries, exits, next_num + len(inner_steps), next_phase
 
 
+@dataclass
+class _StageMetaAccum:
+    file_ids: list[str] = field(default_factory=list)
+    operators: list[str] = field(default_factory=list)
+    task_ids: list[str] = field(default_factory=list)
+    conditions: list[str] = field(default_factory=list)
+    op_meta: dict[str, object] = field(default_factory=dict)
+    is_dummy: bool = False
+
+
 def _build_stage_meta(
-    stage_meta_raw: dict[str, tuple[list[str], list[str]]],
-) -> dict[str, dict[str, str | list[str]]]:
-    stage_meta: dict[str, dict[str, str | list[str]]] = {}
-    for st_title, (fids, ops) in stage_meta_raw.items():
-        info: dict[str, str | list[str]] = {}
-        if fids:
-            info["fileIds"] = list(dict.fromkeys(fids))
-        if ops:
-            info["operator"] = ops[0]
+    stage_meta_raw: dict[str, _StageMetaAccum],
+) -> dict[str, dict[str, object]]:
+    stage_meta: dict[str, dict[str, object]] = {}
+    for st_title, acc in stage_meta_raw.items():
+        info: dict[str, object] = {}
+        if acc.file_ids:
+            info["fileIds"] = list(dict.fromkeys(acc.file_ids))
+        if acc.operators:
+            info["operator"] = acc.operators[0]
+        uniq_tids = list(dict.fromkeys(acc.task_ids))
+        if len(uniq_tids) == 1:
+            info["taskId"] = uniq_tids[0]
+        elif len(uniq_tids) > 1:
+            info["taskIds"] = uniq_tids
+        uniq_conds = list(dict.fromkeys(c for c in acc.conditions if c))
+        if uniq_conds:
+            info["conditional"] = True
+            info["condition"] = " or ".join(uniq_conds) if len(uniq_conds) > 1 else uniq_conds[0]
+        if acc.op_meta:
+            info["operatorMeta"] = dict(acc.op_meta)
+        if acc.is_dummy:
+            info["isDummy"] = True
         if info:
             stage_meta[st_title] = info
     return stage_meta
+
+
+def _record_task_meta(acc: _StageMetaAccum, task: _DagTask) -> None:
+    if task.operator:
+        acc.operators.append(task.operator)
+    if task.task_id:
+        acc.task_ids.append(task.task_id)
+    if task.condition:
+        acc.conditions.append(task.condition)
+    if task.is_dummy:
+        acc.is_dummy = True
+    for k, v in task.op_meta.items():
+        if k not in acc.op_meta:
+            acc.op_meta[k] = v
 
 
 def _expand_tasks_to_steps(
@@ -861,7 +1093,7 @@ def _expand_tasks_to_steps(
     dict[str, list[str]],
     dict[tuple[str, str], set[str]],
     set[str],
-    dict[str, dict[str, str | list[str]]],
+    dict[str, dict[str, object]],
 ]:
     step_eps_by_file: dict[str, list[CodeNode]] = {}
     for n in resolved.nodes:
@@ -873,15 +1105,14 @@ def _expand_tasks_to_steps(
     task_exits: dict[str, list[str]] = {}
     step_edge_vars: dict[tuple[str, str], set[str]] = {}
     absorbed_ep_ids: set[str] = set()
-    stage_meta_raw: dict[str, tuple[list[str], list[str]]] = {}
+    stage_meta_raw: dict[str, _StageMetaAccum] = {}
     next_num = 1
     next_phase = 1
 
     for task in sorted_tasks:
         stage_title = stage_of[task.uid]
-        meta_files, meta_ops = stage_meta_raw.setdefault(stage_title, ([], []))
-        if task.operator:
-            meta_ops.append(task.operator)
+        acc = stage_meta_raw.setdefault(stage_title, _StageMetaAccum())
+        _record_task_meta(acc, task)
         target = node_by_id.get(task.target_node_id) if task.target_node_id else None
 
         if target is not None and target.file_id == ep_node.file_id and target.id != ep_node.id:
@@ -897,7 +1128,7 @@ def _expand_tasks_to_steps(
             sub_eps = step_eps_by_file.get(target.file_id, [])
             if sub_eps:
                 absorbed_ep_ids.update(n.id for n in sub_eps)
-                meta_files.append(target.file_id)
+                acc.file_ids.append(target.file_id)
                 t_finfo = file_by_id[target.file_id]
                 exec_target = (
                     unwrap_fn(target, t_finfo, resolved, node_by_id)[0]
@@ -914,6 +1145,7 @@ def _expand_tasks_to_steps(
                 sd = _emit_single_task_step(
                     task, stage_title, next_num, exec_target,
                     source_file_id=target.file_id, phase_num=next_phase, caller_node_id=ep_node.id,
+                    resolved=resolved,
                 )
                 step_dicts.append(sd)
                 task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
@@ -924,6 +1156,7 @@ def _expand_tasks_to_steps(
         sd = _emit_single_task_step(
             task, stage_title, next_num, target,
             source_file_id=ep_node.file_id, phase_num=next_phase, caller_node_id=ep_node.id,
+            resolved=resolved,
         )
         step_dicts.append(sd)
         task_entries[task.uid], task_exits[task.uid] = [sd["id"]], [sd["id"]]
@@ -941,26 +1174,102 @@ def _expand_tasks_to_steps(
 
 
 def _group_stage_runs(
-    step_dicts: list[dict], stage_meta: dict[str, dict[str, str | list[str]]]
+    step_dicts: list[dict], stage_meta: dict[str, dict[str, object]]
 ) -> list[dict]:
-    runs: list[tuple[str, list[str]]] = []
+    runs: list[tuple[str, list[dict]]] = []
     for sd in step_dicts:
         sec = sd["section"]
         if runs and runs[-1][0] == sec:
-            runs[-1][1].append(sd["id"])
+            runs[-1][1].append(sd)
         else:
-            runs.append((sec, [sd["id"]]))
+            runs.append((sec, [sd]))
     out: list[dict] = []
-    for title, sids in runs:
-        entry: dict = {"title": title, "stepCount": len(sids), "stepIds": sids}
+    for order, (title, s_list) in enumerate(runs, 1):
+        sids = [s["id"] for s in s_list]
+        entry: dict = {"title": title, "stageOrder": order, "stepCount": len(sids), "stepIds": sids}
         meta = stage_meta.get(title)
         if meta:
-            if meta.get("fileIds"):
-                entry["fileIds"] = meta["fileIds"]
-            if meta.get("operator"):
-                entry["operator"] = meta["operator"]
+            for k in ("fileIds", "operator", "taskId", "taskIds", "conditional", "condition", "operatorMeta", "isDummy"):
+                if k in meta:
+                    entry[k] = meta[k]
+        reads = sorted({r for s in s_list for r in s.get("reads", ())})
+        writes = sorted({w for s in s_list for w in s.get("writes", ())})
+        if reads:
+            entry["reads"] = reads
+        if writes:
+            entry["writes"] = writes
         out.append(entry)
     return out
+
+
+def _add_dataset_task_edges(ctx: _DagExtractCtx) -> None:
+    writes_by_ds: dict[str, list[str]] = {}
+    reads_by_ds: dict[str, list[str]] = {}
+    for task in ctx.tasks:
+        r_set: set[str] = set(task.op_meta.get("inlets", ()))  # type: ignore[arg-type]
+        w_set: set[str] = set(task.op_meta.get("outlets", ()))  # type: ignore[arg-type]
+        if task.target_node_id and task.target_node_id in ctx.resolved.node_all_artifacts:
+            tr, tw = ctx.resolved.node_all_artifacts[task.target_node_id]
+            r_set.update(tr)
+            w_set.update(tw)
+        for ds in w_set:
+            writes_by_ds.setdefault(ds, []).append(task.uid)
+        for ds in r_set:
+            reads_by_ds.setdefault(ds, []).append(task.uid)
+
+    existing = {(s, d) for s, d, _ in ctx.edges}
+    for ds, producers in writes_by_ds.items():
+        for p_uid in producers:
+            for c_uid in reads_by_ds.get(ds, ()):
+                if p_uid != c_uid and (c_uid, p_uid) not in existing:
+                    ctx.edges.append((p_uid, c_uid, f"dataset:{ds}"))
+
+
+def _add_cross_stage_dataset_edges(
+    step_dicts: list[dict],
+    step_edge_vars: dict[tuple[str, str], set[str]],
+) -> list[tuple[str, str, str]]:
+    producers: dict[str, list[dict]] = {}
+    consumers: dict[str, list[dict]] = {}
+    for sd in step_dicts:
+        for ds in sd.get("writes", ()):
+            producers.setdefault(ds, []).append(sd)
+        for ds in sd.get("reads", ()):
+            consumers.setdefault(ds, []).append(sd)
+
+    extra_stage_links: list[tuple[str, str, str]] = []
+    for ds, prod_steps in producers.items():
+        for p in prod_steps:
+            for c in consumers.get(ds, ()):
+                if p["section"] == c["section"] or p["num"] >= c["num"]:
+                    continue
+                step_edge_vars.setdefault((p["id"], c["id"]), set()).add(f"dataset:{ds}")
+                extra_stage_links.append((p["section"], c["section"], f"dataset:{ds}"))
+    return extra_stage_links
+
+
+def _build_stage_edges(
+    stages: list[dict],
+    ctx_edges: list[tuple[str, str, str]],
+    stage_of: dict[str, str],
+    extra_stage_links: list[tuple[str, str, str]],
+) -> list[dict]:
+    stage_idx_by_title = {st["title"]: i for i, st in enumerate(stages)}
+    agg: dict[tuple[int, int], set[str]] = {}
+    for s_uid, d_uid, lbl in ctx_edges:
+        s_idx = stage_idx_by_title.get(stage_of.get(s_uid, ""))
+        d_idx = stage_idx_by_title.get(stage_of.get(d_uid, ""))
+        if s_idx is not None and d_idx is not None and s_idx != d_idx:
+            agg.setdefault((s_idx, d_idx), set()).add("" if lbl == "dep" else lbl)
+    for s_title, d_title, lbl in extra_stage_links:
+        s_idx = stage_idx_by_title.get(s_title)
+        d_idx = stage_idx_by_title.get(d_title)
+        if s_idx is not None and d_idx is not None and s_idx != d_idx:
+            agg.setdefault((s_idx, d_idx), set()).add(lbl)
+    return [
+        {"from": s_i, "to": d_i, "labels": sorted(lbl for lbl in lbls if lbl)}
+        for (s_i, d_i), lbls in sorted(agg.items())
+    ]
 
 
 def _build_cmd_targets_map(
@@ -988,7 +1297,7 @@ def build_dag_flow(
     build_body_fn: Callable[..., tuple[list[object], list[dict], int]],
     reduce_fn: Callable[[list[str], list[dict]], list[dict]],
     unwrap_fn: Callable[[CodeNode, FileInfo, ResolvedProject, dict[str, CodeNode]], tuple[CodeNode, str]],
-) -> tuple[list[dict], list[dict], list[dict], str, set[str]] | None:
+) -> tuple[list[dict], list[dict], list[dict], str, set[str], list[dict]] | None:
     """Build Airflow DAG step flow, stages, and transitive-reduced dependencies."""
     ctx = _DagExtractCtx(
         caller_id=ep_node.id,
@@ -1002,6 +1311,7 @@ def build_dag_flow(
     _walk_stmts(ep_node.body_stmts, ctx, "")
     if not ctx.tasks:
         return None
+    _add_dataset_task_edges(ctx)
 
     has_groups = any(t.task_group for t in ctx.tasks)
     multi_sections = len({t.section for t in ctx.tasks if t.section}) >= 2
@@ -1038,6 +1348,7 @@ def build_dag_flow(
                 if s_id != d_id:
                     step_edge_vars.setdefault((s_id, d_id), set()).add(lbl)
 
+    extra_stage_links = _add_cross_stage_dataset_edges(step_dicts, step_edge_vars)
     raw_edges = [
         {"f": src, "t": dst, "vars": sorted(reasons)}
         for (src, dst), reasons in sorted(
@@ -1055,10 +1366,13 @@ def build_dag_flow(
     for sd in step_dicts:
         sd["directDeps"] = deps_by_target.get(sd["id"], [])
 
+    stages = _group_stage_runs(step_dicts, stage_meta)
+    stage_edges = _build_stage_edges(stages, ctx.edges, stage_of, extra_stage_links)
     return (
         step_dicts,
         reduced_edges,
-        _group_stage_runs(step_dicts, stage_meta),
+        stages,
         stage_kind,
         absorbed_ep_ids,
+        stage_edges,
     )

@@ -628,7 +628,8 @@ def test_mermaid_determinism_and_security(
     assert "appendLocalFunctionsSection" not in tpl
     assert "times total" not in tpl
     jump_block = tpl.split("function jumpToNode(", 1)[1].split("\n}\n", 1)[0]
-    assert "isEntrypointFile" not in jump_block
+    assert "isEntrypointFile" in jump_block
+    assert '"fn-acc-" + n.id' in jump_block
     assert 'kind:"module"' in jump_block
     assert 'kind:"flow"' in jump_block
     assert 'kind:"artifacts"' in jump_block
@@ -2821,13 +2822,20 @@ def test_same_file_phase_collapse_depth_two_modules_and_cross_module_phases(
     assert tpl.count("%%GRAPH_DATA%%") == 1
     for marker in (
         "calledModuleFiles",
+        "Defined in this file (",
+        "in flow · step #",
+        "not called directly",
+        "appendDefinedInFileSection",
+        'ph.anchorStepId || (showTitle && ph.title)',
+    ):
+        assert marker in tpl
+    for removed in (
         "entrypointModuleFiles",
         "Entrypoint files",
         "nav-subgroup",
         "nav-sub-lbl",
-        'ph.anchorStepId || (showTitle && ph.title)',
     ):
-        assert marker in tpl
+        assert removed not in tpl
     for forbidden in (
         "innerHTML",
         "outerHTML",
@@ -2971,6 +2979,532 @@ def test_notebook_and_dag_non_regression_with_same_file_helpers(
     assert by_file["src/local_step/main.py"]["execOrder"] > 0
     assert by_file["src/remote_step/main.py"]["isEntrypointFile"] is False
     assert by_file["src/remote_step/main.py"]["execOrder"] > 0
+
+
+def test_p0_value_references_not_marked_unused(tmp_path: pathlib.Path) -> None:
+    """Functions used as .transform(fn), type=fn, UDF, decorator, default, or alias are not unused."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/refs.py",
+        """
+        import argparse
+
+        def clean_df(df):
+            return df
+
+        def parse_dt(raw: str) -> str:
+            return raw
+
+        def score_fn(x):
+            return x
+
+        def default_norm(v):
+            return v
+
+        def alias_fn(v):
+            return v
+
+        def register_hook(fn):
+            return fn
+
+        @register_hook
+        def decorated_worker(fn=default_norm):
+            return fn
+
+        def dead_fn():
+            return 0
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/app.py",
+        """
+        import argparse
+        from src.refs import alias_fn, clean_df, decorated_worker, parse_dt, score_fn
+
+        def build_udf(spark, df):
+            fn_alias = alias_fn
+            udf_col = F.udf(score_fn)
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--dt", type=parse_dt)
+            decorated_worker()
+            return df.transform(clean_df)
+
+        if __name__ == "__main__":
+            build_udf(None, None)
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes if n["kind"] == "function"}
+    unused_ids = set(graph.derived["unused"])
+
+    for used_name in ("clean_df", "parse_dt", "score_fn", "default_norm", "alias_fn", "register_hook", "decorated_worker"):
+        assert by_name[used_name]["id"] not in unused_ids
+        assert by_name[used_name]["isUnused"] is False
+    assert by_name["dead_fn"]["id"] in unused_ids
+    assert by_name["dead_fn"]["isUnused"] is True
+
+
+def test_p0_callback_callsite_resolution_and_parallel_wrapper_propagation(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Resolved callback args create wrapper->target edges and propagate ThreadPoolExecutor parallelism."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/parallel_util.py",
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run_parallel(items, worker_fn, write_batch=None, on_final_response=None, entity_label=None):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(worker_fn, items))
+            if write_batch:
+                write_batch(results)
+            if on_final_response:
+                on_final_response(results)
+            if entity_label:
+                labels = [entity_label(r) for r in results]
+                return labels
+            return results
+
+        def dyn_wrapper(x, dyn_cb):
+            return dyn_cb(x)
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/worker.py",
+        """
+        from src.parallel_util import dyn_wrapper, run_parallel
+
+        def call_llm(item):
+            return item
+
+        def persist_rows(rows):
+            return len(rows)
+
+        def log_done(rows):
+            return rows
+
+        def fmt_label(r):
+            return str(r)
+
+        def get_dynamic():
+            return call_llm
+
+        def run_job(items):
+            def _work(x):
+                return call_llm(x)
+
+            out = run_parallel(
+                items,
+                worker_fn=_work,
+                write_batch=persist_rows,
+                on_final_response=log_done,
+                entity_label=lambda r: fmt_label(r),
+            )
+            dyn_wrapper(items[0], get_dynamic()())
+            return out
+
+        if __name__ == "__main__":
+            run_job(["a", "b"])
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    by_name = {n["name"]: n for n in graph.nodes if n["kind"] == "function"}
+    edges = {(e["f"], e["t"]): e for e in graph.edges if e["kind"] == "call"}
+
+    w_id = by_name["run_parallel"]["id"]
+    job_id = by_name["run_job"]["id"]
+    llm_id = by_name["call_llm"]["id"]
+    pers_id = by_name["persist_rows"]["id"]
+    log_id = by_name["log_done"]["id"]
+    fmt_id = by_name["fmt_label"]["id"]
+
+    for target_id in (llm_id, pers_id, log_id, fmt_id):
+        assert (w_id, target_id) in edges
+
+    assert edges[(w_id, llm_id)]["parallel"] is True
+    assert edges[(job_id, w_id)]["parallel"] is True
+    assert graph.nodes and by_name["run_parallel"]["isParallel"] is True
+    assert by_name["run_job"]["isParallel"] is True
+    assert by_name["call_llm"]["isParallel"] is True
+    assert model.to_payload(graph)["meta"]["parallelCalls"] > 0
+
+    mmd = model.to_mermaid(graph)
+    assert "⚡" in mmd
+
+    unres_reasons = [u["reason"] for u in graph.unresolved]
+    assert "callback parameter 'dyn_cb'" in unres_reasons
+    assert all("worker_fn" not in r and "write_batch" not in r for r in unres_reasons)
+
+
+def test_p0_class_constants_dataset_artifacts_and_producer_consumer_edges(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Config.* literal attributes resolve to dataset artifacts, populate reads/writes, and connect stages."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/config.py",
+        """
+        class Config:
+            ZONE = "silver"
+            NS = "sales"
+            TABLE_ORDERS = "orders"
+            PART_COLS = ["dt"]
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/io_helper.py",
+        """
+        def read_table(zone, namespace, dataset):
+            return []
+
+        def write_table(df, zone, namespace, dataset, mode="append", partition_by=None):
+            return None
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/extract/main.py",
+        """
+        from src.config import Config
+        from src.io_helper import write_table
+
+        def main():
+            df = ["row1"]
+            write_table(
+                df,
+                zone=Config.ZONE,
+                namespace=Config.NS,
+                dataset=Config.TABLE_ORDERS,
+                mode="overwrite",
+                partition_by=Config.PART_COLS,
+            )
+
+        if __name__ == "__main__":
+            main()
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/train/main.py",
+        """
+        from src.config import Config
+        from src.io_helper import read_table
+
+        def main(dynamic_name):
+            data = read_table(zone=Config.ZONE, namespace=Config.NS, dataset=Config.TABLE_ORDERS)
+            extra = read_table(zone=Config.ZONE, namespace=Config.NS, dataset=dynamic_name)
+            return data or extra
+
+        if __name__ == "__main__":
+            main("x")
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/orders_dag.py",
+        """
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+
+        with DAG("orders_pipeline") as dag:
+            t_ext = BashOperator(task_id="extract_orders", bash_command="python src/extract/main.py")
+            t_trn = BashOperator(task_id="train_orders", bash_command="python src/train/main.py")
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    payload = model.to_payload(graph)
+    assert payload["meta"]["artifacts"] >= 1
+
+    ds_arts = [n for n in graph.nodes if n["kind"] == "artifact" and n.get("artifactKind") == "dataset"]
+    assert len(ds_arts) == 1
+    art = ds_arts[0]
+    assert art["file"] == "silver/sales/orders"
+    assert art["zone"] == "silver"
+    assert art["namespace"] == "sales"
+    assert art["dataset"] == "orders"
+    assert art["writeModes"] == ["overwrite"]
+    assert art["partitionBy"] == ["dt"]
+
+    dag_flow = graph.step_flows[0]
+    ext_stage, trn_stage = dag_flow["stages"]
+    assert "silver/sales/orders" in ext_stage["writes"]
+    assert "silver/sales/orders" in trn_stage["reads"]
+    assert any(se["from"] == 0 and se["to"] == 1 and "dataset:silver/sales/orders" in se["labels"] for se in dag_flow["stageEdges"])
+    assert any(
+        s["id"] in ext_stage["stepIds"] and "silver/sales/orders" in s.get("writes", ())
+        for s in dag_flow["steps"]
+    )
+    assert any(
+        s["id"] in trn_stage["stepIds"] and "silver/sales/orders" in s.get("reads", ())
+        for s in dag_flow["steps"]
+    )
+    assert any("non-literal read dataset" in u["reason"] for u in graph.unresolved)
+
+
+def test_p1_airflow_metadata_dummy_conditional_variables_and_runtime_deps(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Airflow operators, Dummy/conditional tasks, Variable.get keys, PIP_PACKAGES, and submodules."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/extract/main.py",
+        """
+        from google import genai
+        from google.cloud import bigquery
+
+        def run_extract():
+            return genai, bigquery
+
+        if __name__ == "__main__":
+            run_extract()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/prd_dag.py",
+        """
+        from airflow import DAG
+        from airflow.datasets import Dataset
+        from airflow.models import Variable
+        from airflow.operators.empty import EmptyOperator
+        from airflow.operators.dummy import DummyOperator
+        from airflow.operators.python import PythonOperator
+        from airflow.providers.google.cloud.operators.bigquery import BigQueryInsertJobOperator
+        from airflow.providers.google.cloud.operators.dataproc import DataprocSubmitJobOperator
+
+        ENVIRONMENT = "prd"
+        cfg = Variable.get("pipeline_cfg", deserialize_json=True)
+        PROJECT_ID = cfg["project_id"]
+        BATCH_SIZE = cfg.get("batch_size", 100)
+        API_SECRET = cfg.get("api_secret", "topsecret_val")
+
+        def send_alert():
+            return PROJECT_ID
+
+        with DAG("enterprise_dag") as dag:
+            start = EmptyOperator(task_id="start_pipeline")
+            extract = DataprocSubmitJobOperator(
+                task_id="extract_customer_transactions_silver_daily",
+                main="src/extract/main.py",
+                arguments=["--env", "prd"],
+                pyfiles=["src/common.zip"],
+                metadata={"PIP_PACKAGES": "google-genai==1.5.0 pandas>=2.2, <3.0", "API_TOKEN": "supersecret"},
+                outlets=[Dataset("silver/sales/orders")],
+            )
+            bq_load = BigQueryInsertJobOperator(task_id="load_to_bigquery_mart")
+            end = DummyOperator(task_id="end_pipeline")
+            start >> extract >> bq_load >> end
+            if ENVIRONMENT == "prd":
+                notify = PythonOperator(task_id="send_prd_alert", python_callable=send_alert)
+                bq_load >> notify >> end
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    payload = model.to_payload(graph)
+    raw_json = json.dumps(payload)
+    assert "topsecret_val" not in raw_json
+    assert "supersecret" not in raw_json
+
+    dag_flow = graph.step_flows[0]
+    stages_by_title = {st["title"]: st for st in dag_flow["stages"]}
+    long_tid = "extract_customer_transactions_silver_daily"
+    assert long_tid in stages_by_title
+    ext_st = stages_by_title[long_tid]
+    assert ext_st["taskId"] == long_tid
+    assert ext_st["operator"] == "DataprocSubmitJobOperator"
+    assert ext_st["operatorMeta"]["main"] == "src/extract/main.py"
+    assert ext_st["operatorMeta"]["arguments"] == ["--env", "prd"]
+    assert ext_st["operatorMeta"]["pyfiles"] == ["src/common.zip"]
+    assert ext_st["operatorMeta"]["outlets"] == ["silver/sales/orders"]
+    assert "API_TOKEN" not in ext_st["operatorMeta"]["metadata"]
+
+    for tid in ("start_pipeline", "load_to_bigquery_mart", "send_prd_alert", "end_pipeline"):
+        assert tid in stages_by_title
+    assert stages_by_title["start_pipeline"]["isDummy"] is True
+    assert stages_by_title["end_pipeline"]["isDummy"] is True
+    alert_st = stages_by_title["send_prd_alert"]
+    assert alert_st["conditional"] is True
+    assert "ENVIRONMENT == 'prd'" in alert_st["condition"]
+
+    mmd = model.to_mermaid(graph)
+    for tid in ("start_pipeline", long_tid, "load_to_bigquery_mart", "send_prd_alert", "end_pipeline"):
+        assert tid in mmd
+    assert "-.->|\"if ENVIRONMENT == 'prd'\"|" in mmd
+
+    var_cfgs = [c for c in graph.project_env["configs"] if c.get("variableName") == "pipeline_cfg"]
+    assert len(var_cfgs) == 1
+    assert var_cfgs[0]["category"] == "dag"
+    kd_map = {k["name"]: k for k in var_cfgs[0]["keyDetails"]}
+    assert kd_map["project_id"]["required"] is True
+    assert kd_map["batch_size"]["required"] is False
+    assert kd_map["batch_size"]["hasDefault"] is True
+    assert kd_map["batch_size"]["default"] == "100"
+    assert kd_map["api_secret"]["default"] is None
+
+    decl_map = {d["name"].lower(): d for d in graph.project_env["declared"]}
+    assert decl_map["google-genai"]["spec"] == "==1.5.0"
+    assert decl_map["google-genai"]["group"] == "runtime"
+    assert decl_map["google-genai"]["source"] == "dags/prd_dag.py"
+    assert decl_map["pandas"]["spec"] == ">=2.2,<3.0"
+
+    imported_names = {p["name"] for p in graph.project_env["imported"]}
+    assert {"google.genai", "google.cloud.bigquery"}.issubset(imported_names)
+    assert "google.cloud" not in imported_names
+
+
+def test_p2_stage_order_mermaid_fidelity_and_file_purpose(tmp_path: pathlib.Path) -> None:
+    """stageOrder vs moduleRank, file purpose fallbacks, and Mermaid collapsing of intra-file private helpers."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/shared.py",
+        """
+        # Compute daily revenue features
+        # Author: data team
+
+        def calc_rev():
+            return 1
+
+        def _shared_priv():
+            return 2
+        """,
+    )
+    _write(
+        tmp_path,
+        "src/step_one/main.py",
+        """
+        from src.shared import _shared_priv, calc_rev
+
+        def _local_priv():
+            return calc_rev()
+
+        def run():
+            _local_priv()
+            return _shared_priv()
+
+        if __name__ == "__main__":
+            run()
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/flow.py",
+        """
+        from airflow import DAG
+        from airflow.operators.bash import BashOperator
+
+        with DAG("purpose_dag") as dag:
+            s1 = BashOperator(task_id="compute_revenue_stage", bash_command="python src/step_one/main.py")
+        """,
+    )
+
+    graph = model.build(root=str(tmp_path))
+    by_file = {f["path"]: f for f in graph.files}
+    step_f = by_file["src/step_one/main.py"]
+    shared_f = by_file["src/shared.py"]
+    dag_f = by_file["dags/flow.py"]
+
+    assert dag_f["isEntrypointFile"] is True
+    assert dag_f["stageOrder"] == 0
+    assert dag_f["moduleRank"] == 0
+    assert step_f["stageOrder"] == 1
+    assert step_f["moduleRank"] >= 1
+    assert shared_f["stageOrder"] == 0
+    assert shared_f["moduleRank"] >= 1
+    assert shared_f["purpose"] == "Compute daily revenue features"
+    assert step_f["purpose"] == "compute_revenue_stage"
+
+    assert any(n["name"] == "_local_priv" for n in graph.nodes)
+    assert any(n["name"] == "_shared_priv" for n in graph.nodes)
+
+    mmd = model.to_mermaid(graph)
+    assert "_local_priv" not in mmd
+    assert "_shared_priv" in mmd
+    assert "calc_rev" in mmd
+    assert "compute_revenue_stage" in mmd
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert '"Stage #" + f.stageOrder' in tpl
+    assert '"Module rank #" + f.moduleRank' in tpl
+    assert '"#" + f.execOrder + " in flow"' not in tpl
+
+
+def test_p3_entrypoint_defined_in_file_and_sidebar_modules(tmp_path: pathlib.Path) -> None:
+    """P3 removes Entrypoint files from sidebar and renders Defined in this file once per flow page."""
+    _write(tmp_path, "src/__init__.py", "")
+    _write(
+        tmp_path,
+        "src/lib.py",
+        """
+        def step_helper():
+            return 1
+        """,
+    )
+    _write(
+        tmp_path,
+        "dags/multi.py",
+        """
+        from airflow import DAG
+        from airflow.operators.python import PythonOperator
+        from src.lib import step_helper
+
+        def task_a():
+            return step_helper()
+
+        def task_b():
+            return _dag_helper()
+
+        def _dag_helper():
+            return 2
+
+        with DAG("multi_stage_ep") as dag:
+            a = PythonOperator(task_id="stage_one", python_callable=task_a)
+            b = PythonOperator(task_id="stage_two", python_callable=task_b)
+            a >> b
+        """,
+    )
+
+    out1 = tmp_path / "o1"
+    out2 = tmp_path / "o2"
+    render.main(["--root", str(tmp_path), "--name", "p3_app", "--out-dir", str(out1)])
+    render.main(["--root", str(tmp_path), "--name", "p3_app", "--out-dir", str(out2)])
+    html1 = (out1 / "p3_app.html").read_text(encoding="utf-8")
+    html2 = (out2 / "p3_app.html").read_text(encoding="utf-8")
+    mmd1 = (out1 / "p3_app.mmd").read_text(encoding="utf-8")
+    mmd2 = (out2 / "p3_app.mmd").read_text(encoding="utf-8")
+    assert html1 == html2
+    assert mmd1 == mmd2
+
+    tpl = (SCRIPTS_DIR / "graph-template.html").read_text(encoding="utf-8")
+    assert tpl.count("%%GRAPH_DATA%%") == 1
+    for gone in ("Entrypoint files", "entrypointModuleFiles", "nav-subgroup", "nav-sub-lbl"):
+        assert gone not in tpl
+    for present in (
+        "Defined in this file (",
+        "in flow · step #",
+        "not called directly",
+        "appendDefinedInFileSection",
+    ):
+        assert present in tpl
+    stage_sec_body = tpl.split("function renderStageSections(", 1)[1].split("function renderFlowPage(", 1)[0]
+    assert "appendDefinedInFileSection" not in stage_sec_body
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+        assert forbidden not in tpl
+    urls = re.findall(r"https?://[^\s\"'<>]+", html1)
+    assert all(u == "http://www.w3.org/2000/svg" for u in urls)
+
 
 
 
