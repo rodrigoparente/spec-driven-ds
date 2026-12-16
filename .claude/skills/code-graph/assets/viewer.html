@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Graph</title>
+<style>
+:root {
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --dag: #0284c7;
+  --nb: #7c3aed;
+  --api: #059669;
+  --script: #d97706;
+  --warn: #dc2626;
+  --edge: #94a3b8;
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-2: #1e293b;
+    --border: #263244;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --accent-soft: #172554;
+    --edge: #475569;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.45; }
+.app { display: grid; grid-template-columns: 280px 1fr; height: 100vh; overflow: hidden; }
+.app.sidebar-collapsed { grid-template-columns: 0 1fr; }
+.app.inspector-open { grid-template-columns: 280px 1fr 360px; }
+.app.sidebar-collapsed.inspector-open { grid-template-columns: 0 1fr 360px; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.app.sidebar-collapsed .sidebar { border-right: none; }
+.side-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.summary-pill { margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--surface-2); padding: 4px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-wrap { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
+.search:focus { border-color: var(--accent); }
+.nav-scroll { flex: 1; overflow-y: auto; padding: 10px 8px 20px; }
+details.nav-group { margin-bottom: 8px; }
+details.nav-group > summary { cursor: pointer; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 6px 8px; border-radius: 6px; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+details.nav-group > summary:hover { background: var(--surface-2); }
+.nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: none; background: transparent; color: var(--text); padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.nav-item:hover { background: var(--surface-2); }
+.nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.nav-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; }
+details.mod-item { margin: 2px 0 4px 4px; }
+details.mod-item > summary { cursor: pointer; padding: 4px 8px; font-family: var(--mono); font-size: 12px; color: var(--muted); border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.mod-item > summary:hover { background: var(--surface-2); color: var(--text); }
+.sym-link { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--text); font-family: var(--mono); font-size: 12px; padding: 4px 10px 4px 20px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sym-link:hover { background: var(--surface-2); color: var(--accent); }
+.main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.toolbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.toolbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { background: var(--surface-2); }
+.btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.flow-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); flex-shrink: 0; }
+.badge.dag { color: var(--dag); border-color: var(--dag); }
+.badge.notebook { color: var(--nb); border-color: var(--nb); }
+.badge.api, .badge.cli { color: var(--api); border-color: var(--api); }
+.badge.script { color: var(--script); border-color: var(--script); }
+.badge.cond { color: var(--script); }
+.badge.cycle { color: var(--warn); border-color: var(--warn); }
+.canvas { flex: 1; overflow: auto; padding: 22px 24px 48px; }
+.flow-head { margin-bottom: 18px; }
+.flow-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 2px; }
+.flow-doc { margin-top: 6px; color: var(--muted); font-size: 13px; max-width: 78ch; }
+.dag-stage { position: relative; display: flex; align-items: flex-start; gap: 44px; padding: 12px 4px 24px; min-width: max-content; }
+.dag-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.dag-col { display: flex; flex-direction: column; gap: 16px; position: relative; z-index: 1; width: 280px; }
+.dag-layer-lbl { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 2px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow); }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.card-title { font-weight: 600; font-size: 13.5px; word-break: break-word; }
+.card-meta { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip-btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 6px; cursor: pointer; }
+.chip-btn:hover { border-color: var(--accent); color: var(--accent); }
+.chip-btn.link { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.rail { max-width: 820px; display: flex; flex-direction: column; gap: 12px; position: relative; }
+.step-row { display: flex; gap: 12px; align-items: flex-start; }
+.step-num { width: 26px; height: 26px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; margin-top: 10px; }
+.step-card { flex: 1; min-width: 0; }
+.step-list { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.call-item { font-size: 12.5px; padding: 4px 6px; border-radius: 6px; }
+.call-item:hover { background: var(--surface-2); }
+.call-item.external { color: var(--muted); opacity: 0.82; }
+.call-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.call-fn { font-family: var(--mono); font-weight: 500; cursor: pointer; background: none; border: none; padding: 0; color: inherit; font-size: 12.5px; text-align: left; }
+.call-fn.internal { color: var(--accent); }
+.call-fn:hover { text-decoration: underline; }
+.assign-chip { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.loc { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+details.sub-acc { margin-top: 6px; }
+details.sub-acc > summary { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; }
+details.sub-acc > summary:hover { color: var(--text); }
+.raw-args { margin-top: 6px; font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+.inspector { background: var(--surface); border-left: 1px solid var(--border); display: none; flex-direction: column; overflow: hidden; }
+.app.inspector-open .inspector { display: flex; }
+.insp-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.insp-title { font-family: var(--mono); font-size: 13.5px; font-weight: 600; word-break: break-word; }
+.insp-body { flex: 1; overflow-y: auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 16px; }
+.insp-sec h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+table.params { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
+table.params th, table.params td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.params th { color: var(--muted); font-weight: 500; }
+.ref-list { display: flex; flex-direction: column; gap: 5px; }
+.ref-btn { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; padding: 6px 9px; cursor: pointer; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.ref-btn:hover { border-color: var(--accent); }
+.empty { color: var(--muted); padding: 40px 12px; text-align: center; }
+@media (max-width: 960px) {
+  .app.inspector-open { grid-template-columns: 0 1fr 100vw; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <div class="brand"><span id="proj-name">Code Graph</span></div>
+      <div class="summary-pill" id="proj-summary"></div>
+    </div>
+    <div class="search-wrap">
+      <input id="search-input" class="search" type="search" placeholder="Filter flows or symbols...">
+    </div>
+    <div class="nav-scroll" id="nav-scroll"></div>
+  </aside>
+  <main class="main">
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" id="toggle-sidebar" title="Toggle menu">Menu</button>
+        <span class="flow-title" id="active-title">Select a flow</span>
+        <span class="badge" id="active-kind"></span>
+      </div>
+      <div class="toolbar-right">
+        <button class="btn" id="toggle-external">Show external</button>
+        <button class="btn" id="toggle-expand">Expand all</button>
+      </div>
+    </header>
+    <div class="canvas" id="canvas"></div>
+  </main>
+  <aside class="inspector" id="inspector">
+    <div class="insp-head">
+      <div>
+        <div class="insp-title" id="insp-title"></div>
+        <div class="loc" id="insp-loc"></div>
+      </div>
+      <button class="btn" id="close-inspector">Close</button>
+    </div>
+    <div class="insp-body" id="insp-body"></div>
+  </aside>
+</div>
+<script id="code-graph-data" type="application/json">__CODE_GRAPH_JSON__</script>
+<script>
+(function () {
+  "use strict";
+  const rawEl = document.getElementById("code-graph-data");
+  const DATA = JSON.parse(rawEl ? rawEl.textContent : "{}");
+  const FLOWS = DATA.flows || [];
+  const SYMBOLS = DATA.symbols || {};
+  const FILES = DATA.files || [];
+  const FLOW_BY_ID = Object.fromEntries(FLOWS.map((f) => [f.id, f]));
+
+  const state = {
+    flowId: FLOWS.length ? FLOWS[0].id : null,
+    showExternal: false,
+    expandAll: false,
+    query: "",
+    sidebarCollapsed: false,
+    inspectedSymbolId: null,
+    inspectedNode: null,
+  };
+
+  const appEl = document.getElementById("app");
+  const navScroll = document.getElementById("nav-scroll");
+  const canvas = document.getElementById("canvas");
+  const inspBody = document.getElementById("insp-body");
+  const searchInput = document.getElementById("search-input");
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  document.getElementById("proj-name").textContent = (DATA.meta && DATA.meta.name) || "Code Graph";
+  document.getElementById("proj-summary").textContent = (DATA.meta && DATA.meta.summary) || "";
+
+  function selectFlow(flowId) {
+    if (!FLOW_BY_ID[flowId]) return;
+    state.flowId = flowId;
+    renderNav();
+    renderCanvas();
+  }
+
+  function openSymbol(symId, nodeCtx) {
+    state.inspectedSymbolId = symId || null;
+    state.inspectedNode = nodeCtx || null;
+    appEl.classList.add("inspector-open");
+    renderInspector();
+  }
+
+  function closeInspector() {
+    state.inspectedSymbolId = null;
+    state.inspectedNode = null;
+    appEl.classList.remove("inspector-open");
+  }
+
+  function renderNav() {
+    const q = state.query.trim().toLowerCase();
+    const groups = [
+      { label: "DAGs", match: (f) => f.kind === "dag" },
+      { label: "Notebooks", match: (f) => f.kind === "notebook" },
+      { label: "APIs / CLIs", match: (f) => f.kind === "api" || f.kind === "cli" },
+      { label: "Scripts", match: (f) => f.kind === "script" },
+    ];
+    const frag = document.createDocumentFragment();
+    groups.forEach((grp) => {
+      const items = FLOWS.filter(
+        (f) => grp.match(f) && (!q || f.title.toLowerCase().includes(q) || f.file.toLowerCase().includes(q))
+      );
+      if (!items.length) return;
+      const det = el("details", "nav-group");
+      det.open = true;
+      const sum = el("summary");
+      sum.append(el("span", "", grp.label), el("span", "nav-meta", items.length));
+      det.appendChild(sum);
+      items.forEach((f) => {
+        const btn = el("button", "nav-item" + (f.id === state.flowId ? " active" : ""));
+        btn.type = "button";
+        btn.append(el("span", "nav-title", f.title), el("span", "nav-meta", f.nodes.length));
+        btn.title = f.file + ":" + f.line;
+        btn.addEventListener("click", () => selectFlow(f.id));
+        det.appendChild(btn);
+      });
+      frag.appendChild(det);
+    });
+
+    const modGroup = el("details", "nav-group");
+    modGroup.open = Boolean(q);
+    const modSum = el("summary");
+    modSum.append(el("span", "", "Modules & Functions"), el("span", "nav-meta", Object.keys(SYMBOLS).length));
+    modGroup.appendChild(modSum);
+    FILES.forEach((file) => {
+      const syms = (file.symbol_ids || []).map((id) => SYMBOLS[id]).filter(Boolean).filter(
+        (s) => !q || s.qualname.toLowerCase().includes(q) || file.path.toLowerCase().includes(q)
+      );
+      if (!syms.length) return;
+      const md = el("details", "mod-item");
+      md.open = Boolean(q);
+      const ms = el("summary", "", file.path);
+      ms.title = file.path;
+      md.appendChild(ms);
+      syms.forEach((s) => {
+        const sb = el("button", "sym-link", s.is_method ? s.class_name + "." + s.name : s.name);
+        sb.type = "button";
+        sb.title = s.qualname;
+        sb.addEventListener("click", () => openSymbol(s.id, null));
+        md.appendChild(sb);
+      });
+      modGroup.appendChild(md);
+    });
+    frag.appendChild(modGroup);
+    navScroll.replaceChildren(frag);
+  }
+
+  function renderSteps(steps) {
+    const visible = state.showExternal ? steps : steps.filter((s) => s.is_internal);
+    if (!visible.length) return null;
+    const list = el("div", "step-list");
+    visible.forEach((st) => {
+      const row = el("div", "call-item" + (st.is_internal ? "" : " external"));
+      const line = el("div", "call-line");
+      const fnBtn = el("button", "call-fn" + (st.is_internal ? " internal" : ""), st.label + "()");
+      fnBtn.type = "button";
+      fnBtn.addEventListener("click", () => openSymbol(st.target_symbol_id, st));
+      line.appendChild(fnBtn);
+      if (st.assigned_to) line.appendChild(el("span", "assign-chip", "-> " + st.assigned_to));
+      if (st.condition) line.appendChild(el("span", "badge cond", "if " + st.condition));
+      if (st.is_cycle) line.appendChild(el("span", "badge cycle", "cycle"));
+      line.appendChild(el("span", "loc", ":" + st.line));
+      row.appendChild(line);
+
+      const childTree = st.children && st.children.length ? renderSteps(st.children) : null;
+      if (childTree) {
+        const det = el("details", "sub-acc");
+        det.open = state.expandAll;
+        det.appendChild(el("summary", "", "Calls inside " + st.callee));
+        det.appendChild(childTree);
+        row.appendChild(det);
+      } else if (st.args_text) {
+        const det = el("details", "sub-acc");
+        det.appendChild(el("summary", "", "Args"));
+        det.appendChild(el("div", "raw-args", st.callee + "(" + st.args_text + ")"));
+        row.appendChild(det);
+      }
+      list.appendChild(row);
+    });
+    return list;
+  }
+
+  function computeDagLayers(flow) {
+    const idxById = Object.fromEntries(flow.nodes.map((n, i) => [n.id, i]));
+    const depth = Object.fromEntries(flow.nodes.map((n) => [n.id, 0]));
+    const acyclicEdges = flow.edges.filter((e) => e.kind !== "cycle");
+    for (let pass = 0; pass < flow.nodes.length; pass += 1) {
+      let changed = false;
+      acyclicEdges.forEach((e) => {
+        if (depth[e.source] !== undefined && depth[e.target] !== undefined) {
+          const cand = depth[e.source] + 1;
+          if (cand > depth[e.target]) {
+            depth[e.target] = cand;
+            changed = true;
+          }
+        }
+      });
+      if (!changed) break;
+    }
+    const maxLayer = Math.max(0, ...Object.values(depth));
+    const cols = Array.from({ length: maxLayer + 1 }, () => []);
+    flow.nodes.slice().sort((a, b) => idxById[a.id] - idxById[b.id]).forEach((n) => {
+      cols[depth[n.id] || 0].push(n);
+    });
+    return cols;
+  }
+
+  function drawDagEdges(stage, svg, flow, cardEls) {
+    const sRect = stage.getBoundingClientRect();
+    svg.replaceChildren();
+    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
+    marker.setAttribute("id", "arrow-head");
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "9");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerWidth", "6");
+    marker.setAttribute("markerHeight", "6");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const mp = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    mp.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
+    mp.setAttribute("fill", "var(--edge)");
+    marker.appendChild(mp);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+
+    flow.edges.forEach((edge) => {
+      const a = cardEls[edge.source];
+      const b = cardEls[edge.target];
+      if (!a || !b) return;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const x1 = ra.right - sRect.left;
+      const y1 = ra.top + ra.height / 2 - sRect.top;
+      const x2 = rb.left - sRect.left;
+      const y2 = rb.top + rb.height / 2 - sRect.top;
+      const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", edge.kind === "cycle" ? "var(--warn)" : "var(--edge)");
+      path.setAttribute("stroke-width", "1.75");
+      if (edge.kind === "cycle") path.setAttribute("stroke-dasharray", "5 4");
+      path.setAttribute("marker-end", "url(#arrow-head)");
+      svg.appendChild(path);
+    });
+  }
+
+  function buildNodeBody(node) {
+    const meta = el("div", "card-meta");
+    if (node.operator) meta.appendChild(el("span", "badge", node.operator));
+    if (node.badge && node.badge !== node.condition) meta.appendChild(el("span", "badge", node.badge));
+    if (node.condition) meta.appendChild(el("span", "badge cond", "if " + node.condition));
+    if (node.assigned_to) meta.appendChild(el("span", "assign-chip", "-> " + node.assigned_to));
+    if (node.target_symbol_id && SYMBOLS[node.target_symbol_id]) {
+      const sym = SYMBOLS[node.target_symbol_id];
+      const sb = el("button", "chip-btn link", sym.name + "()");
+      sb.type = "button";
+      sb.addEventListener("click", () => openSymbol(sym.id, node));
+      meta.appendChild(sb);
+    }
+    if (node.target_file) {
+      const fb = el("button", "chip-btn link", node.target_file + (node.sub_flow_id ? " ->" : ""));
+      fb.type = "button";
+      if (node.sub_flow_id) fb.addEventListener("click", () => selectFlow(node.sub_flow_id));
+      meta.appendChild(fb);
+    }
+    meta.appendChild(el("span", "loc", node.file + ":" + node.line));
+    return meta;
+  }
+
+  function renderDagFlow(flow) {
+    const stage = el("div", "dag-stage");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "dag-svg");
+    stage.appendChild(svg);
+    const cols = computeDagLayers(flow);
+    const cardEls = {};
+
+    cols.forEach((nodes, layerIdx) => {
+      if (!nodes.length) return;
+      const col = el("div", "dag-col");
+      col.appendChild(el("div", "dag-layer-lbl", "Stage " + (layerIdx + 1)));
+      nodes.forEach((node) => {
+        const card = el("div", "card");
+        cardEls[node.id] = card;
+        const head = el("div", "card-head");
+        const title = el("div", "card-title", node.label);
+        head.appendChild(title);
+        const inspBtn = el("button", "chip-btn", "Info");
+        inspBtn.type = "button";
+        inspBtn.addEventListener("click", () => openSymbol(node.target_symbol_id, node));
+        head.appendChild(inspBtn);
+        card.appendChild(head);
+        card.appendChild(buildNodeBody(node));
+
+        const dagSteps =
+          node.steps && node.steps.length
+            ? node.steps
+            : (node.sub_flow_id && FLOW_BY_ID[node.sub_flow_id]
+                ? FLOW_BY_ID[node.sub_flow_id].nodes.flatMap((n) => n.steps || [])
+                : []);
+        const tree = dagSteps.length ? renderSteps(dagSteps) : null;
+        if (tree) {
+          const det = el("details", "sub-acc");
+          det.open = state.expandAll;
+          det.appendChild(el("summary", "", "Execution flow"));
+          det.appendChild(tree);
+          det.addEventListener("toggle", () => drawDagEdges(stage, svg, flow, cardEls));
+          card.appendChild(det);
+        } else if (node.args_text) {
+          const det = el("details", "sub-acc");
+          det.appendChild(el("summary", "", "Task args"));
+          det.appendChild(el("div", "raw-args", node.args_text));
+          det.addEventListener("toggle", () => drawDagEdges(stage, svg, flow, cardEls));
+          card.appendChild(det);
+        }
+        col.appendChild(card);
+      });
+      stage.appendChild(col);
+    });
+
+    canvas.appendChild(stage);
+    requestAnimationFrame(() => drawDagEdges(stage, svg, flow, cardEls));
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => drawDagEdges(stage, svg, flow, cardEls)).observe(stage);
+    }
+  }
+
+  function renderLinearFlow(flow) {
+    const rail = el("div", "rail");
+    flow.nodes.forEach((node, idx) => {
+      const row = el("div", "step-row");
+      row.appendChild(el("div", "step-num", idx + 1));
+      const card = el("div", "card step-card");
+      const head = el("div", "card-head");
+      head.appendChild(el("div", "card-title", node.label));
+      const inspBtn = el("button", "chip-btn", "Info");
+      inspBtn.type = "button";
+      inspBtn.addEventListener("click", () => openSymbol(node.target_symbol_id, node));
+      head.appendChild(inspBtn);
+      card.appendChild(head);
+      card.appendChild(buildNodeBody(node));
+
+      const tree = node.steps && node.steps.length ? renderSteps(node.steps) : null;
+      if (tree) {
+        const det = el("details", "sub-acc");
+        det.open = flow.kind !== "notebook" || state.expandAll || idx === 0;
+        det.appendChild(el("summary", "", "Call steps"));
+        det.appendChild(tree);
+        card.appendChild(det);
+      }
+      row.appendChild(card);
+      rail.appendChild(row);
+    });
+    canvas.appendChild(rail);
+  }
+
+  function renderCanvas() {
+    const flow = FLOW_BY_ID[state.flowId];
+    const titleEl = document.getElementById("active-title");
+    const kindEl = document.getElementById("active-kind");
+    canvas.replaceChildren();
+    if (!flow) {
+      titleEl.textContent = "No flows detected";
+      kindEl.textContent = "";
+      kindEl.className = "badge";
+      canvas.appendChild(el("div", "empty", "No entrypoints matched. Browse Modules & Functions in the sidebar."));
+      return;
+    }
+    titleEl.textContent = flow.title;
+    kindEl.textContent = flow.kind.toUpperCase();
+    kindEl.className = "badge " + flow.kind;
+
+    const head = el("div", "flow-head");
+    head.appendChild(el("div", "flow-sub", flow.file + ":" + flow.line + " · adapter: " + flow.adapter));
+    if (flow.docstring) head.appendChild(el("div", "flow-doc", flow.docstring));
+    canvas.appendChild(head);
+
+    if (flow.kind === "dag") renderDagFlow(flow);
+    else renderLinearFlow(flow);
+  }
+
+  function renderInspector() {
+    const sym = state.inspectedSymbolId ? SYMBOLS[state.inspectedSymbolId] : null;
+    const node = state.inspectedNode;
+    const titleEl = document.getElementById("insp-title");
+    const locEl = document.getElementById("insp-loc");
+    inspBody.replaceChildren();
+
+    if (sym) {
+      titleEl.textContent = sym.qualname;
+      locEl.textContent = sym.file + ":" + sym.line + "–" + sym.end_line;
+      if (sym.docstring) {
+        const sec = el("div", "insp-sec");
+        sec.append(el("h4", "", "Docstring"), el("div", "", sym.docstring));
+        inspBody.appendChild(sec);
+      }
+      const pSec = el("div", "insp-sec");
+      pSec.appendChild(el("h4", "", "Parameters" + (sym.returns ? " -> " + sym.returns : "")));
+      if (sym.params && sym.params.length) {
+        const tbl = el("table", "params");
+        const hr = el("tr");
+        ["Name", "Type", "Default"].forEach((h) => hr.appendChild(el("th", "", h)));
+        tbl.appendChild(hr);
+        sym.params.forEach((p) => {
+          const tr = el("tr");
+          const pref = p.kind === "vararg" ? "*" : (p.kind === "kwarg" ? "**" : "");
+          tr.append(el("td", "", pref + p.name), el("td", "", p.annotation || "-"), el("td", "", p.default || "-"));
+          tbl.appendChild(tr);
+        });
+        pSec.appendChild(tbl);
+      } else {
+        pSec.appendChild(el("div", "loc", "No parameters"));
+      }
+      inspBody.appendChild(pSec);
+
+      const outSec = el("div", "insp-sec");
+      outSec.appendChild(el("h4", "", "Calls (" + sym.calls.length + ")"));
+      const outList = el("div", "ref-list");
+      sym.calls.forEach((c) => {
+        const btn = el("button", "ref-btn");
+        btn.type = "button";
+        btn.append(el("span", "", (c.is_await ? "await " : "") + c.callee + "()"), el("span", "loc", ":" + c.line));
+        if (c.target_symbol_id) btn.addEventListener("click", () => openSymbol(c.target_symbol_id, c));
+        else btn.style.opacity = "0.7";
+        outList.appendChild(btn);
+      });
+      if (!sym.calls.length) outList.appendChild(el("div", "loc", "None"));
+      outSec.appendChild(outList);
+      inspBody.appendChild(outSec);
+
+      const inSec = el("div", "insp-sec");
+      inSec.appendChild(el("h4", "", "Called By (" + sym.called_by.length + ")"));
+      const inList = el("div", "ref-list");
+      sym.called_by.forEach((cb) => {
+        const btn = el("button", "ref-btn");
+        btn.type = "button";
+        btn.append(el("span", "", cb.label), el("span", "loc", cb.file + ":" + cb.line));
+        btn.addEventListener("click", () => {
+          if (cb.flow_id) selectFlow(cb.flow_id);
+          if (SYMBOLS[cb.caller_id]) openSymbol(cb.caller_id, null);
+        });
+        inList.appendChild(btn);
+      });
+      if (!sym.called_by.length) inList.appendChild(el("div", "loc", "No callers indexed"));
+      inSec.appendChild(inList);
+      inspBody.appendChild(inSec);
+    } else if (node) {
+      titleEl.textContent = node.label || node.callee || "Step";
+      locEl.textContent = node.file ? node.file + ":" + node.line : "";
+    }
+
+    if (node && node.args_text) {
+      const det = el("details", "sub-acc");
+      det.open = !sym;
+      det.appendChild(el("summary", "", "Call / Task arguments"));
+      det.appendChild(el("div", "raw-args", node.args_text));
+      inspBody.appendChild(det);
+    }
+  }
+
+  document.getElementById("toggle-sidebar").addEventListener("click", () => {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    appEl.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+  });
+  document.getElementById("toggle-external").addEventListener("click", (ev) => {
+    state.showExternal = !state.showExternal;
+    ev.currentTarget.classList.toggle("active", state.showExternal);
+    renderCanvas();
+  });
+  document.getElementById("toggle-expand").addEventListener("click", (ev) => {
+    state.expandAll = !state.expandAll;
+    ev.currentTarget.classList.toggle("active", state.expandAll);
+    ev.currentTarget.textContent = state.expandAll ? "Collapse all" : "Expand all";
+    renderCanvas();
+  });
+  document.getElementById("close-inspector").addEventListener("click", closeInspector);
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeInspector(); });
+  searchInput.addEventListener("input", () => { state.query = searchInput.value; renderNav(); });
+
+  renderNav();
+  renderCanvas();
+})();
+</script>
+</body>
+</html>
