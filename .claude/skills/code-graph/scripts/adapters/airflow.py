@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import ast
 
-from model import Flow, FlowNode, ParsedFile
-from parse import format_call_args, unparse_node
+from model import Flow, ParsedFile
+from parse_calls import format_call_args, unparse_node
 from resolve import ProjectContext, resolve_callee
 
-from adapters.airflow_link import TaskDef, link_task_target, topo_sort_tasks
+from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
 
 
 def _tname(e: ast.AST | None) -> str:
@@ -43,12 +43,15 @@ class _AirflowExtractor:
         self.dag_by_var: dict[str, str] = {}
         self.tasks: dict[str, TaskDef] = {}
         self.task_by_var: dict[str, str] = {}
-        self.task_fns = {
-            s.name: s.id
-            for s in parsed.symbols
-            if any(_dec_name(d) == "task" for d in parsed.symbol_decorators.get(s.id, []))
-        }
+        self.task_fns: dict[str, str] = {}
+        self.scoped_task_fns: dict[tuple[str | None, str], str] = {}
+        for s in parsed.symbols:
+            if any(_dec_name(d) == "task" for d in parsed.symbol_decorators.get(s.id, [])):
+                self.scoped_task_fns[(s.parent_symbol_id, s.name)] = s.id
+                if s.parent_symbol_id is None:
+                    self.task_fns[s.name] = s.id
         self.var_assigns: dict[str, tuple[ast.Call, str, str]] = {}
+        self.dag_sym_by_key: dict[str, str] = {}
         self.raw_edges: list[tuple[str, str]] = []
 
     def run(self) -> None:
@@ -60,10 +63,16 @@ class _AirflowExtractor:
                 if not single:
                     self.dags.setdefault(t.dag_key, ("ungrouped", 0, ""))
 
-    def _resolve_task_fn(self, expr: ast.expr) -> str | None:
-        if (name := _tname(expr)) in self.task_fns:
+    def _resolve_task_fn(self, expr: ast.expr, dag_key: str = "") -> str | None:
+        name = _tname(expr)
+        dag_sym = self.dag_sym_by_key.get(dag_key)
+        if dag_sym and (dag_sym, name) in self.scoped_task_fns:
+            return self.scoped_task_fns[(dag_sym, name)]
+        if name in self.task_fns:
             return self.task_fns[name]
-        sid = resolve_callee(unparse_node(expr), self.parsed.path, self.ctx)
+        sid = resolve_callee(
+            unparse_node(expr), self.parsed.path, self.ctx, owner_symbol_id=dag_sym or ""
+        )
         if (
             sid
             and sid in self.ctx.symbols
@@ -94,17 +103,14 @@ class _AirflowExtractor:
             elif isinstance(s, ast.If):
                 self._visit_if(s, dag, cond)
             elif isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                decs = [_dec_name(d) for d in s.decorator_list]
-                if "task" in decs:
-                    self.task_fns.setdefault(
-                        s.name, f"nested:{self.parsed.path}:{s.lineno}:{s.name}"
-                    )
                 for d in s.decorator_list:
                     if _dec_name(d) == "dag":
                         ttl = _dag_title(d, s.name) if isinstance(d, ast.Call) else s.name
-                        self._visit_block(
-                            s.body, self._add_dag(s.lineno, ttl, doc=ast.get_docstring(s) or ""), ""
+                        dkey = self._add_dag(s.lineno, ttl, doc=ast.get_docstring(s) or "")
+                        self.dag_sym_by_key[dkey] = (
+                            f"{self.parsed.path}:{s.lineno}:{self.parsed.module}.{s.name}"
                         )
+                        self._visit_block(s.body, dkey, "")
                         break
             elif isinstance(s, (ast.Assign, ast.AnnAssign)):
                 self._visit_assign(s, dag, cond)
@@ -136,7 +142,7 @@ class _AirflowExtractor:
                 self._add_dag(s.lineno, _dag_title(val, vn), vn)
                 return
             self.var_assigns[vn] = (val, dag, cond)
-            ts = None if callee.endswith("Operator") else self._resolve_task_fn(val.func)
+            ts = None if callee.endswith("Operator") else self._resolve_task_fn(val.func, dag)
             if callee.endswith("Operator") or ts:
                 self._link_args(val, self._reg_task(val, vn, dag, cond, ts))
         elif isinstance(val, ast.BinOp) and isinstance(val.op, (ast.RShift, ast.LShift)):
@@ -149,7 +155,7 @@ class _AirflowExtractor:
             gs = [self._operand(a, dag, cond) for a in expr.args]
             for left, right in zip(gs, gs[1:], strict=False):
                 self.raw_edges.extend((u, v) for u in left for v in right)
-        elif isinstance(expr, ast.Call) and (ts := self._resolve_task_fn(expr.func)):
+        elif isinstance(expr, ast.Call) and (ts := self._resolve_task_fn(expr.func, dag)):
             self._link_args(expr, self._reg_task(expr, "", dag, cond, ts))
 
     def _link_args(self, call: ast.Call, dst: str) -> None:
@@ -171,12 +177,12 @@ class _AirflowExtractor:
         tid = _lit_str(_kw(call, "task_id")) or (
             _lit_str(call.args[0]) if call.args and op.endswith("Operator") else ""
         )
-        sid = tsym or self._resolve_task_fn(call.func)
-        lbl = tid or (op if sid else (vn or f"{op}@{call.lineno}"))
         dref = _kw(call, "dag")
         dkey = dag or (self.dag_by_var.get(dref.id, "") if isinstance(dref, ast.Name) else "")
+        sid = tsym or self._resolve_task_fn(call.func, dkey)
+        lbl = tid or (op if sid else (vn or f"{op}@{call.lineno}"))
         key = f"task:{self.parsed.path}:{call.lineno}:{call.col_offset}:{lbl}"
-        self.tasks[key] = TaskDef(
+        targs = (
             key,
             lbl,
             call.lineno,
@@ -189,6 +195,7 @@ class _AirflowExtractor:
             sid,
             format_call_args(call),
         )
+        self.tasks[key] = TaskDef(*targs)
         if vn:
             self.task_by_var[vn] = key
         return key
@@ -259,15 +266,18 @@ class AirflowAdapter:
                 dtasks, [(u, v) for u, v in ext.raw_edges if u in tkeys and v in tkeys]
             )
             fid = f"flow:airflow:{parsed.path}:{line}:{title}"
-            nodes: list[FlowNode] = []
-            for t in ordered:
-                tsym, tfile, steps = link_task_target(t, fid, parsed, ctx)
-                n = FlowNode(t.key, t.label, "task", parsed.path, t.line, t.condition, t.operator)
-                n.target_symbol_id, n.target_file = tsym, tfile
-                n.condition, n.args_text, n.steps = t.condition, t.args_text, steps
-                nodes.append(n)
-            doc_str = doc or parsed.docstring
+            nodes = [task_to_flow_node(t, fid, parsed, ctx) for t in ordered]
             flows.append(
-                Flow(fid, title, "dag", self.name, parsed.path, line, doc_str, nodes, edges)
+                Flow(
+                    fid,
+                    title,
+                    "dag",
+                    self.name,
+                    parsed.path,
+                    line,
+                    doc or parsed.docstring,
+                    nodes,
+                    edges,
+                )
             )
         return flows

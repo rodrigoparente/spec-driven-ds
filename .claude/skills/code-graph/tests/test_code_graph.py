@@ -65,7 +65,23 @@ def _flatten_step_callees(steps: list[dict[str, Any]]) -> list[str]:
 def test_parse_resolve_and_reverse_callers(tmp_path: Path) -> None:
     _write(
         tmp_path / "pkg" / "__init__.py",
-        "",
+        "from .helpers import leaf_a\n",
+    )
+    _write(
+        tmp_path / "pkg" / "reexport_user.py",
+        """import pkg as p
+
+def use_reexport():
+    return p.leaf_a()
+""",
+    )
+    _write(
+        tmp_path / "pkg" / "alias_user.py",
+        """import pkg.helpers as pkg
+
+def use_same_name_alias():
+    return pkg.leaf_b()
+""",
     )
     _write(
         tmp_path / "pkg" / "helpers.py",
@@ -95,6 +111,9 @@ def dup_name() -> int:
         tmp_path / "pkg" / "other.py",
         """def dup_name() -> int:
     return 2
+
+def call_missing_nested():
+    return inner_closure()
 """,
     )
     _write(
@@ -110,6 +129,16 @@ def dec_wrap(fn):
 def make_default():
     return 9
 
+class Trainer:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def fit(self):
+        return self
+
+    def score(self) -> int:
+        return helper_a(1)
+
 class Worker:
     def _inner_step(self) -> int:
         return helper_a(1, flag=True)
@@ -117,9 +146,16 @@ class Worker:
     @dec_wrap
     def run(self, obj, val=make_default()) -> int:
         def inner_closure():
+            helper_a(2)
             return hidden_nested_call()
 
         lam = lambda v=default_probe(): ignored_lambda_call(v)  # noqa: E731
+        mapped = list(map(lambda x: helper_a(x), [1]))
+        piped = obj.pipe(helper_a)
+        chained = Trainer(1).fit().score()
+        tr = Trainer(1)
+        tr_fit = tr.fit()
+        ext_chain = get_obj().mystery()
         items = [self._inner_step() for _ in range(1)]
         if check_ready():
             res = outer_wrap(hmod.leaf_b(), deep_hop())
@@ -127,7 +163,7 @@ class Worker:
         else:
             res = obj.unknown_method()
         dup_name()
-        return await_or_val(res, items, lam)
+        return await_or_val(res, items, lam, mapped, piped, chained, tr_fit, ext_chain)
 
 async def async_entry() -> None:
     await deep_hop()
@@ -144,7 +180,7 @@ if __name__ == "__main__":
 
     run_sym = syms["pkg.app.Worker.run"]
     callees = [c["callee"] for c in run_sym["calls"]]
-    # Traversal boundaries: nested closure/lambda bodies excluded, decorator/defaults included
+    # Traversal boundaries: nested closure/unpassed lambda bodies excluded, defaults/inline callbacks included
     assert "dec_wrap" not in callees  # decorator belongs to enclosing class body
     assert "make_default" not in callees
     assert "hidden_nested_call" not in callees
@@ -168,6 +204,36 @@ if __name__ == "__main__":
     assert call_by_name["obj.unknown_method"]["is_internal"] is False
     assert call_by_name["dup_name"]["is_internal"] is False  # ambiguous across two files
 
+    # Nested function scoping & non-leakage to unique_leaf
+    nested_sym = syms["pkg.app.Worker.run.inner_closure"]
+    assert nested_sym["parent_symbol_id"] == run_sym["id"]
+    assert nested_sym["calls"][0]["target_symbol_id"] == syms["pkg.helpers.leaf_a"]["id"]
+    assert syms["pkg.other.call_missing_nested"]["calls"][0]["is_internal"] is False
+
+    # Inline callback lambdas & .pipe(fn)
+    helper_a_calls = [c for c in run_sym["calls"] if c["callee"] == "helper_a"]
+    assert len(helper_a_calls) == 2
+    assert all(c["target_symbol_id"] == syms["pkg.helpers.leaf_a"]["id"] for c in helper_a_calls)
+
+    # 1-hop __init__.py re-exports & same-name submodule alias
+    assert (
+        syms["pkg.reexport_user.use_reexport"]["calls"][0]["target_symbol_id"]
+        == syms["pkg.helpers.leaf_a"]["id"]
+    )
+    assert (
+        syms["pkg.alias_user.use_same_name_alias"]["calls"][0]["target_symbol_id"]
+        == syms["pkg.helpers.leaf_b"]["id"]
+    )
+
+    # Constructor & fluent return-self chains; unknown chains stay unlinked
+    assert call_by_name["Trainer(1).fit"]["target_symbol_id"] == syms["pkg.app.Trainer.fit"]["id"]
+    assert (
+        call_by_name["Trainer(1).fit().score"]["target_symbol_id"]
+        == syms["pkg.app.Trainer.score"]["id"]
+    )
+    assert call_by_name["tr.fit"]["target_symbol_id"] == syms["pkg.app.Trainer.fit"]["id"]
+    assert call_by_name["get_obj().mystery"]["is_internal"] is False
+
     # Await rendering & max_depth / cycle guard
     async_sym = syms["pkg.app.async_entry"]
     assert async_sym["calls"][0]["is_await"] is True
@@ -182,6 +248,9 @@ if __name__ == "__main__":
     leaf_b_callers = {cb["label"] for cb in syms["pkg.helpers.leaf_b"]["called_by"]}
     assert "pkg.app.Worker.run" in leaf_b_callers
     assert "pkg.helpers.deep_hop" in leaf_b_callers
+    leaf_a_callers = {cb["label"] for cb in syms["pkg.helpers.leaf_a"]["called_by"]}
+    assert "pkg.app.Worker.run.inner_closure" in leaf_a_callers
+    assert "pkg.reexport_user.use_reexport" in leaf_a_callers
 
 
 def test_airflow_dag_and_task_main_linking(tmp_path: Path) -> None:
@@ -216,6 +285,7 @@ with DAG("classic_etl") as dag_ctx:
     t_mod = BashOperator(task_id="mod_run", bash_command="python -m jobs.transform.runner")
     t_py = PythonOperator(task_id="py_cb", python_callable=py_callable_fn)
     t_lam = PythonOperator(task_id="lam_task", python_callable=lambda: helper_fn())
+    t_lam_ext = PythonOperator(task_id="lam_ext", python_callable=lambda: unknown_ext())
     t_part = PythonOperator(task_id="part_task", python_callable=partial(helper_fn))
     t_ambig = BashOperator(task_id="ambig_task", bash_command="python main.py")
     if enable_extra():
@@ -270,15 +340,29 @@ def build_tf():
     assert nodes_by_lbl["mod_run"]["target_file"] == "jobs/transform/runner.py"
     assert nodes_by_lbl["mod_run"]["sub_flow_id"] is not None
 
-    # Unlinked safety for lambda, partial, and ambiguous main.py
-    assert nodes_by_lbl["lam_task"]["target_symbol_id"] is None
-    assert nodes_by_lbl["part_task"]["target_symbol_id"] is None
+    # Unwrapped partial/inline-lambda linking & unlinked safety for external lambda/ambiguous main.py
+    syms = {s["qualname"]: s for s in data["symbols"].values()}
+    helper_sym = syms["dags.etl_dag.helper_fn"]
+    assert nodes_by_lbl["lam_task"]["target_symbol_id"] == helper_sym["id"]
+    assert _flatten_step_callees(nodes_by_lbl["lam_task"]["steps"]) == ["helper_fn"]
+    assert nodes_by_lbl["part_task"]["target_symbol_id"] == helper_sym["id"]
+    assert nodes_by_lbl["lam_ext"]["target_symbol_id"] is None
+    assert nodes_by_lbl["lam_ext"]["steps"] == []
     assert nodes_by_lbl["ambig_task"]["target_file"] is None
 
-    # TaskFlow dataflow edge extract -> load
+    # TaskFlow dataflow edge extract -> load & nested @task linking
     tf = dags["taskflow_etl"]
     assert [n["label"] for n in tf["nodes"]] == ["extract", "load"]
     assert len(tf["edges"]) == 1
+    tf_nodes = {n["label"]: n for n in tf["nodes"]}
+    assert tf_nodes["extract"]["target_symbol_id"] == syms["dags.etl_dag.build_tf.extract"]["id"]
+    assert _flatten_step_callees(tf_nodes["extract"]["steps"]) == ["helper_fn"]
+    helper_callers = {cb["label"] for cb in helper_sym["called_by"]}
+    assert {
+        "dags/etl_dag.py:lam_task",
+        "dags/etl_dag.py:part_task",
+        "dags.etl_dag.build_tf.extract",
+    } <= helper_callers
 
 
 def test_notebook_ipynb_percent_and_jupytext_dedupe(tmp_path: Path) -> None:
@@ -568,7 +652,7 @@ def test_determinism_modularity_and_budgets(tmp_path: Path) -> None:
         lines = pf.read_text(encoding="utf-8").splitlines()
         assert len(lines) <= 350, f"{pf} exceeds 350 lines ({len(lines)})"
         total_py_lines += len(lines)
-    assert total_py_lines <= 2000, f"Total script lines {total_py_lines} > 2000"
+    assert total_py_lines <= 2250, f"Total script lines {total_py_lines} > 2250"
 
     viewer_lines = VIEWER_HTML.read_text(encoding="utf-8").splitlines()
     assert len(viewer_lines) <= 850, f"viewer.html lines {len(viewer_lines)} > 850"

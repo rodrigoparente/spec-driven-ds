@@ -29,6 +29,7 @@ _SYM_KEYS = (
     "end_line",
     "is_method",
     "class_name",
+    "parent_symbol_id",
     "returns",
     "docstring",
 )
@@ -71,6 +72,7 @@ class ImportRef:
     alias: str
     level: int = 0
     is_star: bool = False
+    has_asname: bool = False
 
 
 @dataclass
@@ -118,6 +120,9 @@ class Symbol:
     called_by: list[CallerRef] = field(default_factory=list)
     self_param: str = ""
     decorators: list[str] = field(default_factory=list)
+    parent_symbol_id: str | None = None
+    returns_self: bool = False
+    local_var_classes: dict[str, str] = field(default_factory=dict)
 
     def signature_text(self) -> str:
         parts = [
@@ -162,6 +167,8 @@ class ParsedFile:
     cells: list[NotebookCell]
     tree: ast.Module
     symbol_decorators: dict[str, list[ast.expr]] = field(default_factory=dict)
+    defined_classes: dict[str, str] = field(default_factory=dict)
+    module_var_classes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

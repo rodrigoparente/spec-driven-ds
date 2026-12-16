@@ -9,7 +9,8 @@ import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from model import CallerRef, FlowEdge, ParsedFile, StepItem
+from model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
+from parse_calls import collect_expr_calls
 from resolve import ProjectContext, build_call_steps, resolve_callee
 
 _PY_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)")
@@ -132,25 +133,65 @@ def _resolve_script_target(call: ast.Call, dag_file: str, ctx: ProjectContext) -
     return None
 
 
-def link_task_target(
-    task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectContext
-) -> tuple[str | None, str | None, list[StepItem]]:
-    """Resolve task target via @task/python_callable, .py path, or python -m."""
-    sym_id = task.task_symbol_id
+def _add_task_caller(sym: Symbol, task: TaskDef, pf: ParsedFile, flow_id: str) -> None:
+    sym.called_by.append(
+        CallerRef(task.key, f"{pf.path}:{task.label}", pf.path, task.line, "task", flow_id)
+    )
+    sym.called_by.sort(key=lambda r: (r.file, r.line, r.caller_id))
+
+
+def _unwrap_callable(node: ast.AST, pf: ParsedFile, ctx: ProjectContext) -> str | None:
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return resolve_callee(ast.unparse(node), pf.path, ctx)
+    is_partial = isinstance(node, ast.Call) and (
+        (isinstance(node.func, ast.Name) and node.func.id == "partial")
+        or (isinstance(node.func, ast.Attribute) and node.func.attr == "partial")
+    )
+    if is_partial and node.args and isinstance(node.args[0], (ast.Name, ast.Attribute)):
+        return resolve_callee(ast.unparse(node.args[0]), pf.path, ctx)
+    return None
+
+
+def _link_lambda_callable(
+    lam: ast.Lambda, task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectContext
+) -> tuple[str | None, list[StepItem]]:
+    calls = collect_expr_calls(lam.body, task.key, pf.path)
+    resolved: list[str] = []
+    for c in calls:
+        c.target_symbol_id = tid = resolve_callee(c.callee, pf.path, ctx)
+        c.is_internal = tid is not None
+        if tid and tid in ctx.symbols:
+            resolved.append(tid)
+            _add_task_caller(ctx.symbols[tid], task, pf, flow_id)
+    if not resolved:
+        return None, []
+    uniq = set(resolved)
+    tgt = next(iter(uniq)) if len(uniq) == 1 else None
+    return tgt, build_call_steps(calls, ctx, ctx.max_depth, frozenset(), 1)
+
+
+def task_to_flow_node(task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectContext) -> FlowNode:
+    """Resolve task target via @task/python_callable (incl. partial/lambda), .py path, or python -m."""
+    node = FlowNode(task.key, task.label, "task", pf.path, task.line, task.condition, task.operator)
+    node.condition, node.args_text = task.condition, task.args_text
+    sym_id, py_cb = task.task_symbol_id, None
     if not sym_id and task.call_node is not None:
-        for kw in task.call_node.keywords:
-            if kw.arg == "python_callable" and isinstance(kw.value, (ast.Name, ast.Attribute)):
-                sym_id = resolve_callee(ast.unparse(kw.value), pf.path, ctx)
-                break
+        py_cb = next(
+            (kw.value for kw in task.call_node.keywords if kw.arg == "python_callable"), None
+        )
+        sym_id = _unwrap_callable(py_cb, pf, ctx) if py_cb is not None else None
     if sym_id and sym_id in ctx.symbols:
         sym = ctx.symbols[sym_id]
-        steps = build_call_steps(sym.calls, ctx, ctx.max_depth, frozenset({sym_id}), 1)
-        sym.called_by.append(
-            CallerRef(task.key, f"{pf.path}:{task.label}", pf.path, task.line, "task", flow_id)
-        )
-        sym.called_by.sort(key=lambda r: (r.file, r.line, r.caller_id))
-        return sym_id, None, steps
+        _add_task_caller(sym, task, pf, flow_id)
+        node.target_symbol_id = sym_id
+        node.steps = build_call_steps(sym.calls, ctx, ctx.max_depth, frozenset({sym_id}), 1)
+        return node
+    if isinstance(py_cb, ast.Lambda):
+        tgt_id, steps = _link_lambda_callable(py_cb, task, flow_id, pf, ctx)
+        if steps:
+            node.target_symbol_id, node.steps = tgt_id, steps
+            return node
     if task.call_node is not None and (tf := _resolve_script_target(task.call_node, pf.path, ctx)):
         ctx.referenced_script_files.add(tf)
-        return None, tf, []
-    return None, None, []
+        node.target_file = tf
+    return node

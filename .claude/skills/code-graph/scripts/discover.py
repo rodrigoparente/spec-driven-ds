@@ -83,27 +83,23 @@ def _is_jupytext_py(path: Path) -> bool:
 
 
 def _dedupe_jupytext_pairs(files: list[DiscoveredFile]) -> list[DiscoveredFile]:
-    py_jupytext = {f.rel_path for f in files if f.ext == ".py" and _is_jupytext_py(f.abs_path)}
-    if not py_jupytext:
+    py_jp = {f.rel_path for f in files if f.ext == ".py" and _is_jupytext_py(f.abs_path)}
+    if not py_jp:
         return files
-    drop = {
-        f.rel_path
-        for f in files
-        if f.ext == ".ipynb"
-        and (
-            str(PurePosixPath(f.rel_path).with_suffix(".py")) in py_jupytext
-            or str(PurePosixPath(f.rel_path).parent / "py" / f"{PurePosixPath(f.rel_path).stem}.py")
-            in py_jupytext
-        )
-    }
+    drop = set()
+    for f in files:
+        if f.ext == ".ipynb":
+            p = PurePosixPath(f.rel_path)
+            if str(p.with_suffix(".py")) in py_jp or str(p.parent / "py" / f"{p.stem}.py") in py_jp:
+                drop.add(f.rel_path)
     return [f for f in files if f.rel_path not in drop]
 
 
-def _walk_directory(
-    start_dir: Path,
+def _walk_dir(
+    start: Path,
     root: Path,
     cwd: Path,
-    exclude_globs: list[str],
+    excludes: list[str],
     include_tests: bool,
     exts: frozenset[str],
     out: list[DiscoveredFile],
@@ -111,25 +107,26 @@ def _walk_directory(
     is_root: bool = False,
 ) -> None:
     if not is_root and (
-        (not include_tests and start_dir.name in TEST_DIR_NAMES)
-        or _matches_exclude(_rel_posix(start_dir, root, cwd), exclude_globs)
+        (not include_tests and start.name in TEST_DIR_NAMES)
+        or _matches_exclude(_rel_posix(start, root, cwd), excludes)
     ):
         return
-    for dirpath, dirnames, filenames in os.walk(start_dir, followlinks=False):
-        cur = Path(dirpath)
-        dirnames[:] = [
+    for dp, dns, fns in os.walk(start, followlinks=False):
+        cur = Path(dp)
+        dns[:] = [
             d
-            for d in sorted(dirnames)
+            for d in sorted(dns)
             if not (cur / d).is_symlink()
             and not _skip_entry(d, True, include_tests)
-            and not _matches_exclude(_rel_posix(cur / d, root, cwd), exclude_globs)
+            and not _matches_exclude(_rel_posix(cur / d, root, cwd), excludes)
         ]
-        for fname in sorted(filenames):
-            fp = cur / fname
-            if fp.suffix not in exts or _skip_entry(fname, False, include_tests):
-                continue
-            rel = _rel_posix(fp, root, cwd)
-            if not _matches_exclude(rel, exclude_globs):
+        for fn in sorted(fns):
+            fp = cur / fn
+            if (
+                fp.suffix in exts
+                and not _skip_entry(fn, False, include_tests)
+                and not _matches_exclude(rel := _rel_posix(fp, root, cwd), excludes)
+            ):
                 out.append(DiscoveredFile(fp, rel, False, fp.suffix))
 
 
@@ -144,39 +141,33 @@ def discover_files(
     """Validate targets and return deduplicated, deterministically sorted source files."""
     abs_root, abs_cwd = Path(os.path.abspath(root)), Path(os.path.abspath(cwd))
     exts = frozenset({".py"}) if no_notebooks else frozenset({".py", ".ipynb"})
-    if not targets:
-        if not abs_root.exists():
-            raise FileNotFoundError(f"Root path does not exist: {abs_root}")
-        raw_paths = [abs_root]
-    else:
-        raw_paths = [Path(os.path.abspath(abs_cwd / t)) for t in targets]
-        for raw, p in zip(targets, raw_paths, strict=True):
-            if not p.exists():
-                raise FileNotFoundError(f"Target path does not exist: {raw}")
+    raw_paths = [abs_root] if not targets else [Path(os.path.abspath(abs_cwd / t)) for t in targets]
+    for raw, p in zip(targets or [str(abs_root)], raw_paths, strict=True):
+        if not p.exists():
+            raise FileNotFoundError(f"Path does not exist: {raw}")
 
-    candidates: list[DiscoveredFile] = []
+    cands: list[DiscoveredFile] = []
     for p in raw_paths:
         if is_agent_config_blocked(p, abs_cwd, abs_root):
             continue
         if p.is_file() and not _skip_entry(p.name, False, True) and p.suffix in exts:
-            candidates.append(DiscoveredFile(p, _rel_posix(p, abs_root, abs_cwd), True, p.suffix))
+            cands.append(DiscoveredFile(p, _rel_posix(p, abs_root, abs_cwd), True, p.suffix))
         elif p.is_dir() and not (p.is_symlink() and targets):
-            _walk_directory(
+            _walk_dir(
                 p,
                 abs_root,
                 abs_cwd,
                 exclude_globs,
                 include_tests,
                 exts,
-                candidates,
+                cands,
                 is_root=(not targets and p == abs_root),
             )
 
     deduped: dict[Path, DiscoveredFile] = {}
-    for item in candidates:
+    for item in cands:
         res = item.abs_path.resolve()
-        prev = deduped.get(res)
-        if prev is None:
+        if (prev := deduped.get(res)) is None:
             deduped[res] = item
         else:
             best = min(prev.rel_path, item.rel_path)

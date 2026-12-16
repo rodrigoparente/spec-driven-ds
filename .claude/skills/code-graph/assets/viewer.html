@@ -272,7 +272,9 @@ table.params th { color: var(--muted); font-weight: 500; }
       ms.title = file.path;
       md.appendChild(ms);
       syms.forEach((s) => {
-        const sb = el("button", "sym-link", s.is_method ? s.class_name + "." + s.name : s.name);
+        const prefix = file.module + ".";
+        const label = s.qualname.startsWith(prefix) ? s.qualname.slice(prefix.length) : s.name;
+        const sb = el("button", "sym-link", label);
         sb.type = "button";
         sb.title = s.qualname;
         sb.addEventListener("click", () => openSymbol(s.id, null));
