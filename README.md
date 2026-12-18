@@ -114,7 +114,7 @@ Approval (`draft` → `approved`) happens once; later spec changes are proposed 
 | `research` | Literature, method, or tool deep-dive brief | `docs/research/<NN-name>.md` | — |
 | `report` | Verified summary report from executed runs (`.docx` on request) | `docs/reports/<NN-name>.md` | `--group docs` (`.docx` only) |
 | `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` |
-| `code-graph` | Read-only interactive AST graph of entrypoints, functions, params, calls, parallel work & step flows | `docs/code-graph/<name>.html` & `.mmd` | — |
+| `code-graph` | Read-only static map of Airflow DAGs, notebooks, CLI/API handlers & scripts down to helper calls | `docs/code-graph/<name>.html` & `.md` | — |
 
 ### CRISP-ML(Q) Playbook
 

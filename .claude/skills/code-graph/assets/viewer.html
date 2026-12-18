@@ -196,11 +196,45 @@ table.params th { color: var(--muted); font-weight: 500; }
   const inspBody = document.getElementById("insp-body");
   const searchInput = document.getElementById("search-input");
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  let dagObserver = null;
+
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
+  }
+
+  function svgEl(tag, attrs) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
+    return node;
+  }
+
+  function button(cls, text, onClick) {
+    const btn = el("button", cls, text);
+    btn.type = "button";
+    if (onClick) btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function accordion(summary, body, open) {
+    const det = el("details", "sub-acc");
+    det.open = Boolean(open);
+    det.append(el("summary", "", summary), body);
+    return det;
+  }
+
+  function nodeCard(node, cls) {
+    const card = el("div", cls);
+    const head = el("div", "card-head");
+    head.append(
+      el("div", "card-title", node.label),
+      button("chip-btn", "Info", () => openSymbol(node.target_symbol_id, node))
+    );
+    card.append(head, buildNodeBody(node));
+    return card;
   }
 
   document.getElementById("proj-name").textContent = (DATA.meta && DATA.meta.name) || "Code Graph";
@@ -246,11 +280,9 @@ table.params th { color: var(--muted); font-weight: 500; }
       sum.append(el("span", "", grp.label), el("span", "nav-meta", items.length));
       det.appendChild(sum);
       items.forEach((f) => {
-        const btn = el("button", "nav-item" + (f.id === state.flowId ? " active" : ""));
-        btn.type = "button";
+        const btn = button("nav-item" + (f.id === state.flowId ? " active" : ""), null, () => selectFlow(f.id));
         btn.append(el("span", "nav-title", f.title), el("span", "nav-meta", f.nodes.length));
         btn.title = f.file + ":" + f.line;
-        btn.addEventListener("click", () => selectFlow(f.id));
         det.appendChild(btn);
       });
       frag.appendChild(det);
@@ -274,10 +306,8 @@ table.params th { color: var(--muted); font-weight: 500; }
       syms.forEach((s) => {
         const prefix = file.module + ".";
         const label = s.qualname.startsWith(prefix) ? s.qualname.slice(prefix.length) : s.name;
-        const sb = el("button", "sym-link", label);
-        sb.type = "button";
+        const sb = button("sym-link", label, () => openSymbol(s.id, null));
         sb.title = s.qualname;
-        sb.addEventListener("click", () => openSymbol(s.id, null));
         md.appendChild(sb);
       });
       modGroup.appendChild(md);
@@ -293,10 +323,9 @@ table.params th { color: var(--muted); font-weight: 500; }
     visible.forEach((st) => {
       const row = el("div", "call-item" + (st.is_internal ? "" : " external"));
       const line = el("div", "call-line");
-      const fnBtn = el("button", "call-fn" + (st.is_internal ? " internal" : ""), st.label + "()");
-      fnBtn.type = "button";
-      fnBtn.addEventListener("click", () => openSymbol(st.target_symbol_id, st));
-      line.appendChild(fnBtn);
+      line.appendChild(
+        button("call-fn" + (st.is_internal ? " internal" : ""), st.label + "()", () => openSymbol(st.target_symbol_id, st))
+      );
       if (st.assigned_to) line.appendChild(el("span", "assign-chip", "-> " + st.assigned_to));
       if (st.condition) line.appendChild(el("span", "badge cond", "if " + st.condition));
       if (st.is_cycle) line.appendChild(el("span", "badge cycle", "cycle"));
@@ -305,16 +334,9 @@ table.params th { color: var(--muted); font-weight: 500; }
 
       const childTree = st.children && st.children.length ? renderSteps(st.children) : null;
       if (childTree) {
-        const det = el("details", "sub-acc");
-        det.open = state.expandAll;
-        det.appendChild(el("summary", "", "Calls inside " + st.callee));
-        det.appendChild(childTree);
-        row.appendChild(det);
+        row.appendChild(accordion("Calls inside " + st.callee, childTree, state.expandAll));
       } else if (st.args_text) {
-        const det = el("details", "sub-acc");
-        det.appendChild(el("summary", "", "Args"));
-        det.appendChild(el("div", "raw-args", st.callee + "(" + st.args_text + ")"));
-        row.appendChild(det);
+        row.appendChild(accordion("Args", el("div", "raw-args", st.callee + "(" + st.args_text + ")"), false));
       }
       list.appendChild(row);
     });
@@ -349,19 +371,12 @@ table.params th { color: var(--muted); font-weight: 500; }
   function drawDagEdges(stage, svg, flow, cardEls) {
     const sRect = stage.getBoundingClientRect();
     svg.replaceChildren();
-    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
-    marker.setAttribute("id", "arrow-head");
-    marker.setAttribute("viewBox", "0 0 10 10");
-    marker.setAttribute("refX", "9");
-    marker.setAttribute("refY", "5");
-    marker.setAttribute("markerWidth", "6");
-    marker.setAttribute("markerHeight", "6");
-    marker.setAttribute("orient", "auto-start-reverse");
-    const mp = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    mp.setAttribute("d", "M 0 1 L 10 5 L 0 9 z");
-    mp.setAttribute("fill", "var(--edge)");
-    marker.appendChild(mp);
+    const marker = svgEl("marker", {
+      id: "arrow-head", viewBox: "0 0 10 10", refX: 9, refY: 5,
+      markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse",
+    });
+    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "var(--edge)" }));
+    const defs = svgEl("defs", {});
     defs.appendChild(marker);
     svg.appendChild(defs);
 
@@ -376,13 +391,14 @@ table.params th { color: var(--muted); font-weight: 500; }
       const x2 = rb.left - sRect.left;
       const y2 = rb.top + rb.height / 2 - sRect.top;
       const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke", edge.kind === "cycle" ? "var(--warn)" : "var(--edge)");
-      path.setAttribute("stroke-width", "1.75");
+      const path = svgEl("path", {
+        d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+        fill: "none",
+        stroke: edge.kind === "cycle" ? "var(--warn)" : "var(--edge)",
+        "stroke-width": 1.75,
+        "marker-end": "url(#arrow-head)",
+      });
       if (edge.kind === "cycle") path.setAttribute("stroke-dasharray", "5 4");
-      path.setAttribute("marker-end", "url(#arrow-head)");
       svg.appendChild(path);
     });
   }
@@ -390,21 +406,16 @@ table.params th { color: var(--muted); font-weight: 500; }
   function buildNodeBody(node) {
     const meta = el("div", "card-meta");
     if (node.operator) meta.appendChild(el("span", "badge", node.operator));
-    if (node.badge && node.badge !== node.condition) meta.appendChild(el("span", "badge", node.badge));
+    if (node.badge) meta.appendChild(el("span", "badge", node.badge));
     if (node.condition) meta.appendChild(el("span", "badge cond", "if " + node.condition));
     if (node.assigned_to) meta.appendChild(el("span", "assign-chip", "-> " + node.assigned_to));
     if (node.target_symbol_id && SYMBOLS[node.target_symbol_id]) {
       const sym = SYMBOLS[node.target_symbol_id];
-      const sb = el("button", "chip-btn link", sym.name + "()");
-      sb.type = "button";
-      sb.addEventListener("click", () => openSymbol(sym.id, node));
-      meta.appendChild(sb);
+      meta.appendChild(button("chip-btn link", sym.name + "()", () => openSymbol(sym.id, node)));
     }
     if (node.target_file) {
-      const fb = el("button", "chip-btn link", node.target_file + (node.sub_flow_id ? " ->" : ""));
-      fb.type = "button";
-      if (node.sub_flow_id) fb.addEventListener("click", () => selectFlow(node.sub_flow_id));
-      meta.appendChild(fb);
+      const go = node.sub_flow_id ? () => selectFlow(node.sub_flow_id) : null;
+      meta.appendChild(button("chip-btn link", node.target_file + (go ? " ->" : ""), go));
     }
     meta.appendChild(el("span", "loc", node.file + ":" + node.line));
     return meta;
@@ -412,59 +423,37 @@ table.params th { color: var(--muted); font-weight: 500; }
 
   function renderDagFlow(flow) {
     const stage = el("div", "dag-stage");
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "dag-svg");
+    const svg = svgEl("svg", { class: "dag-svg" });
     stage.appendChild(svg);
-    const cols = computeDagLayers(flow);
     const cardEls = {};
 
-    cols.forEach((nodes, layerIdx) => {
+    computeDagLayers(flow).forEach((nodes, layerIdx) => {
       if (!nodes.length) return;
       const col = el("div", "dag-col");
       col.appendChild(el("div", "dag-layer-lbl", "Stage " + (layerIdx + 1)));
       nodes.forEach((node) => {
-        const card = el("div", "card");
+        const card = nodeCard(node, "card");
         cardEls[node.id] = card;
-        const head = el("div", "card-head");
-        const title = el("div", "card-title", node.label);
-        head.appendChild(title);
-        const inspBtn = el("button", "chip-btn", "Info");
-        inspBtn.type = "button";
-        inspBtn.addEventListener("click", () => openSymbol(node.target_symbol_id, node));
-        head.appendChild(inspBtn);
-        card.appendChild(head);
-        card.appendChild(buildNodeBody(node));
-
-        const dagSteps =
-          node.steps && node.steps.length
-            ? node.steps
-            : (node.sub_flow_id && FLOW_BY_ID[node.sub_flow_id]
-                ? FLOW_BY_ID[node.sub_flow_id].nodes.flatMap((n) => n.steps || [])
-                : []);
-        const tree = dagSteps.length ? renderSteps(dagSteps) : null;
-        if (tree) {
-          const det = el("details", "sub-acc");
-          det.open = state.expandAll;
-          det.appendChild(el("summary", "", "Execution flow"));
-          det.appendChild(tree);
-          det.addEventListener("toggle", () => drawDagEdges(stage, svg, flow, cardEls));
-          card.appendChild(det);
-        } else if (node.args_text) {
-          const det = el("details", "sub-acc");
-          det.appendChild(el("summary", "", "Task args"));
-          det.appendChild(el("div", "raw-args", node.args_text));
-          det.addEventListener("toggle", () => drawDagEdges(stage, svg, flow, cardEls));
-          card.appendChild(det);
-        }
+        // Script-linked tasks show the steps of the target script's flow.
+        const sub = node.sub_flow_id && FLOW_BY_ID[node.sub_flow_id];
+        const steps = node.steps && node.steps.length ? node.steps : (sub ? sub.nodes.flatMap((n) => n.steps || []) : []);
+        const tree = steps.length ? renderSteps(steps) : null;
+        if (tree) card.appendChild(accordion("Execution flow", tree, state.expandAll));
+        else if (node.args_text) card.appendChild(accordion("Task args", el("div", "raw-args", node.args_text), false));
         col.appendChild(card);
       });
       stage.appendChild(col);
     });
 
     canvas.appendChild(stage);
-    requestAnimationFrame(() => drawDagEdges(stage, svg, flow, cardEls));
+    const redraw = () => drawDagEdges(stage, svg, flow, cardEls);
+    requestAnimationFrame(redraw);
+    // Opening/closing accordions resizes the stage, which redraws the edges.
     if (window.ResizeObserver) {
-      new ResizeObserver(() => drawDagEdges(stage, svg, flow, cardEls)).observe(stage);
+      dagObserver = new ResizeObserver(redraw);
+      dagObserver.observe(stage);
+    } else {
+      stage.addEventListener("toggle", redraw, true);
     }
   }
 
@@ -473,23 +462,11 @@ table.params th { color: var(--muted); font-weight: 500; }
     flow.nodes.forEach((node, idx) => {
       const row = el("div", "step-row");
       row.appendChild(el("div", "step-num", idx + 1));
-      const card = el("div", "card step-card");
-      const head = el("div", "card-head");
-      head.appendChild(el("div", "card-title", node.label));
-      const inspBtn = el("button", "chip-btn", "Info");
-      inspBtn.type = "button";
-      inspBtn.addEventListener("click", () => openSymbol(node.target_symbol_id, node));
-      head.appendChild(inspBtn);
-      card.appendChild(head);
-      card.appendChild(buildNodeBody(node));
-
+      const card = nodeCard(node, "card step-card");
       const tree = node.steps && node.steps.length ? renderSteps(node.steps) : null;
       if (tree) {
-        const det = el("details", "sub-acc");
-        det.open = flow.kind !== "notebook" || state.expandAll || idx === 0;
-        det.appendChild(el("summary", "", "Call steps"));
-        det.appendChild(tree);
-        card.appendChild(det);
+        const open = flow.kind !== "notebook" || state.expandAll || idx === 0;
+        card.appendChild(accordion("Call steps", tree, open));
       }
       row.appendChild(card);
       rail.appendChild(row);
@@ -501,6 +478,8 @@ table.params th { color: var(--muted); font-weight: 500; }
     const flow = FLOW_BY_ID[state.flowId];
     const titleEl = document.getElementById("active-title");
     const kindEl = document.getElementById("active-kind");
+    if (dagObserver) dagObserver.disconnect();
+    dagObserver = null;
     canvas.replaceChildren();
     if (!flow) {
       titleEl.textContent = "No flows detected";
@@ -560,11 +539,10 @@ table.params th { color: var(--muted); font-weight: 500; }
       outSec.appendChild(el("h4", "", "Calls (" + sym.calls.length + ")"));
       const outList = el("div", "ref-list");
       sym.calls.forEach((c) => {
-        const btn = el("button", "ref-btn");
-        btn.type = "button";
+        const go = c.target_symbol_id ? () => openSymbol(c.target_symbol_id, c) : null;
+        const btn = button("ref-btn", null, go);
         btn.append(el("span", "", (c.is_await ? "await " : "") + c.callee + "()"), el("span", "loc", ":" + c.line));
-        if (c.target_symbol_id) btn.addEventListener("click", () => openSymbol(c.target_symbol_id, c));
-        else btn.style.opacity = "0.7";
+        if (!go) btn.style.opacity = "0.7";
         outList.appendChild(btn);
       });
       if (!sym.calls.length) outList.appendChild(el("div", "loc", "None"));
@@ -575,13 +553,11 @@ table.params th { color: var(--muted); font-weight: 500; }
       inSec.appendChild(el("h4", "", "Called By (" + sym.called_by.length + ")"));
       const inList = el("div", "ref-list");
       sym.called_by.forEach((cb) => {
-        const btn = el("button", "ref-btn");
-        btn.type = "button";
-        btn.append(el("span", "", cb.label), el("span", "loc", cb.file + ":" + cb.line));
-        btn.addEventListener("click", () => {
+        const btn = button("ref-btn", null, () => {
           if (cb.flow_id) selectFlow(cb.flow_id);
           if (SYMBOLS[cb.caller_id]) openSymbol(cb.caller_id, null);
         });
+        btn.append(el("span", "", cb.label), el("span", "loc", cb.file + ":" + cb.line));
         inList.appendChild(btn);
       });
       if (!sym.called_by.length) inList.appendChild(el("div", "loc", "No callers indexed"));
@@ -593,11 +569,7 @@ table.params th { color: var(--muted); font-weight: 500; }
     }
 
     if (node && node.args_text) {
-      const det = el("details", "sub-acc");
-      det.open = !sym;
-      det.appendChild(el("summary", "", "Call / Task arguments"));
-      det.appendChild(el("div", "raw-args", node.args_text));
-      inspBody.appendChild(det);
+      inspBody.appendChild(accordion("Call / Task arguments", el("div", "raw-args", node.args_text), !sym));
     }
   }
 

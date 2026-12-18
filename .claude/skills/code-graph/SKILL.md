@@ -6,21 +6,22 @@ argument-hint: "[paths...] [--root .] [--max-depth 4]"
 
 # Code Graph
 
-Read-only static AST analyzer (`python3` stdlib-only) for mapping how execution flows through a Python project.
+Read-only static AST analyzer (`python3`, stdlib only) for mapping how execution flows through a Python project. It never imports or runs project code.
 
 ## Workflow
 
-1. **Run the deterministic analyzer directly** on the requested path(s) or `--root .` (only pause to confirm paths on unusually large monorepos or ambiguous user scope):
+1. **Run the analyzer** on the requested path(s), or on `--root .`. Only stop to confirm paths for very large monorepos or when the user's scope is unclear:
    ```bash
    python3 .claude/skills/code-graph/scripts/cli.py [paths...] --root .
    ```
-   Useful flags: `--out-dir DIR`, `--name NAME`, `--exclude GLOB`, `--max-depth N` (default `4`), `--include-tests`, `--no-notebooks`, `--no-md`.
-2. **Read the generated Markdown summary** (`docs/code-graph/<name>.md` by default) to inspect the verified flows, task → script links, function signatures, and `called_by` callers.
+   Flags: `--out-dir DIR` (default `<root>/docs/code-graph`), `--name NAME`, `--exclude GLOB` (repeatable), `--max-depth N` (default `4`), `--include-tests`, `--no-notebooks`, `--no-md`. On stdout it prints `files=… flows=… symbols=… calls=… skipped=…`.
+2. **Read the Markdown summary** (`docs/code-graph/<name>.md`). It lists flows (DAG wiring, ordered nodes, nested call steps tagged `[if …]`, `[ext]`, and `[cycle]`), function signatures, `calls`, and `called_by`.
 3. **Respond concisely** with:
-   - The key execution flows and module relationships grounded strictly in the `.md` output (cite `file:line`).
-   - A clickable link to the standalone offline explorer (`docs/code-graph/<name>.html`).
+   - The key execution flows and module relationships, based only on the `.md` output (cite `file:line`).
+   - A clickable link to the offline explorer (`docs/code-graph/<name>.html`).
 
 ## Rules
 
-- **Never** fabricate, drop, or reorder edges, tasks, flows, or callers outside the deterministic script output.
-- **Never** execute or import project code, and **never** read `.env*`, `~/.ssh`, dotdir agent trees (`.claude/`, `.agents/`, `.cursor/`), or raw `.ipynb` outputs directly.
+- **Never** make up, drop, or reorder edges, tasks, flows, or callers beyond what the script outputs. Calls marked `[ext]` were not resolved, so do not guess their targets.
+- **Never** execute or import project code. **Never** read `.env*`, `~/.ssh`, dot-directory agent trees (`.claude/`, `.agents/`, `.cursor/`), or raw `.ipynb` outputs directly.
+- Before changing the scripts, read [references/architecture.md](references/architecture.md). After changing them, run its verification commands.

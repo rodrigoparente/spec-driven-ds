@@ -1,4 +1,7 @@
-"""CLI entrypoint wiring discover -> parse -> resolve -> adapters -> render."""
+"""code-graph CLI: discover -> parse -> resolve -> adapters -> render.
+
+Read-only static analysis: project code is parsed with `ast`, never imported or run.
+"""
 
 from __future__ import annotations
 
@@ -7,23 +10,20 @@ import re
 import sys
 from pathlib import Path
 
-_SCRIPTS_DIR = Path(__file__).resolve().parent
-if str(_SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from adapters import DEFAULT_ADAPTERS, run_adapters  # noqa: E402
+from adapters import run_adapters  # noqa: E402
 from discover import discover_files  # noqa: E402
-from model import ProjectGraph  # noqa: E402
+from model import ParsedFile, ProjectGraph  # noqa: E402
 from parse import parse_file  # noqa: E402
-from render_html import render_html  # noqa: E402
-from render_md import render_markdown  # noqa: E402
+from render import render_html, render_markdown  # noqa: E402
 from resolve import build_context  # noqa: E402
 
-_VALID_NAME_RE = re.compile(r"^[a-z0-9._-]+$")
+_NAME_RE = re.compile(r"^[a-z0-9._-]+$")
 
 
-def sanitize_project_name(raw_root: str) -> str:
-    """Derive a safe lowercase output name from the `--root` argument."""
+def default_name(raw_root: str) -> str:
+    """Safe lowercase output stem derived from `--root`."""
     seg = Path(raw_root).name or Path(raw_root).resolve().name
     return re.sub(r"[^a-z0-9._-]+", "-", seg.lower()).strip(".-") or "project"
 
@@ -34,70 +34,66 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("paths", nargs="*", help="Optional files or directories to scan.")
     p.add_argument("--root", default=".", help="Project root directory (default: .).")
-    p.add_argument(
-        "--out-dir", default=None, help="Output directory (default: <root>/docs/code-graph)."
-    )
-    p.add_argument("--name", default=None, help="Output stem matching ^[a-z0-9._-]+$.")
-    p.add_argument("--exclude", action="append", default=[], help="Glob pattern to exclude.")
-    p.add_argument(
-        "--max-depth", type=int, default=4, help="Max internal call expansion depth (>=1)."
-    )
-    p.add_argument(
-        "--include-tests", action="store_true", help="Include test files and directories."
-    )
-    p.add_argument("--no-notebooks", action="store_true", help="Skip .ipynb notebook discovery.")
+    p.add_argument("--out-dir", help="Output directory (default: <root>/docs/code-graph).")
+    p.add_argument("--name", help="Output stem matching ^[a-z0-9._-]+$ (default: root name).")
+    p.add_argument("--exclude", action="append", default=[], help="Glob to exclude (repeatable).")
+    p.add_argument("--max-depth", type=int, default=4, help="Max call expansion depth (>=1).")
+    p.add_argument("--include-tests", action="store_true", help="Include test files/directories.")
+    p.add_argument("--no-notebooks", action="store_true", help="Skip .ipynb notebooks.")
     p.add_argument("--no-md", action="store_true", help="Write HTML output only.")
     return p
 
 
+def _count_call_sites(files: list[ParsedFile]) -> int:
+    return len(
+        {
+            (c.owner_id, c.file, c.line, c.col)
+            for pf in files
+            for c in [*pf.module_calls, *(c for s in pf.symbols for c in s.calls)]
+        }
+    )
+
+
+def _write_outputs(outputs: dict[Path, str]) -> None:
+    """Write all outputs, refusing up front if any destination is a symlink."""
+    if any(path.is_symlink() for path in outputs):
+        raise RuntimeError("Refusing to write to a symlink output destination.")
+    for path, text in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGraph:
-    """Execute the full static analysis and serialization pipeline."""
-    work_cwd = cwd or Path.cwd()
-    root = Path(args.root) if Path(args.root).is_absolute() else (work_cwd / args.root)
-    name = args.name if args.name is not None else sanitize_project_name(args.root)
-    if not _VALID_NAME_RE.match(name):
+    """Analyze the project and write `<name>.html` (and `<name>.md`)."""
+    cwd = cwd or Path.cwd()
+    root = cwd / args.root  # an absolute --root replaces cwd
+    name = args.name if args.name is not None else default_name(args.root)
+    if not _NAME_RE.match(name):
         raise ValueError(f"Invalid --name '{name}'; must match ^[a-z0-9._-]+$")
     if args.max_depth < 1:
         raise ValueError(f"Invalid --max-depth {args.max_depth}; must be >= 1")
-    out_dir = Path(args.out_dir) if args.out_dir else (root / "docs" / "code-graph")
-    if not out_dir.is_absolute():
-        out_dir = work_cwd / out_dir
+    out_dir = cwd / args.out_dir if args.out_dir else root / "docs" / "code-graph"
 
     discovered = discover_files(
-        list(args.paths),
-        root,
-        work_cwd,
-        list(args.exclude),
-        bool(args.include_tests),
-        bool(args.no_notebooks),
+        args.paths, root, cwd, args.exclude, args.include_tests, args.no_notebooks
     )
     parsed = [pf for item in discovered if (pf := parse_file(item)) is not None]
-    ctx = build_context(parsed, max_depth=args.max_depth)
-    flows = run_adapters(parsed, ctx, DEFAULT_ADAPTERS)
-    calls_n = len(
-        {
-            (c.owner_id, c.file, c.line, c.col)
-            for pf in parsed
-            for c in [*pf.module_calls, *(cl for s in pf.symbols for cl in s.calls)]
-        }
-    )
+    ctx = build_context(parsed, args.max_depth)
+    flows = run_adapters(parsed, ctx)
     counts = {
         "files": len(parsed),
         "flows": len(flows),
         "symbols": len(ctx.symbols),
-        "calls": calls_n,
+        "calls": _count_call_sites(parsed),
         "skipped": len(discovered) - len(parsed),
     }
-    graph = ProjectGraph(
-        name, counts, args.max_depth, sorted({f.adapter for f in flows}), parsed, ctx.symbols, flows
-    )
+    adapters = sorted({f.adapter for f in flows})
+    graph = ProjectGraph(name, counts, args.max_depth, adapters, parsed, ctx.symbols, flows)
 
-    html_out, md_out = out_dir / f"{name}.html", out_dir / f"{name}.md"
-    if html_out.is_symlink() or (not args.no_md and md_out.is_symlink()):
-        raise RuntimeError("Refusing to write to a symlink output destination.")
-    render_html(graph, html_out)
+    outputs = {out_dir / f"{name}.html": render_html(graph)}
     if not args.no_md:
-        render_markdown(graph, md_out)
+        outputs[out_dir / f"{name}.md"] = render_markdown(graph)
+    _write_outputs(outputs)
     return graph
 
 

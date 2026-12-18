@@ -44,8 +44,8 @@ def _extract_json(html_path: Path) -> dict[str, Any]:
         flags=re.DOTALL,
     )
     assert m is not None, "Missing embedded JSON script block"
-    raw = m.group(1).replace("<\\/", "</").replace("<\\!--", "<!--")
-    return json.loads(raw)
+    # Must parse as-is: the browser runs JSON.parse on the raw element text.
+    return json.loads(m.group(1))
 
 
 def _write(path: Path, content: str) -> Path:
@@ -325,6 +325,7 @@ def build_tf():
     nodes_by_lbl = {n["label"]: n for n in classic["nodes"]}
     assert "start_custom" in nodes_by_lbl  # custom operator via >>
     assert nodes_by_lbl["extra_step"]["condition"] == "enable_extra()"
+    assert nodes_by_lbl["extra_step"]["badge"] == ""
 
     # Topological order & cycle edge tagging
     order = [n["label"] for n in classic["nodes"]]
@@ -396,7 +397,7 @@ def test_notebook_ipynb_percent_and_jupytext_dedupe(tmp_path: Path) -> None:
     # Jupytext pair: notebooks/py/eda.py + notebooks/eda.ipynb -> keep .py only
     _write(
         tmp_path / "notebooks" / "py" / "eda.py",
-        "# %%\nfrom src.utils import clean_df\n# %% [markdown]\n# Step Two\n# %%\nclean_df(2)\n",
+        "# %%\nfrom src.utils import clean_df\n# %% [markdown]\n# ## Step Two\n# %%\nclean_df(2)\n",
     )
     _write(tmp_path / "notebooks" / "eda.ipynb", json.dumps(nb_payload))
 
@@ -411,6 +412,9 @@ def test_notebook_ipynb_percent_and_jupytext_dedupe(tmp_path: Path) -> None:
     standalone = nb_flows["notebooks/standalone.ipynb"]
     assert [n["label"] for n in standalone["nodes"]] == ["Exploratory Analysis", "Run Step"]
     assert standalone["nodes"][1]["steps"][0]["is_internal"] is True
+    # Jupytext markdown heading (`# ## Step Two`) titles the following code cell
+    eda_labels = [n["label"] for n in nb_flows["notebooks/py/eda.py"]["nodes"]]
+    assert eda_labels == ["Step Two"]
 
     # --no-notebooks skips .ipynb while keeping percent .py
     res2 = _run_cli(["--root", str(tmp_path), "--name", "no_nb", "--no-notebooks"], tmp_path)
@@ -595,6 +599,7 @@ if __name__ == "__main__":
     # Script breakout escaped
     assert "</script><script>alert(1)" not in html_text
     assert "<\\/script>" in html_text
+    assert "<!--x" not in html_text  # HTML comment opener escaped as valid JSON
 
     # No external URLs (allow W3C SVG namespace only) and no unsafe DOM sinks in viewer template
     viewer_src = VIEWER_HTML.read_text(encoding="utf-8")

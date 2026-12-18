@@ -7,9 +7,9 @@ from resolve import ProjectContext, build_call_steps
 
 
 class NotebookAdapter:
-    """Adapter emitting cell-by-cell execution flows for notebooks."""
+    """One flow per notebook: a node for each code cell that calls or defines something."""
 
-    name, priority = "notebook", 30
+    name = "notebook"
 
     def matches(self, parsed: ParsedFile) -> bool:
         return parsed.kind in {"ipynb", "percent"}
@@ -31,7 +31,7 @@ class NotebookAdapter:
                     target_symbol_id=cell.defined_symbol_ids[0]
                     if len(cell.defined_symbol_ids) == 1
                     else None,
-                    steps=build_call_steps(cell.calls, ctx, ctx.max_depth),
+                    steps=build_call_steps(cell.calls, ctx),
                 )
             )
         if not nodes:

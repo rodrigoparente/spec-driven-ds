@@ -11,6 +11,7 @@ from model import NotebookCell
 _MAGIC_RE = re.compile(r"^\s*(?:%%|%|!|\?)")
 _PERCENT_RE = re.compile(r"^\s*#\s*(?:%%|COMMAND ----------)(.*)$")
 _MD_HEAD_RE = re.compile(r"^\s*#+\s*(.+?)\s*$")
+_COMMENT_PREFIX_RE = re.compile(r"^\s*# ?")
 
 
 def _strip_magics(source: str) -> str:
@@ -34,7 +35,9 @@ def parse_ipynb_source(abs_path: Path) -> tuple[str, list[NotebookCell]] | None:
     data = json.loads(abs_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("cells"), list):
         return None
-    parts, cells, cursor, heading, idx = [], [], 1, "", 0
+    parts: list[str] = []
+    cells: list[NotebookCell] = []
+    cursor, heading, idx = 1, "", 0
     for cell in data["cells"]:
         if not isinstance(cell, dict):
             continue
@@ -56,7 +59,7 @@ def parse_ipynb_source(abs_path: Path) -> tuple[str, list[NotebookCell]] | None:
 def extract_percent_cells(source: str) -> list[NotebookCell]:
     """Detect `# %%` / `# COMMAND ----------` cells in a Python script."""
     lines = source.splitlines()
-    markers = []
+    markers: list[tuple[int, bool, str]] = []
     for idx, line in enumerate(lines, start=1):
         if m := _PERCENT_RE.match(line):
             meta = m.group(1).strip()
@@ -64,15 +67,14 @@ def extract_percent_cells(source: str) -> list[NotebookCell]:
             markers.append((idx, is_md, re.sub(r"\[markdown\]", "", meta, flags=re.I).strip()))
     if not markers:
         return []
-    cells, heading, cidx = [], "", 0
+    cells: list[NotebookCell] = []
+    heading, cidx = "", 0
     for i, (start, is_md, title) in enumerate(markers):
         end = (markers[i + 1][0] - 1) if i + 1 < len(markers) else len(lines)
         if is_md:
-            heading = (
-                _md_heading("\n".join(ln.lstrip("# ").rstrip() for ln in lines[start:end]))
-                or title
-                or heading
-            )
+            # Jupytext comments out markdown lines with one `# ` prefix: `# ## Heading`.
+            md_text = "\n".join(_COMMENT_PREFIX_RE.sub("", ln) for ln in lines[start:end])
+            heading = _md_heading(md_text) or title or heading
         else:
             cidx += 1
             cells.append(NotebookCell(cidx, heading or title or f"Cell {cidx}", start, end))

@@ -1,4 +1,4 @@
-"""Airflow task topological sorting and 3-way callable/main-script linking."""
+"""Airflow task ordering and target linking (`@task` / `python_callable` / script path)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from ast_utils import kwarg, terminal_name
 from model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
 from parse_calls import collect_expr_calls
-from resolve import ProjectContext, build_call_steps, resolve_callee
+from resolve import ProjectContext, build_call_steps, resolve_callee, symbol_steps
 
 _PY_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)")
-_MOD_FLAG_RE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][A-Za-z0-9_.]*)")
-_PRIORITY_SCRIPT_KEYS = frozenset(
+# Operator kwargs most likely to name the script a task runs; checked before the rest.
+_SCRIPT_KEYS = frozenset(
     {
         "main",
         "application",
@@ -33,7 +34,7 @@ _PRIORITY_SCRIPT_KEYS = frozenset(
 
 @dataclass
 class TaskDef:
-    """Discovered Airflow task before target linking."""
+    """An Airflow task discovered in a DAG file, before target linking."""
 
     key: str
     label: str
@@ -51,17 +52,18 @@ class TaskDef:
 def topo_sort_tasks(
     tasks: list[TaskDef], edges: list[tuple[str, str]]
 ) -> tuple[list[TaskDef], list[FlowEdge]]:
-    """Kahn topological sort with (line, col) min-heap; cycle leftovers appended in source order."""
+    """Kahn sort with a (line, col) min-heap; tasks left in cycles follow in source order."""
     by_key = {t.key: t for t in tasks}
     adj: dict[str, set[str]] = {t.key: set() for t in tasks}
-    indeg: dict[str, int] = {t.key: 0 for t in tasks}
+    indeg = dict.fromkeys(by_key, 0)
     uniq = sorted({(u, v) for u, v in edges if u in by_key and v in by_key and u != v})
     for u, v in uniq:
         adj[u].add(v)
         indeg[v] += 1
     heap = [(t.line, t.col, t.key) for t in tasks if indeg[t.key] == 0]
     heapq.heapify(heap)
-    ordered, placed = [], set()
+    ordered: list[TaskDef] = []
+    placed: set[str] = set()
     while heap:
         _, _, cur = heapq.heappop(heap)
         if cur in placed:
@@ -79,57 +81,61 @@ def topo_sort_tasks(
     return ordered, [FlowEdge(u, v, "cycle" if pos[u] >= pos[v] else "dependency") for u, v in uniq]
 
 
-def _iter_strings(node: ast.AST) -> list[str]:
+def _strings(node: ast.AST) -> list[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, (ast.List, ast.Tuple)):
-        return [s for elt in node.elts for s in _iter_strings(elt)]
+        return [s for elt in node.elts for s in _strings(elt)]
     return []
 
 
-def _match_py_token(token: str, dag_file: str, ctx: ProjectContext) -> str | None:
+def _match_py_path(token: str, dag_file: str, ctx: ProjectContext) -> str | None:
     norm = token.replace("\\", "/").lstrip("./")
     if norm in ctx.files_by_path:
         return norm
-    rel_dag = str(PurePosixPath(dag_file).parent / norm)
-    if rel_dag in ctx.files_by_path:
-        return rel_dag
-    hits = [p for p in ctx.files_by_path if p == norm or p.endswith("/" + norm)]
+    beside_dag = str(PurePosixPath(dag_file).parent / norm)
+    if beside_dag in ctx.files_by_path:
+        return beside_dag
+    hits = [p for p in ctx.files_by_path if p.endswith("/" + norm)]
     return hits[0] if len(hits) == 1 else None
 
 
-def _match_expr_script(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | None:
-    joined = " ".join(_iter_strings(expr))
-    if not joined:
+def _match_command(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | None:
+    """Project file run by a literal command: `python a/b.py ...` or `python -m a.b`."""
+    text = " ".join(_strings(expr))
+    if not text:
         return None
-    for token in _PY_FILE_RE.findall(joined):
-        if m := _match_py_token(token, dag_file, ctx):
-            return m
+    for token in _PY_FILE_RE.findall(text):
+        if hit := _match_py_path(token, dag_file, ctx):
+            return hit
     try:
-        parts = shlex.split(joined)
+        parts = shlex.split(text)
     except ValueError:
-        parts = joined.split()
-    for i, tok in enumerate(parts):
-        if tok == "-m" and i + 1 < len(parts) and parts[i + 1] in ctx.files_by_module:
-            return ctx.files_by_module[parts[i + 1]].path
-    m_mod = _MOD_FLAG_RE.search(joined)
-    mod = m_mod.group(1) if m_mod else ""
-    return ctx.files_by_module[mod].path if mod in ctx.files_by_module else None
+        parts = text.split()
+    for flag, mod in zip(parts, parts[1:], strict=False):
+        if flag == "-m" and mod in ctx.files_by_module:
+            return ctx.files_by_module[mod].path
+    return None
 
 
-def _resolve_script_target(call: ast.Call, dag_file: str, ctx: ProjectContext) -> str | None:
-    prio = [kw.value for kw in call.keywords if kw.arg in _PRIORITY_SCRIPT_KEYS]
-    rest = [*call.args, *(kw.value for kw in call.keywords if kw.arg not in _PRIORITY_SCRIPT_KEYS)]
+def _script_target(call: ast.Call, dag_file: str, ctx: ProjectContext) -> str | None:
+    prio = [kw.value for kw in call.keywords if kw.arg in _SCRIPT_KEYS]
+    rest = [*call.args, *(kw.value for kw in call.keywords if kw.arg not in _SCRIPT_KEYS)]
     for expr in prio + rest:
-        if m := _match_expr_script(expr, dag_file, ctx):
-            return m
-    for kw in call.keywords:
-        if (
-            kw.arg == "module"
-            and isinstance(kw.value, ast.Constant)
-            and str(kw.value.value) in ctx.files_by_module
-        ):
-            return ctx.files_by_module[str(kw.value.value)].path
+        if hit := _match_command(expr, dag_file, ctx):
+            return hit
+    module = kwarg(call, "module")
+    if isinstance(module, ast.Constant) and str(module.value) in ctx.files_by_module:
+        return ctx.files_by_module[str(module.value)].path
+    return None
+
+
+def _callable_symbol(node: ast.AST, pf: ParsedFile, ctx: ProjectContext) -> str | None:
+    """Resolve `python_callable=fn` / `functools.partial(fn, ...)`."""
+    if isinstance(node, ast.Call) and terminal_name(node.func) == "partial" and node.args:
+        node = node.args[0]
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return resolve_callee(ast.unparse(node), pf.path, ctx)
     return None
 
 
@@ -137,61 +143,53 @@ def _add_task_caller(sym: Symbol, task: TaskDef, pf: ParsedFile, flow_id: str) -
     sym.called_by.append(
         CallerRef(task.key, f"{pf.path}:{task.label}", pf.path, task.line, "task", flow_id)
     )
-    sym.called_by.sort(key=lambda r: (r.file, r.line, r.caller_id))
 
 
-def _unwrap_callable(node: ast.AST, pf: ParsedFile, ctx: ProjectContext) -> str | None:
-    if isinstance(node, (ast.Name, ast.Attribute)):
-        return resolve_callee(ast.unparse(node), pf.path, ctx)
-    is_partial = isinstance(node, ast.Call) and (
-        (isinstance(node.func, ast.Name) and node.func.id == "partial")
-        or (isinstance(node.func, ast.Attribute) and node.func.attr == "partial")
-    )
-    if is_partial and node.args and isinstance(node.args[0], (ast.Name, ast.Attribute)):
-        return resolve_callee(ast.unparse(node.args[0]), pf.path, ctx)
-    return None
-
-
-def _link_lambda_callable(
+def _link_lambda(
     lam: ast.Lambda, task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectContext
 ) -> tuple[str | None, list[StepItem]]:
+    """Inline `python_callable=lambda: f(...)`: steps from the lambda body's calls."""
     calls = collect_expr_calls(lam.body, task.key, pf.path)
-    resolved: list[str] = []
+    resolved: set[str] = set()
     for c in calls:
         c.target_symbol_id = tid = resolve_callee(c.callee, pf.path, ctx)
         c.is_internal = tid is not None
         if tid and tid in ctx.symbols:
-            resolved.append(tid)
+            resolved.add(tid)
             _add_task_caller(ctx.symbols[tid], task, pf, flow_id)
     if not resolved:
         return None, []
-    uniq = set(resolved)
-    tgt = next(iter(uniq)) if len(uniq) == 1 else None
-    return tgt, build_call_steps(calls, ctx, ctx.max_depth, frozenset(), 1)
+    target = next(iter(resolved)) if len(resolved) == 1 else None
+    return target, build_call_steps(calls, ctx)
 
 
 def task_to_flow_node(task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectContext) -> FlowNode:
-    """Resolve task target via @task/python_callable (incl. partial/lambda), .py path, or python -m."""
-    node = FlowNode(task.key, task.label, "task", pf.path, task.line, task.condition, task.operator)
-    node.condition, node.args_text = task.condition, task.args_text
-    sym_id, py_cb = task.task_symbol_id, None
+    """Link a task to a project function (`@task`, callable, partial, lambda) or script file."""
+    node = FlowNode(
+        task.key,
+        task.label,
+        "task",
+        pf.path,
+        task.line,
+        operator=task.operator,
+        condition=task.condition,
+        args_text=task.args_text,
+    )
+    sym_id, py_callable = task.task_symbol_id, None
     if not sym_id and task.call_node is not None:
-        py_cb = next(
-            (kw.value for kw in task.call_node.keywords if kw.arg == "python_callable"), None
-        )
-        sym_id = _unwrap_callable(py_cb, pf, ctx) if py_cb is not None else None
+        py_callable = kwarg(task.call_node, "python_callable")
+        sym_id = _callable_symbol(py_callable, pf, ctx) if py_callable is not None else None
     if sym_id and sym_id in ctx.symbols:
         sym = ctx.symbols[sym_id]
         _add_task_caller(sym, task, pf, flow_id)
-        node.target_symbol_id = sym_id
-        node.steps = build_call_steps(sym.calls, ctx, ctx.max_depth, frozenset({sym_id}), 1)
+        node.target_symbol_id, node.steps = sym_id, symbol_steps(sym, ctx)
         return node
-    if isinstance(py_cb, ast.Lambda):
-        tgt_id, steps = _link_lambda_callable(py_cb, task, flow_id, pf, ctx)
+    if isinstance(py_callable, ast.Lambda):
+        target, steps = _link_lambda(py_callable, task, flow_id, pf, ctx)
         if steps:
-            node.target_symbol_id, node.steps = tgt_id, steps
+            node.target_symbol_id, node.steps = target, steps
             return node
-    if task.call_node is not None and (tf := _resolve_script_target(task.call_node, pf.path, ctx)):
-        ctx.referenced_script_files.add(tf)
-        node.target_file = tf
+    if task.call_node is not None and (target_file := _script_target(task.call_node, pf.path, ctx)):
+        ctx.referenced_script_files.add(target_file)
+        node.target_file = target_file
     return node

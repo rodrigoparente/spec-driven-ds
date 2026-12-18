@@ -1,52 +1,32 @@
-"""Unified Intermediate Representation (IR) dataclasses for code-graph."""
+"""Intermediate representation (IR) shared by every pipeline stage.
+
+Fields declared with `metadata=INTERNAL` are working state for resolution and are
+never serialized into the HTML payload.
+"""
 
 from __future__ import annotations
 
 import ast
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-ADAPTER_ORDER: dict[str, int] = {"airflow": 0, "notebook": 1, "decorated": 2, "script": 3}
-_CTRL_MAP = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
-_CALL_KEYS = (
-    "callee",
-    "args_text",
-    "line",
-    "col",
-    "assigned_to",
-    "condition",
-    "is_await",
-    "target_symbol_id",
-    "is_internal",
-)
-_SYM_KEYS = (
-    "id",
-    "name",
-    "qualname",
-    "file",
-    "line",
-    "end_line",
-    "is_method",
-    "class_name",
-    "parent_symbol_id",
-    "returns",
-    "docstring",
-)
+INTERNAL = {"internal": True}
 
 
-def escape_ctrl(text: str) -> str:
-    """Backslash-escape ASCII control characters so displayed lines stay single-line."""
-    return "".join(
-        _CTRL_MAP[c]
-        if c in _CTRL_MAP
-        else (f"\\x{ord(c):02x}" if ord(c) < 0x20 or ord(c) == 0x7F else c)
-        for c in text
-    )
-
-
-def _pick(obj: Any, keys: tuple[str, ...]) -> dict[str, Any]:
-    return {k: getattr(obj, k) for k in keys}
+def to_json(obj: Any) -> Any:
+    """Recursively convert IR dataclasses to JSON-ready data, skipping internal fields."""
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return {
+            f.name: to_json(getattr(obj, f.name))
+            for f in fields(obj)
+            if not f.metadata.get("internal")
+        }
+    if isinstance(obj, list):
+        return [to_json(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: to_json(v) for k, v in obj.items()}
+    return obj
 
 
 @dataclass(frozen=True)
@@ -54,7 +34,10 @@ class DiscoveredFile:
     abs_path: Path
     rel_path: str
     explicit: bool
-    ext: str
+
+    @property
+    def ext(self) -> str:
+        return self.abs_path.suffix
 
 
 @dataclass(frozen=True)
@@ -62,7 +45,7 @@ class Param:
     name: str
     annotation: str = ""
     default: str = ""
-    kind: str = "positional"
+    kind: str = "positional"  # posonly | positional | vararg | kwonly | kwarg
 
 
 @dataclass(frozen=True)
@@ -81,16 +64,13 @@ class CallRef:
     args_text: str
     line: int
     col: int
-    owner_id: str
-    file: str
+    owner_id: str = field(metadata=INTERNAL)
+    file: str = field(metadata=INTERNAL)
     assigned_to: str = ""
     condition: str = ""
     is_await: bool = False
     target_symbol_id: str | None = None
     is_internal: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        return _pick(self, _CALL_KEYS)
 
 
 @dataclass(frozen=True)
@@ -99,7 +79,7 @@ class CallerRef:
     label: str
     file: str
     line: int
-    kind: str = "function"
+    kind: str = "function"  # function | module | cell | task
     flow_id: str | None = None
 
 
@@ -118,29 +98,12 @@ class Symbol:
     docstring: str
     calls: list[CallRef] = field(default_factory=list)
     called_by: list[CallerRef] = field(default_factory=list)
-    self_param: str = ""
-    decorators: list[str] = field(default_factory=list)
     parent_symbol_id: str | None = None
-    returns_self: bool = False
-    local_var_classes: dict[str, str] = field(default_factory=dict)
-
-    def signature_text(self) -> str:
-        parts = [
-            f"{'*' if p.kind == 'vararg' else ('**' if p.kind == 'kwarg' else '')}{p.name}"
-            + (f": {p.annotation}" if p.annotation else "")
-            + (f" = {p.default}" if p.default else "")
-            for p in self.params
-        ]
-        return f"({', '.join(parts)})" + (f" -> {self.returns}" if self.returns else "")
-
-    def to_dict(self) -> dict[str, Any]:
-        d = _pick(self, _SYM_KEYS)
-        p_list, c_list, cb_list = (
-            [asdict(p) for p in self.params],
-            [c.to_dict() for c in self.calls],
-            [asdict(c) for c in self.called_by],
-        )
-        return {**d, "params": p_list, "calls": c_list, "called_by": cb_list}
+    # Resolution-only state.
+    self_param: str = field(default="", metadata=INTERNAL)
+    decorators: list[str] = field(default_factory=list, metadata=INTERNAL)
+    returns_self: bool = field(default=False, metadata=INTERNAL)
+    var_classes: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
 
 
 @dataclass
@@ -156,9 +119,8 @@ class NotebookCell:
 @dataclass
 class ParsedFile:
     path: str
-    abs_path: Path
     module: str
-    kind: str
+    kind: str  # python | percent | ipynb
     docstring: str
     explicit: bool
     imports: list[ImportRef]
@@ -166,9 +128,8 @@ class ParsedFile:
     module_calls: list[CallRef]
     cells: list[NotebookCell]
     tree: ast.Module
-    symbol_decorators: dict[str, list[ast.expr]] = field(default_factory=dict)
     defined_classes: dict[str, str] = field(default_factory=dict)
-    module_var_classes: dict[str, str] = field(default_factory=dict)
+    var_classes: dict[str, ast.expr] = field(default_factory=dict)
 
 
 @dataclass
@@ -191,7 +152,7 @@ class StepItem:
 class FlowNode:
     id: str
     label: str
-    kind: str
+    kind: str  # task | cell | handler | entrypoint
     file: str
     line: int
     badge: str = ""
@@ -210,7 +171,7 @@ class FlowNode:
 class FlowEdge:
     source: str
     target: str
-    kind: str = "sequence"
+    kind: str = "sequence"  # sequence | dependency | cycle
     label: str = ""
 
 
@@ -218,7 +179,7 @@ class FlowEdge:
 class Flow:
     id: str
     title: str
-    kind: str
+    kind: str  # dag | notebook | api | cli | script
     adapter: str
     file: str
     line: int
@@ -229,7 +190,7 @@ class Flow:
 
 @dataclass
 class ProjectGraph:
-    """Top-level IR serialized to both HTML JSON and Markdown."""
+    """Top-level IR serialized to both the HTML payload and the Markdown summary."""
 
     name: str
     counts: dict[str, int]
@@ -237,39 +198,36 @@ class ProjectGraph:
     adapters: list[str]
     files: list[ParsedFile]
     symbols: dict[str, Symbol]
-    flows: list[Flow]
+    flows: list[Flow]  # already in display order
 
     @property
     def summary_line(self) -> str:
-        c = self.counts
-        return f"files={c['files']} flows={c['flows']} symbols={c['symbols']} calls={c['calls']} skipped={c['skipped']}"
+        return " ".join(
+            f"{k}={self.counts[k]}" for k in ("files", "flows", "symbols", "calls", "skipped")
+        )
+
+    def sorted_symbols(self) -> list[Symbol]:
+        return sorted(self.symbols.values(), key=lambda s: (s.file, s.line, s.qualname))
 
     def to_dict(self) -> dict[str, Any]:
-        files = sorted(self.files, key=lambda f: f.path)
-        syms = sorted(self.symbols.values(), key=lambda s: (s.file, s.line, s.qualname))
-        flows = sorted(
-            self.flows, key=lambda fl: (ADAPTER_ORDER.get(fl.adapter, 99), fl.file, fl.line, fl.id)
-        )
-        meta = {
-            "name": self.name,
-            "summary": self.summary_line,
-            "counts": dict(self.counts),
-            "max_depth": self.max_depth,
-            "adapters": self.adapters,
-        }
-        file_rows = [
-            {
-                "path": f.path,
-                "module": f.module,
-                "kind": f.kind,
-                "docstring": f.docstring,
-                "symbol_ids": [s.id for s in f.symbols],
-            }
-            for f in files
-        ]
         return {
-            "meta": meta,
-            "files": file_rows,
-            "symbols": {s.id: s.to_dict() for s in syms},
-            "flows": [asdict(fl) for fl in flows],
+            "meta": {
+                "name": self.name,
+                "summary": self.summary_line,
+                "counts": dict(self.counts),
+                "max_depth": self.max_depth,
+                "adapters": self.adapters,
+            },
+            "files": [
+                {
+                    "path": f.path,
+                    "module": f.module,
+                    "kind": f.kind,
+                    "docstring": f.docstring,
+                    "symbol_ids": [s.id for s in f.symbols],
+                }
+                for f in sorted(self.files, key=lambda f: f.path)
+            ],
+            "symbols": {s.id: to_json(s) for s in self.sorted_symbols()},
+            "flows": to_json(self.flows),
         }

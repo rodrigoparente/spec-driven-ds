@@ -12,7 +12,7 @@ Lifecycle: **Brainstorm → Spec ↔ Code → Run**, plus optional add-ons. Skil
 | Summarize observed run outputs (`docs/reports/<NN-name>.md`) | `report` |
 | Research an external concept, paper, or tool (`docs/research/<NN-name>.md`) | `research` |
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
-| Map project entrypoints, functions, calls, parallel work & step flows (`docs/code-graph/<name>.html`) | `code-graph` |
+| Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html`) | `code-graph` |
 
 **ML playbook:** `crisp-ml` (`.claude/skills/crisp-ml/SKILL.md`, `user-invocable: false`) — optional CRISP-ML(Q) companion consulted *inside* `brainstorm`, `spec`, `code`, or `report` for ML work. Load only the 1–2 relevant phase references; never run standalone, replace a workflow skill, add its own handoff, or override an approved spec.
 

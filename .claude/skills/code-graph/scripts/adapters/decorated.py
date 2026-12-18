@@ -1,33 +1,19 @@
-"""Adapter for CLI and HTTP/WebSocket API decorated entrypoints."""
+"""Decorated-entrypoint adapter: CLI commands and HTTP / WebSocket route handlers."""
 
 from __future__ import annotations
 
-import ast
-
 from model import Flow, FlowNode, ParsedFile, Symbol
-from resolve import ProjectContext, build_call_steps
+from resolve import ProjectContext, symbol_steps
 
 _CLI_NAMES = frozenset({"command", "callback"})
 _API_NAMES = frozenset(
     {"get", "post", "put", "delete", "patch", "options", "head", "websocket", "route", "api_route"}
 )
-_EXCLUDED = frozenset({"task", "dag", "task_group"})
 
 
-def _dec_terminal(dec: ast.expr) -> str:
-    core = dec.func if isinstance(dec, ast.Call) else dec
-    return (
-        core.id
-        if isinstance(core, ast.Name)
-        else (core.attr if isinstance(core, ast.Attribute) else "")
-    )
-
-
-def _classify(parsed: ParsedFile, sym: Symbol) -> str:
-    for dec in parsed.symbol_decorators.get(sym.id, []):
-        name = _dec_terminal(dec)
-        if name in _EXCLUDED:
-            continue
+def _kind(sym: Symbol) -> str:
+    """'cli' / 'api' from the first matching decorator name (Airflow `@task` never matches)."""
+    for name in sym.decorators:
         if name in _CLI_NAMES:
             return "cli"
         if name in _API_NAMES:
@@ -36,19 +22,18 @@ def _classify(parsed: ParsedFile, sym: Symbol) -> str:
 
 
 class DecoratedAdapter:
-    """Adapter emitting entrypoint flows for CLI and API decorated functions."""
+    """One single-node flow per CLI / API handler."""
 
-    name, priority = "decorated", 20
+    name = "decorated"
 
     def matches(self, parsed: ParsedFile) -> bool:
-        return any(_classify(parsed, s) for s in parsed.symbols)
+        return any(_kind(s) for s in parsed.symbols)
 
     def extract(self, parsed: ParsedFile, ctx: ProjectContext) -> list[Flow]:
         flows: list[Flow] = []
         for sym in parsed.symbols:
-            if not (kind := _classify(parsed, sym)):
+            if not (kind := _kind(sym)):
                 continue
-            steps = build_call_steps(sym.calls, ctx, ctx.max_depth, frozenset({sym.id}), 1)
             node = FlowNode(
                 f"handler:{sym.id}",
                 sym.qualname,
@@ -58,7 +43,7 @@ class DecoratedAdapter:
                 kind.upper(),
                 target_symbol_id=sym.id,
                 docstring=sym.docstring,
-                steps=steps,
+                steps=symbol_steps(sym, ctx),
             )
             flows.append(
                 Flow(
@@ -70,7 +55,6 @@ class DecoratedAdapter:
                     sym.line,
                     sym.docstring,
                     [node],
-                    [],
                 )
             )
         return flows

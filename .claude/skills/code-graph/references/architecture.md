@@ -1,0 +1,79 @@
+# code-graph architecture
+
+Read this before changing anything under `scripts/` or `assets/viewer.html`.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  cli["cli.py"] --> discover["discover.py"] --> parse["parse.py"] --> resolve["resolve.py"] --> adapters["adapters/"] --> render["render.py"]
+```
+
+| Module | Responsibility |
+|---|---|
+| `cli.py` | Parses arguments, validates `--name` (`^[a-z0-9._-]+$`) and `--max-depth >= 1`, runs the pipeline, and writes outputs (refusing to write through any symlinked destination). |
+| `model.py` | IR dataclasses (`ParsedFile`, `Symbol`, `CallRef`, `Flow`, `FlowNode`, `StepItem`, …) plus `to_json`. Fields marked `metadata=INTERNAL` are resolution-only state and are never serialized. |
+| `discover.py` | Safe file discovery (see below). |
+| `ast_utils.py` | Shared AST helpers: `unparse`, `format_call_args`, `terminal_name`, `decorator_name`, `literal_str`, `kwarg`, `first_paragraph`, and `if_branches` (condition labels for if/elif/else). |
+| `parse.py` | Per-file extraction: module name, imports, functions/methods/nested functions with signatures, and notebook cells. |
+| `parse_calls.py` | `CallCollector`: ordered call sites carrying `assigned_to`, `condition`, and `await`, plus `x = Cls(...)` bindings. |
+| `parse_nb.py` | Code-cell sources and markdown headings from `.ipynb` (outputs are never read), and `# %%` / `# COMMAND ----------` cells. |
+| `resolve.py` | `ProjectContext` lookup tables, `resolve_callee`, the reverse `called_by` index, and `build_call_steps` / `symbol_steps` (bounded call trees). |
+| `adapters/` | Turn parsed files into `Flow`s; `run_adapters` assigns owners, orders flows, and links them. |
+| `render.py` | `render_html` (injects JSON into `assets/viewer.html`) and `render_markdown`. |
+
+`scripts/` is a flat import root: `cli.py` puts it on `sys.path`, and modules import each other by bare name (`pyrightconfig.json` mirrors this).
+
+## Discovery
+
+- Scans `--root` (or the explicit `paths`) for `.py` files and, unless `--no-notebooks` is set, `.ipynb` files.
+- Always pruned: dot-directories, `__pycache__`, `venv`/`.venv`, `node_modules`, `build`, `dist`, `*.egg-info`, symlinked directories (except a symlinked root), `.env*`, and anything under `~/.ssh`. Paths inside dot-directories are blocked even when given explicitly.
+- Unless `--include-tests` is set, `tests/`, `test/`, `test_*.py`, `*_test.py`, and `conftest.py` are skipped, including explicitly named test directories. An explicitly named *file* bypasses `--exclude` and the test filters.
+- Paths that resolve to the same real file (overlapping targets, symlinked files) are deduplicated (keeping the shortest relative path). A `.ipynb` is dropped when its Jupytext pair (`x.py` or `py/x.py` with `# %%` markers) is present.
+- Files that cannot be read or parsed (bad syntax or encoding, invalid JSON) count as `skipped` and are not fatal.
+
+## Resolution (deterministic, never guesses)
+
+`resolve_callee` returns a symbol id only when a single target is justified:
+
+1. Bare names: enclosing nested-function scopes → file-local functions → imports (including relative imports and one hop of `__init__.py` re-exports) → a project-wide leaf name that is unique.
+2. `self.m()` / `cls.m()` resolve to methods of the enclosing class.
+3. Receivers with a statically known class: `Cls(...).m()`, `x = Cls(...); x.m()`, and fluent chains through methods that `return self` or are annotated `-> Self` / `-> Cls`.
+4. Dotted import aliases (`import pkg.mod as m; m.f()`).
+
+Anything else, including names that are ambiguous across files, stays external (`is_internal: false`). `called_by` collects every resolved caller: functions, module code, notebook cells, and Airflow tasks.
+
+Call collection boundaries: bodies of nested `def`s are not collected, but their decorators and default values are, because they run in the enclosing scope. Lambda bodies are collected only when the lambda is passed inline as a call argument. `df.pipe(fn)` also records a call to `fn`. `if`/`elif`/`else` produce `condition` labels such as `check()` and `not (check())`.
+
+`build_call_steps` expands internal calls recursively up to `--max-depth` and marks a re-entered symbol as `is_cycle` instead of expanding it.
+
+## Adapters
+
+Each file is owned by the first adapter that matches it, in this order (which is also the display order):
+
+| Adapter | Matches | Flow |
+|---|---|---|
+| `airflow` | A `DAG(...)` call, an `@dag` function, or `>>` / `chain` wiring together with Airflow imports, `*Operator`s, or `@task` | One `dag` flow per DAG. Tasks come from operators, custom operators, and TaskFlow calls. Edges come from `>>`, `<<`, `chain`, and TaskFlow data passing, sorted topologically with `cycle` edges flagged. Each task links to an `@task` function, a `python_callable` (including `partial` and inline lambdas), or a script (`python path.py`, `python -m mod`, `module=` and similar kwargs). |
+| `notebook` | `.ipynb` or `# %%` files | One flow per notebook, with one node per code cell that calls or defines something. Nodes are titled by the preceding markdown heading. |
+| `decorated` | Functions decorated with `command`/`callback` (CLI) or `get`/`post`/…/`route`/`api_route` (API) | One single-node flow per handler. |
+| `script` | Plain `.py` files | A `__main__` guard (preferring the local function it delegates to), or top-level code when it calls project code, the file was named explicitly, or a DAG task runs it. Pure library modules produce no flow. |
+
+The Airflow adapter must run first because it records `ctx.referenced_script_files`, which the script adapter uses. After extraction, nodes with a `target_file` get a `sub_flow_id`, and every `called_by` entry gets the `flow_id` of its caller.
+
+To add an adapter, implement `name`, `matches(parsed)`, and `extract(parsed, ctx) -> list[Flow]`, then insert it into `DEFAULT_ADAPTERS` at the right priority.
+
+## Output contract
+
+- **HTML**: a single offline file. `render.py` replaces `__CODE_GRAPH_JSON__` (which must appear exactly once in `assets/viewer.html`) with sorted, ASCII-only JSON inside `<script id="code-graph-data" type="application/json">`. `</` becomes `<\/` and `<!--` becomes `\u003c!--`. Both are valid JSON escapes, so `JSON.parse` reads the text unchanged.
+- **Viewer**: no network access, no external URLs other than the SVG namespace, and the DOM is built only through `createElement` / `textContent` / `replaceChildren` (no `innerHTML`, `document.write`, or web storage).
+- **Markdown**: the second line equals `meta.summary`, and every flow title, node label, and symbol qualname appears in it. Control characters are escaped so each entry stays on one line.
+- **Determinism**: identical input produces byte-identical output regardless of `PYTHONHASHSEED`.
+
+## Verification
+
+```bash
+uv run --no-sync pytest .claude/skills/code-graph/tests -q
+uv run --no-sync ruff check .claude/skills/code-graph/scripts
+```
+
+The test suite also enforces size limits: at most 350 lines per script, at most 2250 lines across all scripts, and at most 850 lines in `viewer.html`.

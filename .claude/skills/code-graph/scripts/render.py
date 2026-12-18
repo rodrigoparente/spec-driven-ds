@@ -1,111 +1,109 @@
-#!/usr/bin/env python3
-"""Render standalone interactive HTML and Mermaid code-graph artifacts.
-
-    python3 render.py [paths...] [--root PATH] [--name NAME] [--out-dir PATH]
-                      [--html PATH] [--mmd PATH] [--include-tests]
-
-Read-only with respect to project source files. The same codebase always yields
-byte-identical HTML and Mermaid outputs.
-"""
+"""Serialize a ProjectGraph to the offline HTML viewer and a Markdown summary."""
 
 from __future__ import annotations
 
-import argparse
 import json
-import pathlib
-import re
-import sys
+from pathlib import Path
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from model import Flow, FlowNode, ProjectGraph, StepItem, Symbol
 
-import model  # noqa: E402  (path setup must precede the import)
-
-PLACEHOLDER = "%%GRAPH_DATA%%"
-DEFAULT_TEMPLATE = pathlib.Path(__file__).resolve().parent / "graph-template.html"
+PLACEHOLDER = "__CODE_GRAPH_JSON__"
+VIEWER_TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "viewer.html"
+_CTRL = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
-def encode_payload(payload: dict) -> str:
-    """Serialize JSON safely for embedding inside a `<script type="application/json">` tag."""
-    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return (
-        raw.replace("&", "\\u0026")
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
+# -- HTML ---------------------------------------------------------------------------
+
+
+def safe_json_for_html(payload: dict) -> str:
+    """Deterministic ASCII JSON that cannot break out of a `<script>` element.
+
+    Both escapes stay valid JSON, so the viewer can `JSON.parse` the text unchanged
+    (`ensure_ascii` already escapes U+2028/U+2029).
+    """
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return raw.replace("</", "<\\/").replace("<!--", "\\u003c!--")
+
+
+def render_html(graph: ProjectGraph, template_path: Path = VIEWER_TEMPLATE) -> str:
+    template = template_path.read_text(encoding="utf-8")
+    if template.count(PLACEHOLDER) != 1:
+        raise RuntimeError(f"Template must contain {PLACEHOLDER} exactly once: {template_path}")
+    return template.replace(PLACEHOLDER, safe_json_for_html(graph.to_dict()))
+
+
+# -- Markdown -----------------------------------------------------------------------
+
+
+def _esc(text: str) -> str:
+    """Escape control characters so every Markdown entry stays on one line."""
+    return "".join(
+        _CTRL.get(c) or (f"\\x{ord(c):02x}" if ord(c) < 0x20 or ord(c) == 0x7F else c) for c in text
     )
 
 
-def render_html(template: str, payload: dict) -> str:
-    count = template.count(PLACEHOLDER)
-    if count != 1:
-        raise SystemExit(f"template must contain {PLACEHOLDER} exactly once (found {count})")
-    return template.replace(PLACEHOLDER, encode_payload(payload), 1)
+def _signature(sym: Symbol) -> str:
+    star = {"vararg": "*", "kwarg": "**"}
+    parts = [
+        star.get(p.kind, "")
+        + p.name
+        + (f": {p.annotation}" if p.annotation else "")
+        + (f" = {p.default}" if p.default else "")
+        for p in sym.params
+    ]
+    return f"({', '.join(parts)})" + (f" -> {sym.returns}" if sym.returns else "")
 
 
-def _sanitize_name(raw: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-")
-    return cleaned or "project"
+def _step_lines(steps: list[StepItem], depth: int, out: list[str]) -> None:
+    for s in steps:
+        assigned = f" -> {_esc(s.assigned_to)}" if s.assigned_to else ""
+        cond = f" [if {_esc(s.condition)}]" if s.condition else ""
+        tags = (" [cycle]" if s.is_cycle else "") + ("" if s.is_internal else " [ext]")
+        out.append(
+            f"{'  ' * depth}- {_esc(s.label)}(){assigned}{cond}{tags} ({_esc(s.file)}:{s.line})"
+        )
+        _step_lines(s.children, depth + 1, out)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Render code-graph HTML and Mermaid artifacts.")
-    parser.add_argument(
-        "paths",
-        nargs="*",
-        help="Files or directories to scan (default: standard project dirs such as src/, dags/, app/, notebooks/py/, or root fallback)",
-    )
-    parser.add_argument("--root", default=".", help="Project root directory (default: .)")
-    parser.add_argument(
-        "--name", help="Output base filename (default: sanitized root directory name)"
-    )
-    parser.add_argument("--out-dir", help="Output directory (default: <root>/docs/code-graph)")
-    parser.add_argument("--html", help="Explicit output HTML path")
-    parser.add_argument("--mmd", help="Explicit output Mermaid path")
-    parser.add_argument("--include-tests", action="store_true", help="Include test files in scan")
-    parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="HTML template path")
-    return parser
+def _node_meta(node: FlowNode) -> str:
+    parts = [_esc(node.operator)] if node.operator else []
+    if node.condition:
+        parts.append(f"if {_esc(node.condition)}")
+    if node.target_file:
+        parts.append(f"file={_esc(node.target_file)}")
+    if node.sub_flow_id:
+        parts.append(f"sub_flow={_esc(node.sub_flow_id)}")
+    return f" [{' | '.join(parts)}]" if parts else ""
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    root = pathlib.Path(args.root).resolve()
-    if not root.is_dir():
-        raise SystemExit(f"project root not found: {root}")
-
-    graph = model.build(args.paths, root=str(root), include_tests=args.include_tests)
-    if not graph.files:
-        raise SystemExit(f"no Python files found under {root}")
-
-    base_name = _sanitize_name(args.name or root.name)
-    out_dir = pathlib.Path(args.out_dir) if args.out_dir else root / "docs" / "code-graph"
-    html_path = pathlib.Path(args.html) if args.html else out_dir / f"{base_name}.html"
-    mmd_path = pathlib.Path(args.mmd) if args.mmd else out_dir / f"{base_name}.mmd"
-
-    template_path = pathlib.Path(args.template)
-    if not template_path.is_file():
-        raise SystemExit(f"template not found: {template_path}")
-
-    payload = model.to_payload(graph, title=base_name)
-    html_text = render_html(template_path.read_text(encoding="utf-8"), payload)
-    mmd_text = model.to_mermaid(graph)
-
-    html_path.parent.mkdir(parents=True, exist_ok=True)
-    mmd_path.parent.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html_text, encoding="utf-8")
-    mmd_path.write_text(mmd_text, encoding="utf-8")
-
-    m = payload["meta"]
-    print(
-        f"files={m['files']} entrypoints={m['entrypoints']} notebooks={m['notebooks']} "
-        f"functions={m['functions']} calls={m['calls']} parallel={m['parallelCalls']} "
-        f"artifacts={m['artifacts']} stepFlows={len(graph.step_flows)} "
-        f"unused={m['unused']} unresolved={m['unresolved']}"
-    )
-    print(f"wrote {html_path}")
-    print(f"wrote {mmd_path}")
-    return 0
+def _flow_lines(flow: Flow, out: list[str]) -> None:
+    out.append(f"### {_esc(flow.file)}:{flow.line} — {_esc(flow.title)} ({flow.kind})")
+    if flow.kind == "dag" and flow.edges:
+        label = {n.id: _esc(n.label) for n in flow.nodes}
+        wiring = [
+            f"{label.get(e.source, e.source)} -> {label.get(e.target, e.target)}"
+            + (" (cycle)" if e.kind == "cycle" else "")
+            for e in flow.edges
+        ]
+        out.append(f"wiring: {', '.join(wiring)}")
+    for idx, node in enumerate(flow.nodes, start=1):
+        out.append(f"{idx}. {_esc(node.label)}{_node_meta(node)} ({_esc(node.file)}:{node.line})")
+        _step_lines(node.steps, 1, out)
+    out.append("")
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def render_markdown(graph: ProjectGraph) -> str:
+    """Prose-free summary whose second line equals the payload's `meta.summary`."""
+    out = [f"# {_esc(graph.name)} — code graph", graph.summary_line, "", "## Flows"]
+    for flow in graph.flows:
+        _flow_lines(flow, out)
+    out.append("## Symbols")
+    for sym in graph.sorted_symbols():
+        out.append(f"- {_esc(sym.qualname)}{_esc(_signature(sym))} [{_esc(sym.file)}:{sym.line}]")
+        if sym.calls:
+            calls = (("await " if c.is_await else "") + c.callee for c in sym.calls)
+            out.append("  calls: " + ", ".join(_esc(c) for c in calls))
+        if sym.called_by:
+            callers = (f"{_esc(cb.label)} ({_esc(cb.file)}:{cb.line})" for cb in sym.called_by)
+            out.append("  called_by: " + ", ".join(callers))
+    return "\n".join(out).rstrip() + "\n"
