@@ -1,599 +1,755 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Single offline file: inline script/style only; no network, frames, forms or objects. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
 <title>Code Graph</title>
 <style>
-:root {
-  --bg: #f8fafc;
-  --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --accent: #2563eb;
-  --accent-soft: #eff6ff;
-  --dag: #0284c7;
-  --nb: #7c3aed;
-  --api: #059669;
-  --script: #d97706;
-  --warn: #dc2626;
-  --edge: #94a3b8;
-  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+:root{--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0d1117;--bg-canvas:#090d13;--surface:#161b22;--surface-subtle:#12171f;--surface-hover:#1f2630;--border:#30363d;--border-subtle:#21262d;--text:#e6edf3;--text-secondary:#9198a1;--text-muted:#8b949e;--accent:#58a6ff;--accent-bg:rgba(56,139,253,.14);--accent-border:rgba(88,166,255,.42);--api:#bc8cff;--api-bg:rgba(188,140,255,.14);--api-border:rgba(188,140,255,.38);--warn:#e3b341;--warn-bg:rgba(227,179,65,.13);--warn-border:rgba(227,179,65,.38);--ok:#3fb950;--ok-bg:rgba(63,185,80,.13);--ok-border:rgba(63,185,80,.36);--edge:#6e7681;--shadow:0 2px 10px rgba(0,0,0,.4);--t0:#58a6ff;--t1:#3fb950;--t2:#bc8cff;--t3:#39c5cf;--t4:#d29922;--t5:#f778ba}
+:root[data-theme="light"]{color-scheme:light;--bg:#fff;--bg-canvas:#f8fafc;--surface:#fff;--surface-subtle:#f6f8fa;--surface-hover:#eef2f6;--border:#d0d7de;--border-subtle:#e8edf2;--text:#1f2328;--text-secondary:#57606a;--text-muted:#656d76;--accent:#0969da;--accent-bg:#ddf4ff;--accent-border:#80ccff;--api:#6f42c1;--api-bg:#f5f0ff;--api-border:#d2b8ff;--warn:#9a6700;--warn-bg:#fff8c5;--warn-border:#e3b341;--ok:#1a7f37;--ok-bg:#dafbe1;--ok-border:#82e596;--edge:#8c959f;--shadow:0 2px 8px rgba(31,35,40,.08);--t0:#0969da;--t1:#1a7f37;--t2:#6f42c1;--t3:#0e7490;--t4:#bf8700;--t5:#bf3989}
+.mod-t0{--tag-dot:var(--t0)}.mod-t1{--tag-dot:var(--t1)}.mod-t2{--tag-dot:var(--t2)}.mod-t3{--tag-dot:var(--t3)}.mod-t4{--tag-dot:var(--t4)}.mod-t5{--tag-dot:var(--t5)}
+.k-dag{--k:var(--ok);--kb:var(--ok-bg);--kd:var(--ok-border)}.k-notebook{--k:var(--accent);--kb:var(--accent-bg);--kd:var(--accent-border)}
+.k-api,.k-cli{--k:var(--api);--kb:var(--api-bg);--kd:var(--api-border)}.k-script{--k:var(--warn);--kb:var(--warn-bg);--kd:var(--warn-border)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);overflow:hidden;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+code,pre{font-family:var(--mono);font-size:.9em}
+button:focus-visible,summary:focus-visible,.m-box:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.hidden{display:none!important}
+.shell{display:flex;height:100vh;width:100%}
+#sidebar{flex:0 0 var(--sbw,300px);min-width:220px;max-width:46vw;background:var(--surface-subtle);border-right:1px solid var(--border);display:flex;flex-direction:column;height:100vh;overflow-y:auto;overscroll-behavior:contain}
+.resizer{flex:0 0 5px;margin-left:-3px;cursor:col-resize;touch-action:none;z-index:2;transition:background .12s}
+.resizer:hover,.resizer.drag{background:var(--accent-border)}
+#content{flex:1 1 auto;min-width:0;height:100vh;overflow-y:auto;overscroll-behavior:contain;background:var(--bg)}
+#content.overview-mode{overflow:hidden;display:flex;flex-direction:column}
+#content.overview-mode>#main{flex:1 1 auto;display:flex;min-height:0}
+.content-inner{max-width:1180px;padding:28px 36px 80px}
+.mob-bar{display:none;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--surface-subtle);border-bottom:1px solid var(--border)}
+.sb-top{padding:16px 14px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
+.sb-brand{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.sb-title{margin:0;font-size:15px;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere;min-width:0}
+.sb-sub{font-size:12px;color:var(--text-secondary);margin-top:2px;font-variant-numeric:tabular-nums}
+#search{width:100%;border:1px solid var(--border);background:var(--bg);border-radius:6px;padding:6px 10px;font-size:12.5px}
+#search::placeholder{color:var(--text-muted)}
+#search:focus{outline:2px solid var(--accent);border-color:transparent}
+.sb-nav{padding:14px 8px 28px;display:flex;flex-direction:column;gap:18px}
+.nav-sec-lbl{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);padding:0 10px 6px}
+.nav-list{display:flex;flex-direction:column;gap:2px}
+.nav-item{width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:6px;padding:7px 9px;font-size:13px;cursor:pointer;text-align:left;color:var(--text-secondary);display:flex;align-items:flex-start;justify-content:space-between;gap:8px;transition:background .12s,color .12s}
+.nav-item:hover{background:var(--surface-hover);color:var(--text)}
+.nav-item[aria-current="page"]{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent);font-weight:600}
+.nav-left{display:flex;align-items:flex-start;gap:7px;flex:1 1 auto;min-width:0}
+.nav-txt{min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.nav-cnt{font-size:11.5px;color:var(--text-muted);font-variant-numeric:tabular-nums;margin-top:2px}
+.mod-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;margin-top:6px;background:var(--tag-dot,var(--k,var(--text-muted)))}
+.btn{border:1px solid var(--border);background:var(--surface);border-radius:6px;padding:5px 12px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover{background:var(--surface-hover);border-color:var(--accent)}
+.btn.sm{padding:4px 10px;font-size:12px}
+.btn.on{background:var(--accent-bg);border-color:var(--accent-border);color:var(--accent)}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;border-radius:5px;padding:2px 7px;white-space:nowrap;border:1px solid var(--border)}
+.badge.kind{background:var(--kb);color:var(--k);border-color:var(--kd);text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
+.badge.neutral{background:var(--surface-subtle);color:var(--text-secondary);font-family:var(--mono)}
+.badge.assign{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-border);font-family:var(--mono)}
+.badge.cond{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-border);font-family:var(--mono)}
+.badge.par{background:var(--api-bg);color:var(--api);border-color:var(--api-border)}
+.badge.cycle{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-border);text-transform:uppercase}
+.meta-strip{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.meta-item{display:inline-flex;gap:5px;padding:2px 8px;border-radius:5px;background:var(--surface-subtle);border:1px solid var(--border-subtle);font:11.5px var(--mono);color:var(--text-secondary)}
+.meta-item b{font-size:10.5px;text-transform:uppercase;color:var(--text-muted)}
+.line-num{font:11.5px var(--mono);color:var(--text-muted)}
+.ov-wrap{position:relative;flex:1 1 auto;width:100%;overflow:hidden;background-color:var(--bg-canvas);background-image:radial-gradient(color-mix(in srgb,var(--border) 70%,transparent) 1px,transparent 1px);background-size:20px 20px;user-select:none}
+svg#module-map{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+svg#module-map.grabbing{cursor:grabbing}
+.ov-panel{position:absolute;z-index:5;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
+.ov-hud{top:16px;left:20px;padding:10px 14px;pointer-events:none;max-width:min(540px,calc(100% - 40px))}
+.ov-hud h2{margin:0;font-size:15px;font-weight:700}
+.ov-hud p{margin:3px 0 0;font-size:12px;color:var(--text-secondary)}
+.ov-card{top:16px;right:20px;width:min(360px,calc(100% - 40px));max-height:calc(100% - 100px);overflow-y:auto;padding:12px 14px;border-color:var(--accent-border);display:flex;flex-direction:column;gap:9px}
+.ov-card h3{margin:0;font-size:13px;font-weight:700;word-break:break-word}
+.ov-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
+.ov-row{display:flex;flex-direction:column;gap:4px}
+.ov-link{border:0;background:transparent;padding:2px 0;cursor:pointer;text-align:left;font-size:12px;color:var(--text-secondary)}
+.ov-link:hover{color:var(--accent);text-decoration:underline}
+.ov-chips{display:flex;flex-wrap:wrap;gap:5px}
+.ov-chip{font:11px var(--mono);padding:2px 7px;border-radius:5px;background:var(--surface-subtle);border:1px solid var(--border)}
+.ov-acts{display:flex;gap:8px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border-subtle)}
+.ov-legend{left:20px;bottom:18px;padding:8px 12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--text-secondary);pointer-events:none;border-radius:8px;max-width:calc(100% - 90px)}
+.leg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.leg-card{width:16px;height:12px;border-radius:3px;border:1px solid var(--border);background:var(--surface);position:relative;overflow:hidden}
+.leg-card.ep::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--accent)}
+.leg-line{width:18px;border-top:2px solid var(--edge)}
+.leg-line.dash{border-top:2px dashed var(--warn)}
+.ov-zoom{right:18px;bottom:18px;display:flex;flex-direction:column;gap:6px;background:none;border:0;box-shadow:none;backdrop-filter:none}
+.ov-zoom .btn{width:34px;height:34px;padding:0;font-size:15px;box-shadow:var(--shadow)}
+.arr-def{fill:var(--edge)}.arr-hi{fill:var(--accent)}.arr-cyc{fill:var(--warn)}
+.m-tier{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;fill:var(--text-muted)}
+.m-edge{fill:none;stroke:var(--edge);stroke-width:1.6;opacity:.8;transition:opacity .14s,stroke .14s}
+.m-edge.cyc{stroke:var(--warn);stroke-dasharray:5 4}
+.m-edge.hi{stroke:var(--accent);stroke-width:2.5;opacity:1}
+.m-edge.dim,.m-pill.dim,.m-box.dim{opacity:.16}
+.m-hit{fill:none;stroke:transparent;stroke-width:16;cursor:pointer}
+.m-pill{cursor:pointer;transition:opacity .14s}
+.m-pill rect{fill:var(--bg-canvas);stroke:var(--border)}
+.m-pill text{font-size:10px;font-weight:600;fill:var(--text-secondary)}
+.m-pill.hi rect{stroke:var(--accent);fill:var(--surface)}.m-pill.hi text{fill:var(--accent)}
+.m-box{cursor:pointer;transition:opacity .14s}
+.m-box:focus{outline:none}
+.m-box rect.box{fill:var(--surface);stroke:var(--border);stroke-width:1.5}
+.m-box:hover rect.box,.m-box.sel rect.box{stroke:var(--accent);stroke-width:2.4;fill:var(--surface-hover)}
+.m-bar{fill:var(--k,var(--accent))}
+.m-dot{fill:var(--tag-dot,var(--text-muted))}
+.m-kind{font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:var(--k,var(--text-muted))}
+.m-title{font-size:13.5px;font-weight:700;fill:var(--text)}
+.m-sub{font-size:11.5px;fill:var(--text-secondary)}
+.m-foot{font-size:10.5px;fill:var(--text-muted)}
+.m-cue{font-size:11px;font-weight:600;fill:var(--accent);opacity:0}
+.m-box:hover .m-cue,.m-box:focus-visible .m-cue,.m-box.sel .m-cue{opacity:1}
+.page-head{padding:0 0 18px;margin-bottom:22px;border-bottom:1px solid var(--border)}
+.head-eyebrow{font-size:12px;font-weight:600;color:var(--text-muted);margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.page-title{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.25;overflow-wrap:anywhere}
+.page-doc{margin:8px 0 0;color:var(--text-secondary);max-width:70ch;white-space:pre-wrap}
+.head-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sec-heading{margin:32px 0 8px;font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--text-muted)}
+.sec-heading:first-child{margin-top:0}
+.empty{color:var(--text-muted);font-style:italic;font-size:13px;margin:8px 0}
+.card-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.step-row{display:flex;gap:14px;padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;scroll-margin-top:16px}
+.stage-divider{margin:32px 0 10px;padding:10px 16px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;scroll-margin-top:16px}
+.stage-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stage-title{margin:0;font:700 15px var(--mono);overflow-wrap:anywhere}
+.stage-desc{margin:0;font-size:12.5px;color:var(--text-secondary)}
+.rel-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.rel-lbl{min-width:84px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted)}
+.step-row:hover{background:var(--surface-subtle)}
+.step-num{flex:0 0 26px;height:26px;border-radius:50%;background:var(--surface);border:1px solid var(--border);display:grid;place-items:center;font:600 11.5px var(--mono);color:var(--text-secondary)}
+.step-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.step-title{font-weight:700;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip-group{display:inline-flex;border:1px solid var(--border);border-radius:6px;background:var(--surface);overflow:hidden;max-width:100%}
+.chip-group:hover{border-color:var(--accent)}
+.chip-group.ext{opacity:.72}
+.chip-group.ext:hover{border-color:var(--border)}
+.jump-chip{border:0;background:transparent;padding:4px 10px;font:12px var(--mono);cursor:pointer;text-align:left;display:inline-flex;align-items:baseline;gap:6px}
+span.jump-chip{cursor:default}
+.chip-group:not(.ext) .jump-chip:hover{background:var(--accent-bg);color:var(--accent)}
+.chip-fn{font-weight:600}
+.chip-loc{color:var(--text-muted);font-size:11.5px}
+.fn-call-list{display:flex;flex-direction:column;border:1px solid var(--border-subtle);border-radius:7px;background:var(--surface);overflow:hidden}
+.fn-call-list .fn-call-list{margin:8px 0 2px;border-radius:0 7px 7px 0;border-left:2px dashed var(--accent-border)}
+.fn-call-row{padding:9px 12px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:4px}
+.fn-call-row:last-child{border-bottom:0}
+.fn-call-row:hover{background:var(--surface-hover)}
+details.sub-acc>summary{cursor:pointer;font-size:12px;color:var(--text-muted);user-select:none;margin-top:4px}
+details.sub-acc>summary:hover{color:var(--text)}
+.raw-args{margin-top:6px;font:11.5px var(--mono);background:var(--surface-subtle);border:1px solid var(--border-subtle);padding:8px 10px;border-radius:6px;white-space:pre-wrap;word-break:break-word;color:var(--text-secondary)}
+.fn-list{display:flex;flex-direction:column}
+.fn-acc{border-bottom:1px solid var(--border-subtle);scroll-margin-top:16px}
+.flash{animation:flash 1.4s ease}
+@keyframes flash{0%{background:var(--accent-bg)}100%{background:transparent}}
+.fn-sum{list-style:none;cursor:pointer;padding:13px 8px;border-radius:6px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fn-sum::-webkit-details-marker{display:none}
+.fn-sum:hover{background:var(--surface-subtle)}
+.fn-sum-left{min-width:240px;flex:1 1 360px}
+.fn-sig-row{display:flex;align-items:baseline;gap:8px}
+.fn-caret{color:var(--text-muted);font-weight:700;display:inline-block;transition:transform .14s}
+.fn-acc[open] .fn-caret{transform:rotate(90deg);color:var(--accent)}
+.fn-sig{font:13.5px var(--mono);overflow-wrap:anywhere}
+.fn-sig-name{font-weight:700}
+.fn-sig-rest{color:var(--text-secondary)}
+.fn-short-doc{margin:4px 0 0 18px;font-size:13px;color:var(--text-secondary);max-width:70ch}
+.fn-sum-right{display:flex;align-items:center;gap:8px}
+.fn-body{margin:4px 0 16px;padding:16px 20px;background:var(--surface-subtle);border:1px solid var(--border-subtle);border-radius:8px;display:flex;flex-direction:column;gap:14px}
+.fn-doc{white-space:pre-wrap;color:var(--text-secondary)}
+.param-tbl{width:100%;max-width:860px;border-collapse:collapse;font-size:12.5px}
+.param-tbl th,.param-tbl td{border-bottom:1px solid var(--border-subtle);padding:7px 10px;text-align:left}
+.param-tbl th{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted)}
+.param-tbl td{font-family:var(--mono)}
+.flat-row{width:100%;border:0;border-bottom:1px solid var(--border-subtle);background:transparent;padding:12px 10px;border-radius:6px;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:3px}
+.flat-row:hover{background:var(--surface-hover)}
+.flat-top{display:flex;align-items:center;gap:8px;font-weight:600}
+@media (max-width:960px){
+body{overflow:auto}
+.shell{flex-direction:column;height:auto}
+.mob-bar{display:flex}
+#sidebar{display:none;flex:none;width:100%;max-width:100%;height:auto;border-right:0}
+#sidebar.open{display:flex}
+.resizer{display:none}
+#content{height:auto}
+#content.overview-mode{height:76vh}
+.content-inner{padding:20px 16px 52px}
+.ov-legend{display:none}
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0b1120;
-    --surface: #111827;
-    --surface-2: #1e293b;
-    --border: #263244;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --accent: #60a5fa;
-    --accent-soft: #172554;
-    --edge: #475569;
-    --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  }
-}
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.45; }
-.app { display: grid; grid-template-columns: 280px 1fr; height: 100vh; overflow: hidden; }
-.app.sidebar-collapsed { grid-template-columns: 0 1fr; }
-.app.inspector-open { grid-template-columns: 280px 1fr 360px; }
-.app.sidebar-collapsed.inspector-open { grid-template-columns: 0 1fr 360px; }
-.sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
-.app.sidebar-collapsed .sidebar { border-right: none; }
-.side-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); }
-.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.summary-pill { margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--surface-2); padding: 4px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-wrap { padding: 10px 12px; border-bottom: 1px solid var(--border); }
-.search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
-.search:focus { border-color: var(--accent); }
-.nav-scroll { flex: 1; overflow-y: auto; padding: 10px 8px 20px; }
-details.nav-group { margin-bottom: 8px; }
-details.nav-group > summary { cursor: pointer; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 6px 8px; border-radius: 6px; list-style: none; display: flex; justify-content: space-between; align-items: center; }
-details.nav-group > summary:hover { background: var(--surface-2); }
-.nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: none; background: transparent; color: var(--text); padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; }
-.nav-item:hover { background: var(--surface-2); }
-.nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.nav-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; }
-details.mod-item { margin: 2px 0 4px 4px; }
-details.mod-item > summary { cursor: pointer; padding: 4px 8px; font-family: var(--mono); font-size: 12px; color: var(--muted); border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-details.mod-item > summary:hover { background: var(--surface-2); color: var(--text); }
-.sym-link { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--text); font-family: var(--mono); font-size: 12px; padding: 4px 10px 4px 20px; border-radius: 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sym-link:hover { background: var(--surface-2); color: var(--accent); }
-.main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
-.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
-.toolbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.toolbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.btn:hover { background: var(--surface-2); }
-.btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.flow-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); flex-shrink: 0; }
-.badge.dag { color: var(--dag); border-color: var(--dag); }
-.badge.notebook { color: var(--nb); border-color: var(--nb); }
-.badge.api, .badge.cli { color: var(--api); border-color: var(--api); }
-.badge.script { color: var(--script); border-color: var(--script); }
-.badge.cond { color: var(--script); }
-.badge.cycle { color: var(--warn); border-color: var(--warn); }
-.canvas { flex: 1; overflow: auto; padding: 22px 24px 48px; }
-.flow-head { margin-bottom: 18px; }
-.flow-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 2px; }
-.flow-doc { margin-top: 6px; color: var(--muted); font-size: 13px; max-width: 78ch; }
-.dag-stage { position: relative; display: flex; align-items: flex-start; gap: 44px; padding: 12px 4px 24px; min-width: max-content; }
-.dag-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.dag-col { display: flex; flex-direction: column; gap: 16px; position: relative; z-index: 1; width: 280px; }
-.dag-layer-lbl { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 2px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow); }
-.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.card-title { font-weight: 600; font-size: 13.5px; word-break: break-word; }
-.card-meta { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.chip-btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 6px; cursor: pointer; }
-.chip-btn:hover { border-color: var(--accent); color: var(--accent); }
-.chip-btn.link { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-.rail { max-width: 820px; display: flex; flex-direction: column; gap: 12px; position: relative; }
-.step-row { display: flex; gap: 12px; align-items: flex-start; }
-.step-num { width: 26px; height: 26px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; color: var(--muted); flex-shrink: 0; margin-top: 10px; }
-.step-card { flex: 1; min-width: 0; }
-.step-list { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
-.call-item { font-size: 12.5px; padding: 4px 6px; border-radius: 6px; }
-.call-item:hover { background: var(--surface-2); }
-.call-item.external { color: var(--muted); opacity: 0.82; }
-.call-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.call-fn { font-family: var(--mono); font-weight: 500; cursor: pointer; background: none; border: none; padding: 0; color: inherit; font-size: 12.5px; text-align: left; }
-.call-fn.internal { color: var(--accent); }
-.call-fn:hover { text-decoration: underline; }
-.assign-chip { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.loc { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-details.sub-acc { margin-top: 6px; }
-details.sub-acc > summary { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; }
-details.sub-acc > summary:hover { color: var(--text); }
-.raw-args { margin-top: 6px; font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
-.inspector { background: var(--surface); border-left: 1px solid var(--border); display: none; flex-direction: column; overflow: hidden; }
-.app.inspector-open .inspector { display: flex; }
-.insp-head { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.insp-title { font-family: var(--mono); font-size: 13.5px; font-weight: 600; word-break: break-word; }
-.insp-body { flex: 1; overflow-y: auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 16px; }
-.insp-sec h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-table.params { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
-table.params th, table.params td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
-table.params th { color: var(--muted); font-weight: 500; }
-.ref-list { display: flex; flex-direction: column; gap: 5px; }
-.ref-btn { text-align: left; border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 8px; padding: 6px 9px; cursor: pointer; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-.ref-btn:hover { border-color: var(--accent); }
-.empty { color: var(--muted); padding: 40px 12px; text-align: center; }
-@media (max-width: 960px) {
-  .app.inspector-open { grid-template-columns: 0 1fr 100vw; }
-}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<div class="app" id="app">
-  <aside class="sidebar" id="sidebar">
-    <div class="side-head">
-      <div class="brand"><span id="proj-name">Code Graph</span></div>
-      <div class="summary-pill" id="proj-summary"></div>
-    </div>
-    <div class="search-wrap">
-      <input id="search-input" class="search" type="search" placeholder="Filter flows or symbols...">
-    </div>
-    <div class="nav-scroll" id="nav-scroll"></div>
-  </aside>
-  <main class="main">
-    <header class="toolbar">
-      <div class="toolbar-left">
-        <button class="btn" id="toggle-sidebar" title="Toggle menu">Menu</button>
-        <span class="flow-title" id="active-title">Select a flow</span>
-        <span class="badge" id="active-kind"></span>
+<div class="mob-bar"><strong id="mob-title">Code Graph</strong><button class="btn sm" id="btn-menu" type="button">Menu</button></div>
+<div class="shell">
+  <nav id="sidebar" aria-label="Project navigation">
+    <div class="sb-top">
+      <div class="sb-brand">
+        <div style="min-width:0"><h1 class="sb-title" id="sb-title">Code Graph</h1><div class="sb-sub" id="sb-sub"></div></div>
+        <button class="btn sm" id="btn-theme" type="button"></button>
       </div>
-      <div class="toolbar-right">
-        <button class="btn" id="toggle-external">Show external</button>
-        <button class="btn" id="toggle-expand">Expand all</button>
-      </div>
-    </header>
-    <div class="canvas" id="canvas"></div>
-  </main>
-  <aside class="inspector" id="inspector">
-    <div class="insp-head">
-      <div>
-        <div class="insp-title" id="insp-title"></div>
-        <div class="loc" id="insp-loc"></div>
-      </div>
-      <button class="btn" id="close-inspector">Close</button>
+      <input id="search" type="search" placeholder="Search flows, modules, functions (/)" aria-label="Search">
     </div>
-    <div class="insp-body" id="insp-body"></div>
-  </aside>
+    <div class="sb-nav" id="sb-nav"></div>
+  </nav>
+  <div class="resizer" id="resizer" title="Drag to resize menu"></div>
+  <main id="content"><div id="main"></div></main>
 </div>
 <script id="code-graph-data" type="application/json">__CODE_GRAPH_JSON__</script>
 <script>
 (function () {
-  "use strict";
-  const rawEl = document.getElementById("code-graph-data");
-  const DATA = JSON.parse(rawEl ? rawEl.textContent : "{}");
-  const FLOWS = DATA.flows || [];
-  const SYMBOLS = DATA.symbols || {};
-  const FILES = DATA.files || [];
-  const FLOW_BY_ID = Object.fromEntries(FLOWS.map((f) => [f.id, f]));
+"use strict";
+const raw = document.getElementById("code-graph-data");
+let D = {};
+try { D = JSON.parse(raw ? raw.textContent : "{}"); } catch (_) { D = {}; }
+const META = D.meta || {}, FLOWS = D.flows || [], SYMS = D.symbols || {}, FILES = D.files || [];
+const NS = "http://www.w3.org/2000/svg";
+const FLOW = Object.fromEntries(FLOWS.map((f) => [f.id, f]));
+const FILE = Object.fromEntries(FILES.map((f) => [f.path, f]));
+const ENTRY = {};
+FLOWS.forEach((f) => { (ENTRY[f.file] = ENTRY[f.file] || []).push(f); });
+Object.values(ENTRY).forEach((a) => a.sort((x, y) => x.line - y.line));
+const TINT = Object.fromEntries(FILES.map((f, i) => [f.path, "mod-t" + (i % 6)]));
+const KIND = { dag: "DAG", notebook: "Notebook", api: "API", cli: "CLI", script: "Script" };
+const FAMILIES = [["DAGs", ["dag"]], ["Notebooks", ["notebook"]], ["APIs / CLIs", ["api", "cli"]], ["Scripts", ["script"]]];
+const st = { ext: false, all: false, q: "", pin: null, cur: { t: "overview", id: "" } };
+let fitMap = null;
+const $ = (id) => document.getElementById(id);
+const base = (p) => p.split("/").pop();
+const short = (p) => p.split("/").slice(-2).join("/");
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+function h(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function sv(tag, attrs, cls, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (cls) e.setAttribute("class", cls);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function btn(cls, text, fn) {
+  const b = h("button", cls, text);
+  b.type = "button";
+  if (fn) b.addEventListener("click", fn);
+  return b;
+}
+function det(summary, body, open) {
+  const d = h("details", "sub-acc");
+  d.open = Boolean(open);
+  d.append(h("summary", "", summary), body);
+  return d;
+}
+function chip(label, loc, fn) {
+  const g = h("span", "chip-group" + (fn ? "" : " ext"));
+  const b = fn ? btn("jump-chip", null, fn) : h("span", "jump-chip");
+  b.append(h("span", "chip-fn", label));
+  if (loc) b.append(h("span", "chip-loc", loc));
+  g.append(b);
+  return g;
+}
+function pageHead(eyebrow, title, doc, actions, meta) {
+  const d = h("header", "page-head"), e = h("p", "head-eyebrow"), row = h("div", "head-row");
+  e.append(...eyebrow);
+  row.append(h("h1", "page-title", title));
+  if (actions && actions.length) { const a = h("div", "head-actions"); a.append(...actions); row.append(a); }
+  d.append(e, row);
+  if (doc) d.append(h("p", "page-doc", doc));
+  if (meta && meta.length) {
+    const m = h("div", "meta-strip");
+    meta.forEach(([k, v]) => { const i = h("span", "meta-item"); i.append(h("b", "", k), h("span", "", v)); m.append(i); });
+    d.append(m);
+  }
+  return d;
+}
+const toggles = (ext) => [
+  ext ? btn("btn sm" + (st.ext ? " on" : ""), "Show external", () => { st.ext = !st.ext; render(); }) : null,
+  btn("btn sm" + (st.all ? " on" : ""), st.all ? "Collapse all" : "Expand all", () => { st.all = !st.all; render(); }),
+].filter(Boolean);
 
-  const state = {
-    flowId: FLOWS.length ? FLOWS[0].id : null,
-    showExternal: false,
-    expandAll: false,
-    query: "",
-    sidebarCollapsed: false,
-    inspectedSymbolId: null,
-    inspectedNode: null,
+/* ---------- routing ---------- */
+function go(t, id) {
+  const x = "#" + t + (id ? "/" + encodeURIComponent(id) : "");
+  if (location.hash === x) route(); else location.hash = x;
+}
+function route() {
+  const r = location.hash.slice(1), i = r.indexOf("/");
+  let id = "";
+  try { id = i < 0 ? "" : decodeURIComponent(r.slice(i + 1)); } catch (_) { id = ""; }
+  st.cur = { t: (i < 0 ? r : r.slice(0, i)) || "overview", id };
+  st.pin = null;
+  st.q = "";
+  $("search").value = "";
+  $("sidebar").classList.remove("open");
+  render();
+}
+function curView() {
+  const { t, id } = st.cur;
+  if (t === "flow" && FLOW[id]) return { file: FLOW[id].file, flow: id };
+  if (t === "module" && FILE[id]) return { file: id };
+  if (t === "fn" && SYMS[id]) return { file: SYMS[id].file, fn: id };
+  return null;
+}
+function render() {
+  fitMap = null;
+  const c = $("content"), m = $("main"), v = curView();
+  m.replaceChildren();
+  c.classList.toggle("overview-mode", !st.q && !v);
+  nav();
+  if (st.q) searchPage(m);
+  else if (v) filePage(m, FILE[v.file], v);
+  else overview(m);
+  if (!(v && (v.fn || v.flow)) || st.q) c.scrollTop = 0;
+}
+
+/* ---------- sidebar ---------- */
+function nav() {
+  const box = $("sb-nav"), on = !st.q;
+  box.replaceChildren();
+  const item = (label, cnt, fn, cur, dot, tip) => {
+    const b = btn("nav-item", null, fn), l = h("span", "nav-left");
+    if (tip) b.title = tip;
+    if (cur) b.setAttribute("aria-current", "page");
+    if (dot) l.append(dot);
+    l.append(h("span", "nav-txt", label));
+    b.append(l, h("span", "nav-cnt", cnt));
+    return b;
   };
+  const sec = (label, items) => {
+    if (!items.length) return;
+    const s = h("div"), l = h("div", "nav-list");
+    l.append(...items);
+    s.append(h("div", "nav-sec-lbl", label), l);
+    box.append(s);
+  };
+  sec("Overview", [item("Project Map", "", () => go("overview"), on && !curView(), h("span", "nav-txt", "◆"))]);
+  const v = on ? curView() : null;
+  FAMILIES.forEach(([label, kinds]) => sec(label, FILES.filter((f) => ENTRY[f.path] && kinds.includes(ENTRY[f.path][0].kind)).map((f) => {
+    const fl = ENTRY[f.path];
+    return item(fl.length === 1 && fl[0].kind === "dag" ? fl[0].title : short(f.path), fl.reduce((s, x) => s + x.nodes.length, 0), () => go("module", f.path),
+      Boolean(v && v.file === f.path), h("span", "mod-dot k-" + fl[0].kind), f.path);
+  })));
+  sec("Modules", FILES.filter((f) => !ENTRY[f.path]).map((f) => item(short(f.path), f.symbol_ids.length, () => go("module", f.path),
+    Boolean(v && v.file === f.path), h("span", "mod-dot " + TINT[f.path]), f.path)));
+}
 
-  const appEl = document.getElementById("app");
-  const navScroll = document.getElementById("nav-scroll");
-  const canvas = document.getElementById("canvas");
-  const inspBody = document.getElementById("insp-body");
-  const searchInput = document.getElementById("search-input");
-
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  let dagObserver = null;
-
-  function el(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
-
-  function svgEl(tag, attrs) {
-    const node = document.createElementNS(SVG_NS, tag);
-    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, String(v)));
-    return node;
-  }
-
-  function button(cls, text, onClick) {
-    const btn = el("button", cls, text);
-    btn.type = "button";
-    if (onClick) btn.addEventListener("click", onClick);
-    return btn;
-  }
-
-  function accordion(summary, body, open) {
-    const det = el("details", "sub-acc");
-    det.open = Boolean(open);
-    det.append(el("summary", "", summary), body);
-    return det;
-  }
-
-  function nodeCard(node, cls) {
-    const card = el("div", cls);
-    const head = el("div", "card-head");
-    head.append(
-      el("div", "card-title", node.label),
-      button("chip-btn", "Info", () => openSymbol(node.target_symbol_id, node))
-    );
-    card.append(head, buildNodeBody(node));
-    return card;
-  }
-
-  document.getElementById("proj-name").textContent = (DATA.meta && DATA.meta.name) || "Code Graph";
-  document.getElementById("proj-summary").textContent = (DATA.meta && DATA.meta.summary) || "";
-
-  function selectFlow(flowId) {
-    if (!FLOW_BY_ID[flowId]) return;
-    state.flowId = flowId;
-    renderNav();
-    renderCanvas();
-  }
-
-  function openSymbol(symId, nodeCtx) {
-    state.inspectedSymbolId = symId || null;
-    state.inspectedNode = nodeCtx || null;
-    appEl.classList.add("inspector-open");
-    renderInspector();
-  }
-
-  function closeInspector() {
-    state.inspectedSymbolId = null;
-    state.inspectedNode = null;
-    appEl.classList.remove("inspector-open");
-  }
-
-  function renderNav() {
-    const q = state.query.trim().toLowerCase();
-    const groups = [
-      { label: "DAGs", match: (f) => f.kind === "dag" },
-      { label: "Notebooks", match: (f) => f.kind === "notebook" },
-      { label: "APIs / CLIs", match: (f) => f.kind === "api" || f.kind === "cli" },
-      { label: "Scripts", match: (f) => f.kind === "script" },
-    ];
-    const frag = document.createDocumentFragment();
-    groups.forEach((grp) => {
-      const items = FLOWS.filter(
-        (f) => grp.match(f) && (!q || f.title.toLowerCase().includes(q) || f.file.toLowerCase().includes(q))
-      );
-      if (!items.length) return;
-      const det = el("details", "nav-group");
-      det.open = true;
-      const sum = el("summary");
-      sum.append(el("span", "", grp.label), el("span", "nav-meta", items.length));
-      det.appendChild(sum);
-      items.forEach((f) => {
-        const btn = button("nav-item" + (f.id === state.flowId ? " active" : ""), null, () => selectFlow(f.id));
-        btn.append(el("span", "nav-title", f.title), el("span", "nav-meta", f.nodes.length));
-        btn.title = f.file + ":" + f.line;
-        det.appendChild(btn);
-      });
-      frag.appendChild(det);
-    });
-
-    const modGroup = el("details", "nav-group");
-    modGroup.open = Boolean(q);
-    const modSum = el("summary");
-    modSum.append(el("span", "", "Modules & Functions"), el("span", "nav-meta", Object.keys(SYMBOLS).length));
-    modGroup.appendChild(modSum);
-    FILES.forEach((file) => {
-      const syms = (file.symbol_ids || []).map((id) => SYMBOLS[id]).filter(Boolean).filter(
-        (s) => !q || s.qualname.toLowerCase().includes(q) || file.path.toLowerCase().includes(q)
-      );
-      if (!syms.length) return;
-      const md = el("details", "mod-item");
-      md.open = Boolean(q);
-      const ms = el("summary", "", file.path);
-      ms.title = file.path;
-      md.appendChild(ms);
-      syms.forEach((s) => {
-        const prefix = file.module + ".";
-        const label = s.qualname.startsWith(prefix) ? s.qualname.slice(prefix.length) : s.name;
-        const sb = button("sym-link", label, () => openSymbol(s.id, null));
-        sb.title = s.qualname;
-        md.appendChild(sb);
-      });
-      modGroup.appendChild(md);
-    });
-    frag.appendChild(modGroup);
-    navScroll.replaceChildren(frag);
-  }
-
-  function renderSteps(steps) {
-    const visible = state.showExternal ? steps : steps.filter((s) => s.is_internal);
-    if (!visible.length) return null;
-    const list = el("div", "step-list");
-    visible.forEach((st) => {
-      const row = el("div", "call-item" + (st.is_internal ? "" : " external"));
-      const line = el("div", "call-line");
-      line.appendChild(
-        button("call-fn" + (st.is_internal ? " internal" : ""), st.label + "()", () => openSymbol(st.target_symbol_id, st))
-      );
-      if (st.assigned_to) line.appendChild(el("span", "assign-chip", "-> " + st.assigned_to));
-      if (st.condition) line.appendChild(el("span", "badge cond", "if " + st.condition));
-      if (st.is_cycle) line.appendChild(el("span", "badge cycle", "cycle"));
-      line.appendChild(el("span", "loc", ":" + st.line));
-      row.appendChild(line);
-
-      const childTree = st.children && st.children.length ? renderSteps(st.children) : null;
-      if (childTree) {
-        row.appendChild(accordion("Calls inside " + st.callee, childTree, state.expandAll));
-      } else if (st.args_text) {
-        row.appendChild(accordion("Args", el("div", "raw-args", st.callee + "(" + st.args_text + ")"), false));
-      }
-      list.appendChild(row);
-    });
-    return list;
-  }
-
-  function computeDagLayers(flow) {
-    const idxById = Object.fromEntries(flow.nodes.map((n, i) => [n.id, i]));
-    const depth = Object.fromEntries(flow.nodes.map((n) => [n.id, 0]));
-    const acyclicEdges = flow.edges.filter((e) => e.kind !== "cycle");
-    for (let pass = 0; pass < flow.nodes.length; pass += 1) {
-      let changed = false;
-      acyclicEdges.forEach((e) => {
-        if (depth[e.source] !== undefined && depth[e.target] !== undefined) {
-          const cand = depth[e.source] + 1;
-          if (cand > depth[e.target]) {
-            depth[e.target] = cand;
-            changed = true;
-          }
-        }
-      });
-      if (!changed) break;
+/* ---------- project map ---------- */
+function fileEdges() {
+  const E = new Map();
+  const add = (a, b, nm) => {
+    if (!a || !b || a === b || !FILE[a] || !FILE[b]) return;
+    const k = a + "\n" + b;
+    let e = E.get(k);
+    if (!e) { e = { s: a, t: b, n: 0, fns: new Map() }; E.set(k, e); }
+    e.n += 1;
+    e.fns.set(nm, (e.fns.get(nm) || 0) + 1);
+  };
+  Object.values(SYMS).forEach((s) => (s.calls || []).forEach((c) => { const t = SYMS[c.target_symbol_id]; if (t) add(s.file, t.file, t.name); }));
+  FLOWS.forEach((f) => f.nodes.forEach((n) => {
+    if (n.target_file) add(f.file, n.target_file, base(n.target_file));
+    if (!n.target_symbol_id) (n.steps || []).forEach((s) => { const t = SYMS[s.target_symbol_id]; if (t) add(f.file, t.file, t.name); });
+  }));
+  return Array.from(E.values());
+}
+function panZoom(svg, wrap, vp, w, hh) {
+  const cam = { k: 1, x: 0, y: 0 };
+  let drag = null, moved = false;
+  const apply = () => vp.setAttribute("transform", "translate(" + cam.x + " " + cam.y + ") scale(" + cam.k + ")");
+  const fit = () => {
+    const r = wrap.getBoundingClientRect();
+    if (!r.width) return;
+    const ah = Math.max(120, r.height - 120);
+    cam.k = Math.max(0.25, Math.min(1.1, Math.min(r.width / w, ah / hh) * 0.92));
+    cam.x = (r.width - w * cam.k) / 2;
+    cam.y = 70 + (ah - hh * cam.k) / 2;
+    apply();
+  };
+  const zoom = (px, py, f) => {
+    const r = wrap.getBoundingClientRect(), cx = (px - r.left - cam.x) / cam.k, cy = (py - r.top - cam.y) / cam.k;
+    cam.k = Math.max(0.25, Math.min(3, cam.k * f));
+    cam.x = px - r.left - cx * cam.k;
+    cam.y = py - r.top - cy * cam.k;
+    apply();
+  };
+  const mid = (f) => { const r = wrap.getBoundingClientRect(); zoom(r.left + r.width / 2, r.top + r.height / 2, f); };
+  const end = () => { drag = null; svg.classList.remove("grabbing"); setTimeout(() => { moved = false; }, 0); };
+  svg.addEventListener("pointerdown", (e) => { if (!e.button) { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; moved = false; } });
+  svg.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) {
+      moved = true;
+      svg.classList.add("grabbing");
+      try { svg.setPointerCapture(drag.id); } catch (_) { /* pointer already gone */ }
     }
-    const maxLayer = Math.max(0, ...Object.values(depth));
-    const cols = Array.from({ length: maxLayer + 1 }, () => []);
-    flow.nodes.slice().sort((a, b) => idxById[a.id] - idxById[b.id]).forEach((n) => {
-      cols[depth[n.id] || 0].push(n);
-    });
-    return cols;
-  }
+    if (moved) { cam.x += e.clientX - drag.x; cam.y += e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; apply(); }
+  });
+  svg.addEventListener("pointerup", end);
+  svg.addEventListener("pointercancel", end);
+  svg.addEventListener("wheel", (e) => { e.preventDefault(); zoom(e.clientX, e.clientY, e.deltaY < 0 ? 1.14 : 0.88); }, { passive: false });
+  requestAnimationFrame(fit);
+  return { fit, mid, moved: () => moved };
+}
+function overview(m) {
+  if (!FILES.length) { const e = h("div", "content-inner"); e.append(h("p", "empty", "No Python files were analysed.")); m.append(e); return; }
+  const edges = fileEdges(), entry = ENTRY;
+  const adj = {}, mark = {}, back = new Set(), post = [], depth = {};
+  FILES.forEach((f) => { adj[f.path] = []; });
+  edges.forEach((e) => adj[e.s].push(e.t));
+  const dfs = (u) => {
+    mark[u] = 1;
+    adj[u].forEach((v) => { if (mark[v] === 1) back.add(u + "\n" + v); else if (!mark[v]) dfs(v); });
+    mark[u] = 2;
+    post.push(u);
+  };
+  Object.keys(entry).concat(FILES.map((f) => f.path)).forEach((u) => { if (FILE[u] && !mark[u]) dfs(u); });
+  post.slice().reverse().forEach((u) => {
+    depth[u] = depth[u] || 0;
+    adj[u].forEach((v) => { if (!back.has(u + "\n" + v)) depth[v] = Math.max(depth[v] || 0, depth[u] + 1); });
+  });
+  const rows = [];
+  FILES.forEach((f) => { (rows[depth[f.path]] = rows[depth[f.path]] || []).push(f.path); });
+  rows[0].sort((a, b) => (entry[b] ? 1 : 0) - (entry[a] ? 1 : 0));
+  const W = 248, H = 92, GX = 28, GY = 78, PAD = 40, LBL = 110, pos = {};
+  const cols = Math.max(...rows.map((r) => r.length)), cw = cols * W + (cols - 1) * GX;
+  const mw = LBL + cw + PAD * 2, mh = rows.length * (H + GY) - GY + PAD * 2;
+  rows.forEach((r, ri) => r.forEach((p, ci) => { pos[p] = { x: PAD + LBL + (cw - (r.length * W + (r.length - 1) * GX)) / 2 + ci * (W + GX), y: PAD + ri * (H + GY) }; }));
 
-  function drawDagEdges(stage, svg, flow, cardEls) {
-    const sRect = stage.getBoundingClientRect();
-    svg.replaceChildren();
-    const marker = svgEl("marker", {
-      id: "arrow-head", viewBox: "0 0 10 10", refX: 9, refY: 5,
-      markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse",
-    });
-    marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", fill: "var(--edge)" }));
-    const defs = svgEl("defs", {});
-    defs.appendChild(marker);
-    svg.appendChild(defs);
+  const wrap = h("div", "ov-wrap"), svg = sv("svg", { id: "module-map" }), vp = sv("g"), defs = sv("defs");
+  [["m-def", "arr-def"], ["m-hi", "arr-hi"], ["m-cyc", "arr-cyc"]].forEach(([id, cls]) => {
+    const mk = sv("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" });
+    mk.append(sv("path", { d: "M0 1L10 5L0 9z" }, cls));
+    defs.append(mk);
+  });
+  svg.append(defs, vp);
+  rows.forEach((r, ri) => vp.append(sv("text", { x: PAD + LBL - 18, y: PAD + ri * (H + GY) + H / 2 + 4, "text-anchor": "end" }, "m-tier", ri === 0 ? "Entrypoints" : "Level " + ri)));
 
-    flow.edges.forEach((edge) => {
-      const a = cardEls[edge.source];
-      const b = cardEls[edge.target];
-      if (!a || !b) return;
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      const x1 = ra.right - sRect.left;
-      const y1 = ra.top + ra.height / 2 - sRect.top;
-      const x2 = rb.left - sRect.left;
-      const y2 = rb.top + rb.height / 2 - sRect.top;
-      const dx = Math.max(24, Math.abs(x2 - x1) * 0.45);
-      const path = svgEl("path", {
-        d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
-        fill: "none",
-        stroke: edge.kind === "cycle" ? "var(--warn)" : "var(--edge)",
-        "stroke-width": 1.75,
-        "marker-end": "url(#arrow-head)",
-      });
-      if (edge.kind === "cycle") path.setAttribute("stroke-dasharray", "5 4");
-      svg.appendChild(path);
-    });
-  }
-
-  function buildNodeBody(node) {
-    const meta = el("div", "card-meta");
-    if (node.operator) meta.appendChild(el("span", "badge", node.operator));
-    if (node.badge) meta.appendChild(el("span", "badge", node.badge));
-    if (node.condition) meta.appendChild(el("span", "badge cond", "if " + node.condition));
-    if (node.assigned_to) meta.appendChild(el("span", "assign-chip", "-> " + node.assigned_to));
-    if (node.target_symbol_id && SYMBOLS[node.target_symbol_id]) {
-      const sym = SYMBOLS[node.target_symbol_id];
-      meta.appendChild(button("chip-btn link", sym.name + "()", () => openSymbol(sym.id, node)));
-    }
-    if (node.target_file) {
-      const go = node.sub_flow_id ? () => selectFlow(node.sub_flow_id) : null;
-      meta.appendChild(button("chip-btn link", node.target_file + (go ? " ->" : ""), go));
-    }
-    meta.appendChild(el("span", "loc", node.file + ":" + node.line));
-    return meta;
-  }
-
-  function renderDagFlow(flow) {
-    const stage = el("div", "dag-stage");
-    const svg = svgEl("svg", { class: "dag-svg" });
-    stage.appendChild(svg);
-    const cardEls = {};
-
-    computeDagLayers(flow).forEach((nodes, layerIdx) => {
-      if (!nodes.length) return;
-      const col = el("div", "dag-col");
-      col.appendChild(el("div", "dag-layer-lbl", "Stage " + (layerIdx + 1)));
-      nodes.forEach((node) => {
-        const card = nodeCard(node, "card");
-        cardEls[node.id] = card;
-        // Script-linked tasks show the steps of the target script's flow.
-        const sub = node.sub_flow_id && FLOW_BY_ID[node.sub_flow_id];
-        const steps = node.steps && node.steps.length ? node.steps : (sub ? sub.nodes.flatMap((n) => n.steps || []) : []);
-        const tree = steps.length ? renderSteps(steps) : null;
-        if (tree) card.appendChild(accordion("Execution flow", tree, state.expandAll));
-        else if (node.args_text) card.appendChild(accordion("Task args", el("div", "raw-args", node.args_text), false));
-        col.appendChild(card);
-      });
-      stage.appendChild(col);
-    });
-
-    canvas.appendChild(stage);
-    const redraw = () => drawDagEdges(stage, svg, flow, cardEls);
-    requestAnimationFrame(redraw);
-    // Opening/closing accordions resizes the stage, which redraws the edges.
-    if (window.ResizeObserver) {
-      dagObserver = new ResizeObserver(redraw);
-      dagObserver.observe(stage);
+  const eEls = edges.map((e) => {
+    const a = pos[e.s], b = pos[e.t], cyc = back.has(e.s + "\n" + e.t), g = sv("g");
+    let d, mx, my;
+    if (cyc) {
+      const xs = a.x + W, ys = a.y + H / 2, xt = b.x + W, yt = b.y + H / 2;
+      d = "M" + xs + " " + ys + "C" + (xs + 70) + " " + ys + "," + (xt + 70) + " " + yt + "," + xt + " " + yt;
+      mx = Math.max(xs, xt) + 52; my = (ys + yt) / 2;
     } else {
-      stage.addEventListener("toggle", redraw, true);
+      const x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y, dy = (y2 - y1) / 2;
+      d = "M" + x1 + " " + y1 + "C" + x1 + " " + (y1 + dy) + "," + x2 + " " + (y2 - dy) + "," + x2 + " " + (y2 - 5);
+      mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
     }
-  }
+    const path = sv("path", { d, "marker-end": "url(#" + (cyc ? "m-cyc" : "m-def") + ")" }, "m-edge" + (cyc ? " cyc" : ""));
+    const hit = sv("path", { d }, "m-hit"), label = e.n + (e.n === 1 ? " call" : " calls"), pw = 14 + label.length * 5.6;
+    const pill = sv("g", { transform: "translate(" + mx + " " + my + ")" }, "m-pill");
+    pill.append(sv("rect", { x: -pw / 2, y: -9, width: pw, height: 18, rx: 9 }), sv("text", { "text-anchor": "middle", y: 4 }, "", label));
+    [hit, pill].forEach((x) => x.addEventListener("click", (ev) => { ev.stopPropagation(); if (!pz.moved()) pin({ k: "edge", e }); }));
+    g.append(path, hit, pill);
+    vp.append(g);
+    return { e, path, pill, cyc };
+  });
+  const bEls = {};
+  FILES.forEach((f) => {
+    const p = f.path, q = pos[p], fl = entry[p] || [], out = edges.filter((e) => e.s === p).length;
+    const g = sv("g", { tabindex: 0, role: "button" }, "m-box" + (fl.length ? " k-" + fl[0].kind : ""));
+    g.append(sv("rect", { x: q.x, y: q.y, width: W, height: H, rx: 8 }, "box"));
+    if (fl.length) g.append(sv("rect", { x: q.x, y: q.y, width: W, height: 4, rx: 2 }, "m-bar"));
+    g.append(
+      sv("text", { x: q.x + 14, y: q.y + 24 }, "m-kind", fl.length ? KIND[fl[0].kind] + (fl.length > 1 ? " · " + fl.length + " flows" : "") : "Module"),
+      sv("text", { x: q.x + W - 12, y: q.y + 24, "text-anchor": "end" }, "m-cue", "Open →"),
+      sv("circle", { cx: q.x + 19, cy: q.y + 43, r: 4.5 }, "m-dot " + TINT[p]),
+      sv("text", { x: q.x + 30, y: q.y + 48 }, "m-title", clip(base(p), 24)),
+      sv("text", { x: q.x + 14, y: q.y + 66 }, "m-sub", clip(p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : f.module, 34)),
+      sv("text", { x: q.x + 14, y: q.y + 82 }, "m-foot", f.symbol_ids.length + " functions · " + out + " module" + (out === 1 ? "" : "s") + " called")
+    );
+    g.addEventListener("click", (ev) => { ev.stopPropagation(); if (!pz.moved()) pin({ k: "file", p }); });
+    g.addEventListener("dblclick", () => go("module", p));
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go("module", p); });
+    bEls[p] = g;
+    vp.append(g);
+  });
+  const hud = h("div", "ov-panel ov-hud"), card = h("div", "ov-panel ov-card hidden"), leg = h("div", "ov-panel ov-legend"), zoomBox = h("div", "ov-panel ov-zoom");
+  hud.append(h("h2", "", (META.name || "Project") + " — Project Map"), h("p", "", FILES.length + " files · " + FLOWS.length + " entrypoints · " + Object.keys(SYMS).length + " functions · drag to pan · scroll to zoom"));
+  const lg = (cls, txt) => { const s = h("span", "leg"); s.append(h("span", cls), h("span", "", txt)); return s; };
+  leg.append(lg("leg-card ep", "Entrypoint"), lg("leg-card", "Module"), lg("leg-line", "calls into"), lg("leg-line dash", "cycle"), h("span", "", "Click to pin · double-click to open · Esc to clear"));
+  wrap.append(svg, hud, card, leg, zoomBox);
+  m.append(wrap);
+  const pz = panZoom(svg, wrap, vp, mw, mh);
+  fitMap = pz.fit;
+  zoomBox.append(btn("btn", "+", () => pz.mid(1.25)), btn("btn", "−", () => pz.mid(0.8)), btn("btn", "⤢", pz.fit));
+  svg.addEventListener("click", () => { if (!pz.moved()) pin(null); });
+  svg.addEventListener("dblclick", (ev) => { if (ev.target === svg) pz.fit(); });
 
-  function renderLinearFlow(flow) {
-    const rail = el("div", "rail");
-    flow.nodes.forEach((node, idx) => {
-      const row = el("div", "step-row");
-      row.appendChild(el("div", "step-num", idx + 1));
-      const card = nodeCard(node, "card step-card");
-      const tree = node.steps && node.steps.length ? renderSteps(node.steps) : null;
-      if (tree) {
-        const open = flow.kind !== "notebook" || state.expandAll || idx === 0;
-        card.appendChild(accordion("Call steps", tree, open));
-      }
-      row.appendChild(card);
-      rail.appendChild(row);
+  function pin(p) {
+    st.pin = p;
+    const bs = new Set(), es = new Set();
+    if (p && p.k === "edge") { bs.add(p.e.s); bs.add(p.e.t); es.add(p.e); }
+    if (p && p.k === "file") { bs.add(p.p); edges.forEach((e) => { if (e.s === p.p || e.t === p.p) { es.add(e); bs.add(e.s); bs.add(e.t); } }); }
+    Object.keys(bEls).forEach((k) => { bEls[k].classList.toggle("dim", Boolean(p) && !bs.has(k)); bEls[k].classList.toggle("sel", Boolean(p) && p.k === "file" && p.p === k); });
+    eEls.forEach((x) => {
+      const on = es.has(x.e);
+      x.path.classList.toggle("hi", on);
+      x.path.classList.toggle("dim", Boolean(p) && !on);
+      x.pill.classList.toggle("hi", on);
+      x.pill.classList.toggle("dim", Boolean(p) && !on);
+      x.path.setAttribute("marker-end", "url(#" + (on ? "m-hi" : x.cyc ? "m-cyc" : "m-def") + ")");
     });
-    canvas.appendChild(rail);
-  }
-
-  function renderCanvas() {
-    const flow = FLOW_BY_ID[state.flowId];
-    const titleEl = document.getElementById("active-title");
-    const kindEl = document.getElementById("active-kind");
-    if (dagObserver) dagObserver.disconnect();
-    dagObserver = null;
-    canvas.replaceChildren();
-    if (!flow) {
-      titleEl.textContent = "No flows detected";
-      kindEl.textContent = "";
-      kindEl.className = "badge";
-      canvas.appendChild(el("div", "empty", "No entrypoints matched. Browse Modules & Functions in the sidebar."));
-      return;
+    card.classList.toggle("hidden", !p);
+    card.replaceChildren();
+    if (!p) return;
+    const sec = (label, nodes) => { if (!nodes.length) return; const s = h("div", "ov-row"); s.append(h("div", "ov-lbl", label), ...nodes); card.append(s); };
+    const fns = (e) => { const c = h("div", "ov-chips"); e.fns.forEach((n, k) => c.append(h("span", "ov-chip", k + (n > 1 ? " ×" + n : "")))); return c; };
+    const acts = h("div", "ov-acts");
+    if (p.k === "edge") {
+      card.append(h("h3", "", base(p.e.s) + " → " + base(p.e.t)), h("div", "line-num", p.e.n + " call" + (p.e.n === 1 ? "" : "s")));
+      sec("Functions called", [fns(p.e)]);
+      acts.append(btn("btn sm", "Open " + base(p.e.s), () => go("module", p.e.s)), btn("btn sm", "Open " + base(p.e.t), () => go("module", p.e.t)));
+    } else {
+      const f = FILE[p.p];
+      card.append(h("h3", "", base(p.p)), h("div", "line-num", p.p + " · " + f.symbol_ids.length + " functions"));
+      sec("Entrypoints", (entry[p.p] || []).map((fl) => { const l = btn("ov-link", KIND[fl.kind] + " · " + flowName(fl), () => go("flow", fl.id)); return l; }));
+      sec("Calls into", edges.filter((e) => e.s === p.p).map((e) => { const r = h("div", "ov-row"); r.append(btn("ov-link", e.t, () => go("module", e.t)), fns(e)); return r; }));
+      sec("Called from", edges.filter((e) => e.t === p.p).map((e) => { const r = h("div", "ov-row"); r.append(btn("ov-link", e.s, () => go("module", e.s)), fns(e)); return r; }));
+      acts.append(btn("btn sm", "Open module", () => go("module", p.p)));
     }
-    titleEl.textContent = flow.title;
-    kindEl.textContent = flow.kind.toUpperCase();
-    kindEl.className = "badge " + flow.kind;
-
-    const head = el("div", "flow-head");
-    head.appendChild(el("div", "flow-sub", flow.file + ":" + flow.line + " · adapter: " + flow.adapter));
-    if (flow.docstring) head.appendChild(el("div", "flow-doc", flow.docstring));
-    canvas.appendChild(head);
-
-    if (flow.kind === "dag") renderDagFlow(flow);
-    else renderLinearFlow(flow);
+    acts.append(btn("btn sm", "Clear", () => pin(null)));
+    card.append(acts);
   }
+}
 
-  function renderInspector() {
-    const sym = state.inspectedSymbolId ? SYMBOLS[state.inspectedSymbolId] : null;
-    const node = state.inspectedNode;
-    const titleEl = document.getElementById("insp-title");
-    const locEl = document.getElementById("insp-loc");
-    inspBody.replaceChildren();
+/* ---------- call trees ---------- */
+function calls(steps, force) {
+  const vis = st.ext || force ? steps : steps.filter((s) => s.is_internal);
+  if (!vis.length) return null;
+  const list = h("div", "fn-call-list");
+  vis.forEach((s) => {
+    const row = h("div", "fn-call-row"), line = h("div", "chips");
+    line.append(chip(s.label + "()", ":" + s.line, s.target_symbol_id && SYMS[s.target_symbol_id] ? () => go("fn", s.target_symbol_id) : null));
+    if (s.assigned_to) line.append(h("span", "badge assign", "→ " + s.assigned_to));
+    if (s.condition) line.append(h("span", "badge cond", "if " + s.condition));
+    if (s.is_cycle) line.append(h("span", "badge cycle", "cycle"));
+    row.append(line);
+    const kids = s.children && s.children.length ? calls(s.children, force) : null;
+    if (kids) row.append(det("Calls inside " + s.callee, kids, st.all));
+    else if (s.args_text) row.append(det("Args", h("div", "raw-args", s.callee + "(" + s.args_text + ")"), false));
+    list.append(row);
+  });
+  return list;
+}
+function nodeMeta(n) {
+  const meta = h("div", "card-meta");
+  if (n.operator) meta.append(h("span", "badge neutral", n.operator));
+  if (n.badge) meta.append(h("span", "badge neutral", n.badge));
+  if (n.condition) meta.append(h("span", "badge cond", "if " + n.condition));
+  if (n.assigned_to) meta.append(h("span", "badge assign", "→ " + n.assigned_to));
+  const sym = n.target_symbol_id && SYMS[n.target_symbol_id];
+  if (sym) meta.append(chip(sym.name + "()", ":" + sym.line, () => go("fn", sym.id)));
+  if (n.target_file) meta.append(chip(n.target_file, n.sub_flow_id ? "→" : "", n.sub_flow_id ? () => go("flow", n.sub_flow_id) : (FILE[n.target_file] ? () => go("module", n.target_file) : null)));
+  meta.append(h("span", "line-num", "L" + n.line));
+  return meta;
+}
+function stepsOf(n) {
+  const sub = n.sub_flow_id && FLOW[n.sub_flow_id];
+  return n.steps && n.steps.length ? n.steps : (sub ? sub.nodes.flatMap((x) => x.steps || []) : []);
+}
 
-    if (sym) {
-      titleEl.textContent = sym.qualname;
-      locEl.textContent = sym.file + ":" + sym.line + "–" + sym.end_line;
-      if (sym.docstring) {
-        const sec = el("div", "insp-sec");
-        sec.append(el("h4", "", "Docstring"), el("div", "", sym.docstring));
-        inspBody.appendChild(sec);
-      }
-      const pSec = el("div", "insp-sec");
-      pSec.appendChild(el("h4", "", "Parameters" + (sym.returns ? " -> " + sym.returns : "")));
-      if (sym.params && sym.params.length) {
-        const tbl = el("table", "params");
-        const hr = el("tr");
-        ["Name", "Type", "Default"].forEach((h) => hr.appendChild(el("th", "", h)));
-        tbl.appendChild(hr);
-        sym.params.forEach((p) => {
-          const tr = el("tr");
-          const pref = p.kind === "vararg" ? "*" : (p.kind === "kwarg" ? "**" : "");
-          tr.append(el("td", "", pref + p.name), el("td", "", p.annotation || "-"), el("td", "", p.default || "-"));
-          tbl.appendChild(tr);
-        });
-        pSec.appendChild(tbl);
-      } else {
-        pSec.appendChild(el("div", "loc", "No parameters"));
-      }
-      inspBody.appendChild(pSec);
-
-      const outSec = el("div", "insp-sec");
-      outSec.appendChild(el("h4", "", "Calls (" + sym.calls.length + ")"));
-      const outList = el("div", "ref-list");
-      sym.calls.forEach((c) => {
-        const go = c.target_symbol_id ? () => openSymbol(c.target_symbol_id, c) : null;
-        const btn = button("ref-btn", null, go);
-        btn.append(el("span", "", (c.is_await ? "await " : "") + c.callee + "()"), el("span", "loc", ":" + c.line));
-        if (!go) btn.style.opacity = "0.7";
-        outList.appendChild(btn);
-      });
-      if (!sym.calls.length) outList.appendChild(el("div", "loc", "None"));
-      outSec.appendChild(outList);
-      inspBody.appendChild(outSec);
-
-      const inSec = el("div", "insp-sec");
-      inSec.appendChild(el("h4", "", "Called By (" + sym.called_by.length + ")"));
-      const inList = el("div", "ref-list");
-      sym.called_by.forEach((cb) => {
-        const btn = button("ref-btn", null, () => {
-          if (cb.flow_id) selectFlow(cb.flow_id);
-          if (SYMBOLS[cb.caller_id]) openSymbol(cb.caller_id, null);
-        });
-        btn.append(el("span", "", cb.label), el("span", "loc", cb.file + ":" + cb.line));
-        inList.appendChild(btn);
-      });
-      if (!sym.called_by.length) inList.appendChild(el("div", "loc", "No callers indexed"));
-      inSec.appendChild(inList);
-      inspBody.appendChild(inSec);
-    } else if (node) {
-      titleEl.textContent = node.label || node.callee || "Step";
-      locEl.textContent = node.file ? node.file + ":" + node.line : "";
-    }
-
-    if (node && node.args_text) {
-      inspBody.appendChild(accordion("Call / Task arguments", el("div", "raw-args", node.args_text), !sym));
-    }
+/* ---------- entrypoint steps (ordered list) ---------- */
+function flowName(f) {
+  const s = (f.kind === "api" || f.kind === "cli") && f.nodes[0] && SYMS[f.nodes[0].target_symbol_id];
+  return s ? s.name : f.title;
+}
+function flash(el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+function jump(el) { el.scrollIntoView({ block: "start" }); flash(el); }
+function order(f) {
+  const idx = Object.fromEntries(f.nodes.map((n, i) => [n.id, i])), pre = {}, post = {}, indeg = {}, depth = {}, out = [];
+  f.nodes.forEach((n) => { pre[n.id] = []; post[n.id] = []; indeg[n.id] = 0; depth[n.id] = 0; });
+  f.edges.filter((e) => e.kind !== "cycle" && idx[e.source] !== undefined && idx[e.target] !== undefined).forEach((e) => {
+    post[e.source].push(e.target); pre[e.target].push(e.source); indeg[e.target] += 1;
+  });
+  const ready = f.nodes.filter((n) => !indeg[n.id]).map((n) => n.id);
+  while (ready.length) {
+    ready.sort((a, b) => idx[a] - idx[b]);
+    const u = ready.shift();
+    out.push(u);
+    post[u].forEach((v) => { depth[v] = Math.max(depth[v], depth[u] + 1); indeg[v] -= 1; if (!indeg[v]) ready.push(v); });
   }
+  f.nodes.forEach((n) => { if (!out.includes(n.id)) out.push(n.id); });
+  return { ids: out, pre, post, depth };
+}
+function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
+  const row = h("div", "step-row"), main = h("div", "step-main"), steps = stepsOf(n), tree = steps.length ? calls(steps) : null, meta = nodeMeta(n);
+  rows[n.id] = row;
+  if (!single) main.append(h("div", "step-title", n.label));
+  if (!hideMeta) main.append(meta);
+  const rel = (label, ids) => {
+    if (!ids.length) return;
+    const r = h("div", "rel-row");
+    r.append(h("span", "rel-lbl", label));
+    ids.forEach((id) => r.append(chip(byId[id].label, "", () => jump(rows[id]))));
+    main.append(r);
+  };
+  rel("runs after", o.pre[n.id]);
+  rel("runs before", o.post[n.id]);
+  if (f.kind === "dag" && f.nodes.filter((x) => o.depth[x.id] === o.depth[n.id]).length > 1) meta.append(h("span", "badge par", "parallel"));
+  if (tree) main.append(f.kind === "notebook" ? det("Call steps", tree, st.all || num === 1) : tree);
+  else if (steps.length) main.append(det("Library calls (" + steps.length + ")", calls(steps, true), false));
+  else main.append(h("p", "empty", "No calls found in this step."));
+  if (!single) row.append(h("div", "step-num", num));
+  row.append(main);
+  return row;
+}
+function flowSection(f, multi, anchors) {
+  const sec = h("section"), o = order(f), rows = {}, byId = Object.fromEntries(f.nodes.map((n) => [n.id, n])), n0 = f.nodes[0];
+  if (multi) {
+    const d = h("div", "stage-divider"), top = h("div", "stage-top");
+    top.append(h("span", "badge kind k-" + f.kind, (n0 && n0.badge) || KIND[f.kind] || f.kind), h("h2", "stage-title", flowName(f)), h("span", "line-num", "L" + f.line));
+    if (n0 && SYMS[n0.target_symbol_id]) top.append(btn("btn sm", "View function", () => go("fn", n0.target_symbol_id)));
+    d.append(top);
+    if (f.docstring) d.append(h("p", "stage-desc", f.docstring.split("\n")[0]));
+    sec.append(d);
+    anchors[f.id] = d;
+  } else anchors[f.id] = sec;
+  const single = f.nodes.length === 1 && f.kind !== "dag";
+  o.ids.forEach((id, i) => sec.append(stepRow(f, byId[id], i + 1, o, rows, byId, single, single && multi)));
+  return sec;
+}
 
-  document.getElementById("toggle-sidebar").addEventListener("click", () => {
-    state.sidebarCollapsed = !state.sidebarCollapsed;
-    appEl.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-  });
-  document.getElementById("toggle-external").addEventListener("click", (ev) => {
-    state.showExternal = !state.showExternal;
-    ev.currentTarget.classList.toggle("active", state.showExternal);
-    renderCanvas();
-  });
-  document.getElementById("toggle-expand").addEventListener("click", (ev) => {
-    state.expandAll = !state.expandAll;
-    ev.currentTarget.classList.toggle("active", state.expandAll);
-    ev.currentTarget.textContent = state.expandAll ? "Collapse all" : "Expand all";
-    renderCanvas();
-  });
-  document.getElementById("close-inspector").addEventListener("click", closeInspector);
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeInspector(); });
-  searchInput.addEventListener("input", () => { state.query = searchInput.value; renderNav(); });
+/* ---------- module page ---------- */
+function sigText(s) {
+  return "(" + (s.params || []).map((p) => (p.kind === "vararg" ? "*" : p.kind === "kwarg" ? "**" : "") + p.name + (p.annotation ? ": " + p.annotation : "") + (p.default ? " = " + p.default : "")).join(", ") + ")" + (s.returns ? " → " + s.returns : "");
+}
+function fnAcc(s, open) {
+  const d = h("details", "fn-acc"), sum = h("summary", "fn-sum"), left = h("div", "fn-sum-left"), row = h("div", "fn-sig-row"), sig = h("span", "fn-sig"), right = h("div", "fn-sum-right"), body = h("div", "fn-body");
+  d.open = open;
+  sig.append(h("span", "fn-sig-name", s.name), h("span", "fn-sig-rest", sigText(s)));
+  row.append(h("span", "fn-caret", "›"), sig);
+  left.append(row);
+  const first = (s.docstring || "").split("\n")[0];
+  if (first) left.append(h("p", "fn-short-doc", first));
+  if (s.class_name) right.append(h("span", "badge neutral", s.class_name));
+  right.append(h("span", "line-num", "L" + s.line + (s.end_line ? "–" + s.end_line : "")));
+  sum.append(left, right);
+  if (s.docstring) body.append(h("div", "fn-doc", s.docstring));
+  if (s.params && s.params.length) {
+    const t = h("table", "param-tbl"), hr = h("tr");
+    ["Name", "Type", "Default"].forEach((c) => hr.append(h("th", "", c)));
+    t.append(hr);
+    s.params.forEach((p) => { const tr = h("tr"); tr.append(h("td", "", (p.kind === "vararg" ? "*" : p.kind === "kwarg" ? "**" : "") + p.name), h("td", "", p.annotation || "–"), h("td", "", p.default || "–")); t.append(tr); });
+    body.append(t);
+  }
+  const block = (label, rows, empty) => {
+    const w = h("div"), l = h("div", "fn-call-list");
+    w.append(h("h2", "sec-heading", label));
+    if (rows.length) { l.append(...rows); w.append(l); } else w.append(h("p", "empty", empty));
+    body.append(w);
+  };
+  block("Calls (" + s.calls.length + ")", s.calls.map((c) => {
+    const r = h("div", "fn-call-row"), ln = h("div", "chips");
+    ln.append(chip((c.is_await ? "await " : "") + c.callee + "()", ":" + c.line, c.target_symbol_id && SYMS[c.target_symbol_id] ? () => go("fn", c.target_symbol_id) : null));
+    if (c.assigned_to) ln.append(h("span", "badge assign", "→ " + c.assigned_to));
+    if (c.condition) ln.append(h("span", "badge cond", "if " + c.condition));
+    r.append(ln);
+    return r;
+  }), "No calls.");
+  block("Called by (" + s.called_by.length + ")", s.called_by.map((cb) => {
+    const r = h("div", "fn-call-row"), ln = h("div", "chips");
+    ln.append(chip(cb.label, cb.file + ":" + cb.line, SYMS[cb.caller_id] ? () => go("fn", cb.caller_id) : (cb.flow_id && FLOW[cb.flow_id] ? () => go("flow", cb.flow_id) : null)));
+    if (cb.flow_id && FLOW[cb.flow_id]) ln.append(btn("btn sm", "Open flow", () => go("flow", cb.flow_id)));
+    r.append(ln);
+    return r;
+  }), "No callers indexed.");
+  d.append(sum, body);
+  return d;
+}
+function filePage(m, file, v) {
+  const box = h("div", "content-inner"), flows = ENTRY[file.path] || [], anchors = {}, accs = {};
+  const syms = file.symbol_ids.map((i) => SYMS[i]).filter(Boolean), one = flows.length === 1 ? flows[0] : null;
+  const kinds = flows.map((f) => f.kind).filter((k, i, a) => a.indexOf(k) === i);
+  const eyebrow = flows.length ? kinds.map((k) => h("span", "badge kind k-" + k, KIND[k] || k)) : [h("span", "badge neutral", "Module")];
+  eyebrow.push(h("span", "line-num", file.path));
+  const meta = [["module", file.module], ["functions", syms.length]];
+  if (flows.length) meta.push(["entrypoints", flows.length], ["adapter", flows.map((f) => f.adapter).filter((a, i, x) => x.indexOf(a) === i).join(", ")]);
+  box.append(pageHead(eyebrow, one && one.kind === "dag" ? one.title : base(file.path), one ? one.docstring : file.docstring, toggles(flows.length > 0), meta));
+  if (flows.length > 1) {
+    const c = h("div", "chips");
+    flows.forEach((f) => c.append(btn("btn sm", flowName(f), () => jump(anchors[f.id]))));
+    box.append(h("h2", "sec-heading", "Entrypoints in this file (" + flows.length + ")"), c);
+  }
+  if (flows.length) box.append(h("h2", "sec-heading", one && one.kind === "dag" ? "Execution order" : "Call order"));
+  flows.forEach((f) => box.append(flowSection(f, flows.length > 1, anchors)));
+  box.append(h("h2", "sec-heading", (flows.length ? "Functions defined in this file" : "Functions") + " (" + syms.length + ")"));
+  if (!syms.length) box.append(h("p", "empty", "No functions defined in this file."));
+  const list = h("div", "fn-list");
+  syms.forEach((s) => { accs[s.id] = fnAcc(s, st.all || s.id === v.fn); list.append(accs[s.id]); });
+  box.append(list);
+  m.append(box);
+  const target = v.fn ? accs[v.fn] : (v.flow ? anchors[v.flow] : null);
+  if (target) requestAnimationFrame(() => jump(target));
+}
 
-  renderNav();
-  renderCanvas();
+/* ---------- search ---------- */
+function searchPage(m) {
+  const q = st.q.toLowerCase(), box = h("div", "content-inner"), hit = (arr, get) => arr.filter((x) => get(x).toLowerCase().includes(q)).slice(0, 40);
+  box.append(pageHead([h("span", "badge neutral", "Search")], "Results for “" + st.q + "”"));
+  const row = (title, sub, fn, kind) => {
+    const b = btn("flat-row", null, fn), top = h("div", "flat-top");
+    if (kind) top.append(h("span", "badge kind k-" + kind, KIND[kind] || kind));
+    top.append(h("span", "", title));
+    b.append(top, h("span", "line-num", sub));
+    return b;
+  };
+  const sec = (label, rows) => { if (rows.length) { box.append(h("h2", "sec-heading", label + " (" + rows.length + ")")); rows.forEach((r) => box.append(r)); } };
+  sec("Entrypoints", hit(FLOWS, (f) => flowName(f) + " " + f.file).map((f) => row(flowName(f), f.file + ":" + f.line, () => go("flow", f.id), f.kind)));
+  sec("Modules", hit(FILES.filter((f) => !ENTRY[f.path]), (f) => f.path + " " + f.module).map((f) => row(f.path, f.module, () => go("module", f.path))));
+  sec("Functions", hit(Object.values(SYMS), (s) => s.qualname + " " + (s.docstring || "")).map((s) => row(s.qualname, s.file + ":" + s.line, () => go("fn", s.id))));
+  if (!box.querySelector(".flat-row")) box.append(h("p", "empty", "No matches."));
+  m.append(box);
+}
+
+/* ---------- chrome ---------- */
+const root = document.documentElement;
+function theme(t) {
+  root.dataset.theme = t;
+  $("btn-theme").textContent = t === "dark" ? "☀ Light" : "☾ Dark";
+}
+theme(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+$("btn-theme").addEventListener("click", () => theme(root.dataset.theme === "dark" ? "light" : "dark"));
+$("btn-menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+$("search").addEventListener("input", (e) => { st.q = e.target.value.trim(); render(); });
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+  if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
+  if (e.key === "Escape") {
+    if (st.q) { st.q = ""; $("search").value = ""; render(); } else if (st.pin) { st.pin = null; render(); }
+    if (typing) e.target.blur();
+  }
+});
+(function resizer() {
+  const r = $("resizer");
+  r.addEventListener("pointerdown", (e) => {
+    r.setPointerCapture(e.pointerId);
+    r.classList.add("drag");
+    const mv = (ev) => $("sidebar").style.setProperty("--sbw", Math.max(220, Math.min(window.innerWidth * 0.46, ev.clientX)) + "px");
+    const up = () => { r.classList.remove("drag"); r.removeEventListener("pointermove", mv); r.removeEventListener("pointerup", up); };
+    r.addEventListener("pointermove", mv);
+    r.addEventListener("pointerup", up);
+  });
+})();
+const name = META.name || "Code Graph";
+$("sb-title").textContent = name;
+$("mob-title").textContent = name;
+$("sb-sub").textContent = FILES.length + " files · " + Object.keys(SYMS).length + " functions · " + FLOWS.length + " entrypoints";
+document.title = name + " — Code Graph";
+window.addEventListener("hashchange", route);
+window.addEventListener("resize", () => { if (fitMap) fitMap(); });
+route();
 })();
 </script>
 </body>

@@ -11,14 +11,14 @@ _API_NAMES = frozenset(
 )
 
 
-def _kind(sym: Symbol) -> str:
-    """'cli' / 'api' from the first matching decorator name (Airflow `@task` never matches)."""
+def _match(sym: Symbol) -> tuple[str, str]:
+    """(kind, decorator name) from the first matching decorator (Airflow `@task` never matches)."""
     for name in sym.decorators:
         if name in _CLI_NAMES:
-            return "cli"
+            return "cli", name
         if name in _API_NAMES:
-            return "api"
-    return ""
+            return "api", name
+    return "", ""
 
 
 class DecoratedAdapter:
@@ -27,12 +27,13 @@ class DecoratedAdapter:
     name = "decorated"
 
     def matches(self, parsed: ParsedFile) -> bool:
-        return any(_kind(s) for s in parsed.symbols)
+        return any(_match(s)[0] for s in parsed.symbols)
 
     def extract(self, parsed: ParsedFile, ctx: ProjectContext) -> list[Flow]:
         flows: list[Flow] = []
         for sym in parsed.symbols:
-            if not (kind := _kind(sym)):
+            kind, deco = _match(sym)
+            if not kind:
                 continue
             node = FlowNode(
                 f"handler:{sym.id}",
@@ -40,7 +41,7 @@ class DecoratedAdapter:
                 "handler",
                 parsed.path,
                 sym.line,
-                kind.upper(),
+                deco.upper() if kind == "api" else "CLI",
                 target_symbol_id=sym.id,
                 docstring=sym.docstring,
                 steps=symbol_steps(sym, ctx),
