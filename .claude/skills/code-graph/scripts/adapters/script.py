@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import ast
 
-from model import Flow, FlowNode, ParsedFile, StepItem, Symbol
-from resolve import ProjectContext, build_call_steps, symbol_steps
+from core.model import Flow, FlowNode, ParsedFile, StepItem, Symbol
+from core.resolve import ProjectContext, build_call_steps, symbol_steps
 
 
 def _is_main_guard(stmt: ast.stmt) -> bool:

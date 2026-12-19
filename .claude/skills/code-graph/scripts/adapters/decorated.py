@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from model import Flow, FlowNode, ParsedFile, Symbol
-from resolve import ProjectContext, symbol_steps
+from core.model import Flow, FlowNode, ParsedFile, Symbol
+from core.resolve import ProjectContext, symbol_steps
 
 _CLI_NAMES = frozenset({"command", "callback"})
 _API_NAMES = frozenset(

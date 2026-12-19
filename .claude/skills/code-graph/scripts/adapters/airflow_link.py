@@ -9,10 +9,10 @@ import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from ast_utils import kwarg, terminal_name
-from model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
-from parse_calls import collect_expr_calls
-from resolve import ProjectContext, build_call_steps, resolve_callee, symbol_steps
+from core.ast_utils import kwarg, terminal_name
+from core.model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
+from core.resolve import ProjectContext, build_call_steps, resolve_callee, symbol_steps
+from parsing.parse_calls import collect_expr_calls
 
 _PY_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)")
 # Operator kwargs most likely to name the script a task runs; checked before the rest.

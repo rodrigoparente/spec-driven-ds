@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from model import Flow, FlowEdge, FlowNode, ParsedFile
-from resolve import ProjectContext, build_call_steps
+from core.model import Flow, FlowEdge, FlowNode, ParsedFile
+from core.resolve import ProjectContext, build_call_steps
 
 
 class NotebookAdapter:

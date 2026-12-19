@@ -13,11 +13,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from adapters import run_adapters  # noqa: E402
-from discover import discover_files  # noqa: E402
-from model import ParsedFile, ProjectGraph  # noqa: E402
-from parse import parse_file  # noqa: E402
+from core.model import ParsedFile, ProjectGraph  # noqa: E402
+from core.resolve import build_context  # noqa: E402
+from parsing.discover import discover_files  # noqa: E402
+from parsing.parse import parse_file  # noqa: E402
 from render import render_html, render_markdown  # noqa: E402
-from resolve import build_context  # noqa: E402
 
 _NAME_RE = re.compile(r"^[a-z0-9._-]+$")
 

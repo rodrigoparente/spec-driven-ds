@@ -9,20 +9,40 @@ flowchart LR
   cli["cli.py"] --> discover["discover.py"] --> parse["parse.py"] --> resolve["resolve.py"] --> adapters["adapters/"] --> render["render.py"]
 ```
 
+## Layout
+
+```
+scripts/
+├── cli.py          entry point: args, pipeline, output writing
+├── render.py       HTML + Markdown output
+├── core/           shared foundations
+│   ├── model.py        IR dataclasses
+│   ├── ast_utils.py    AST helpers
+│   └── resolve.py      callee resolution, called_by index, call trees
+├── parsing/        source files -> IR
+│   ├── discover.py     safe file discovery
+│   ├── parse.py        per-file symbols, imports, cells
+│   ├── parse_calls.py  ordered call sites
+│   └── parse_nb.py     .ipynb and `# %%` cells
+└── adapters/       parsed files -> flows (one adapter per flow kind)
+```
+
 | Module | Responsibility |
 |---|---|
 | `cli.py` | Parses arguments, validates `--name` (`^[a-z0-9._-]+$`) and `--max-depth >= 1`, runs the pipeline, and writes outputs (refusing to write through any symlinked destination). |
-| `model.py` | IR dataclasses (`ParsedFile`, `Symbol`, `CallRef`, `Flow`, `FlowNode`, `StepItem`, …) plus `to_json`. Fields marked `metadata=INTERNAL` are resolution-only state and are never serialized. |
-| `discover.py` | Safe file discovery (see below). |
-| `ast_utils.py` | Shared AST helpers: `unparse`, `format_call_args`, `terminal_name`, `decorator_name`, `literal_str`, `kwarg`, `first_paragraph`, and `if_branches` (condition labels for if/elif/else). |
-| `parse.py` | Per-file extraction: module name, imports, functions/methods/nested functions with signatures, and notebook cells. |
-| `parse_calls.py` | `CallCollector`: ordered call sites carrying `assigned_to`, `condition`, and `await`, plus `x = Cls(...)` bindings. |
-| `parse_nb.py` | Code-cell sources and markdown headings from `.ipynb` (outputs are never read), and `# %%` / `# COMMAND ----------` cells. |
-| `resolve.py` | `ProjectContext` lookup tables, `resolve_callee`, the reverse `called_by` index, and `build_call_steps` / `symbol_steps` (bounded call trees). |
+| `core/model.py` | IR dataclasses (`ParsedFile`, `Symbol`, `CallRef`, `Flow`, `FlowNode`, `StepItem`, …) plus `to_json`. Fields marked `metadata=INTERNAL` are resolution-only state and are never serialized. |
+| `core/ast_utils.py` | Shared AST helpers: `unparse`, `format_call_args`, `terminal_name`, `decorator_name`, `literal_str`, `kwarg`, `first_paragraph`, and `if_branches` (condition labels for if/elif/else). |
+| `core/resolve.py` | `ProjectContext` lookup tables, `resolve_callee`, the reverse `called_by` index, and `build_call_steps` / `symbol_steps` (bounded call trees). |
+| `parsing/discover.py` | Safe file discovery (see below). |
+| `parsing/parse.py` | Per-file extraction: module name, imports, functions/methods/nested functions with signatures, and notebook cells. |
+| `parsing/parse_calls.py` | `CallCollector`: ordered call sites carrying `assigned_to`, `condition`, and `await`, plus `x = Cls(...)` bindings. |
+| `parsing/parse_nb.py` | Code-cell sources and markdown headings from `.ipynb` (outputs are never read), and `# %%` / `# COMMAND ----------` cells. |
 | `adapters/` | Turn parsed files into `Flow`s; `run_adapters` assigns owners, orders flows, and links them. |
 | `render.py` | `render_html` (injects JSON into `assets/viewer.html`) and `render_markdown`. |
 
-`scripts/` is a flat import root: `cli.py` puts it on `sys.path`, and modules import each other by bare name (`pyrightconfig.json` mirrors this).
+Dependencies point one way: `core` imports nothing from the other packages, `parsing` imports only `core`, and `adapters` import `core` and `parsing`.
+
+`scripts/` is the import root: `cli.py` puts it on `sys.path`, and modules import each other by package path (`from core.model import ...`). The packages have no `__init__.py`, except `adapters/`, which holds the adapter registry. `pyrightconfig.json` mirrors the import root.
 
 ## Discovery
 

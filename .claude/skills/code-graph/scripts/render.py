@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from model import Flow, FlowNode, ProjectGraph, StepItem, Symbol
+from core.model import Flow, FlowNode, ProjectGraph, StepItem, Symbol
 
 PLACEHOLDER = "__CODE_GRAPH_JSON__"
 VIEWER_TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "viewer.html"

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ast
 
-from ast_utils import (
+from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
+from core.ast_utils import (
     decorator_name,
     format_call_args,
     if_branches,
@@ -13,10 +14,8 @@ from ast_utils import (
     terminal_name,
     unparse,
 )
-from model import Flow, ParsedFile
-from resolve import ProjectContext, resolve_callee
-
-from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
+from core.model import Flow, ParsedFile
+from core.resolve import ProjectContext, resolve_callee
 
 
 def _is_shift(node: ast.AST) -> bool:

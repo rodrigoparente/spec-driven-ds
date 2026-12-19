@@ -1,0 +1,287 @@
+"""Cross-file symbol resolution, reverse caller index, and bounded call-tree expansion.
+
+Resolution is deterministic and never guesses: a call links to a project symbol only
+when exactly one target is justified by scope, imports, or a unique project-wide name.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import TypeVar
+
+from core.model import CallerRef, CallRef, ImportRef, ParsedFile, StepItem, Symbol
+
+ClassRef = tuple[str, str]  # (file path, dotted class name within the file)
+_T = TypeVar("_T")
+
+
+@dataclass
+class ProjectContext:
+    """Project-wide lookup tables shared by resolution and adapters."""
+
+    max_depth: int
+    files_by_path: dict[str, ParsedFile] = field(default_factory=dict)
+    files_by_module: dict[str, ParsedFile] = field(default_factory=dict)
+    symbols: dict[str, Symbol] = field(default_factory=dict)
+    symbols_by_qualname: dict[str, str] = field(default_factory=dict)
+    file_local_symbols: dict[str, dict[str, str]] = field(default_factory=dict)
+    nested_children: dict[str, dict[str, str]] = field(default_factory=dict)
+    class_methods: dict[ClassRef, dict[str, str]] = field(default_factory=dict)
+    unique_leaf: dict[str, str] = field(default_factory=dict)
+    file_import_aliases: dict[str, dict[str, str]] = field(default_factory=dict)
+    init_reexports: dict[str, dict[str, str]] = field(default_factory=dict)
+    class_by_qualname: dict[str, ClassRef] = field(default_factory=dict)
+    file_local_classes: dict[str, dict[str, ClassRef]] = field(default_factory=dict)
+    unique_class_leaf: dict[str, ClassRef] = field(default_factory=dict)
+    # Filled by the Airflow adapter; read by the script adapter.
+    referenced_script_files: set[str] = field(default_factory=set)
+
+
+def _is_init(path: str) -> bool:
+    return path == "__init__.py" or path.endswith("/__init__.py")
+
+
+def _absolute_module(pf: ParsedFile, imp: ImportRef) -> str:
+    if imp.level == 0:
+        return imp.module
+    is_pkg = _is_init(pf.path)
+    drop = max(0, imp.level - 1) if is_pkg else imp.level
+    parts = [] if (is_pkg and pf.module == "module") else pf.module.split(".")
+    base = parts[: len(parts) - min(drop, len(parts))]
+    return ".".join([*base, *imp.module.split(".")] if imp.module else base)
+
+
+def _import_aliases(pf: ParsedFile) -> dict[str, str]:
+    """Map each local import alias to the dotted name it refers to."""
+    aliases: dict[str, str] = {}
+    for imp in pf.imports:
+        if imp.is_star:
+            continue
+        mod = _absolute_module(pf, imp)
+        if imp.name:
+            aliases[imp.alias] = f"{mod}.{imp.name}" if mod else imp.name
+        elif imp.alias:
+            aliases[imp.alias] = mod if imp.has_asname else imp.alias
+    return aliases
+
+
+def build_context(files: list[ParsedFile], max_depth: int) -> ProjectContext:
+    """Build symbol tables, resolve every call site, and populate `called_by`."""
+    ctx = ProjectContext(max_depth, {f.path: f for f in files}, {f.module: f for f in files})
+    leaf_buckets: dict[str, list[str]] = {}
+    class_buckets: dict[str, list[ClassRef]] = {}
+
+    for pf in files:
+        ctx.file_import_aliases[pf.path] = _import_aliases(pf)
+        if _is_init(pf.path):
+            ctx.init_reexports[pf.module] = ctx.file_import_aliases[pf.path]
+        local_classes = ctx.file_local_classes.setdefault(pf.path, {})
+        for cname, cqual in pf.defined_classes.items():
+            ref = (pf.path, cname)
+            ctx.class_by_qualname[cqual] = local_classes[cname] = ref
+            if "." not in cname:
+                class_buckets.setdefault(cname, []).append(ref)
+        local_syms = ctx.file_local_symbols.setdefault(pf.path, {})
+        for sym in pf.symbols:
+            ctx.symbols[sym.id] = sym
+            ctx.symbols_by_qualname.setdefault(sym.qualname, sym.id)
+            if sym.parent_symbol_id:
+                ctx.nested_children.setdefault(sym.parent_symbol_id, {})[sym.name] = sym.id
+                continue
+            if sym.is_method:
+                ctx.class_methods.setdefault((pf.path, sym.class_name), {})[sym.name] = sym.id
+            else:
+                local_syms[sym.name] = sym.id
+            leaf_buckets.setdefault(sym.name, []).append(sym.id)
+
+    ctx.unique_leaf = {k: v[0] for k, v in leaf_buckets.items() if len(v) == 1}
+    ctx.unique_class_leaf = {k: v[0] for k, v in class_buckets.items() if len(v) == 1}
+    _resolve_all_calls(files, ctx)
+    return ctx
+
+
+def _lookup(qual: str, table: dict[str, _T], ctx: ProjectContext) -> _T | None:
+    """Look up a dotted name, following one hop of package `__init__.py` re-exports."""
+    if qual in table:
+        return table[qual]
+    parts = qual.split(".")
+    for idx in range(1, len(parts)):
+        reexports = ctx.init_reexports.get(".".join(parts[:idx]), {})
+        if target := reexports.get(parts[idx]):
+            cand = ".".join([target, *parts[idx + 1 :]])
+            if cand in table:
+                return table[cand]
+    return None
+
+
+def _expand_alias(dotted: str, aliases: dict[str, str]) -> str | None:
+    head, _, rest = dotted.partition(".")
+    if head not in aliases:
+        return None
+    return f"{aliases[head]}.{rest}" if rest else aliases[head]
+
+
+def _resolve_class(name: str, file_path: str, ctx: ProjectContext) -> ClassRef | None:
+    aliases = ctx.file_import_aliases.get(file_path, {})
+    if "." not in name and (ref := ctx.file_local_classes.get(file_path, {}).get(name)):
+        return ref
+    if expanded := _expand_alias(name, aliases):
+        return _lookup(expanded, ctx.class_by_qualname, ctx)
+    return None if "." in name else ctx.unique_class_leaf.get(name)
+
+
+def _receiver_class(
+    expr: ast.AST,
+    file_path: str,
+    ctx: ProjectContext,
+    var_classes: dict[str, ast.expr],
+    seen: frozenset[str] = frozenset(),
+) -> ClassRef | None:
+    """Infer the class of `Cls(...)`, `var` (bound to `Cls(...)`), or fluent `x.m()` chains."""
+    if isinstance(expr, ast.Call):
+        func = expr.func
+        if isinstance(func, (ast.Name, ast.Attribute)) and (
+            ref := _resolve_class(ast.unparse(func), file_path, ctx)
+        ):
+            return ref
+        if isinstance(func, ast.Attribute):
+            owner = _receiver_class(func.value, file_path, ctx, var_classes, seen)
+            if owner and (mid := ctx.class_methods.get(owner, {}).get(func.attr)):
+                return owner if ctx.symbols[mid].returns_self else None
+    elif isinstance(expr, ast.Name) and expr.id in var_classes and expr.id not in seen:
+        return _receiver_class(var_classes[expr.id], file_path, ctx, var_classes, seen | {expr.id})
+    return None
+
+
+def _resolve_bare(name: str, file_path: str, ctx: ProjectContext, owner_id: str) -> str | None:
+    cur: str | None = owner_id
+    while cur:  # enclosing nested-function scopes, innermost first
+        if nid := ctx.nested_children.get(cur, {}).get(name):
+            return nid
+        cur = ctx.symbols[cur].parent_symbol_id if cur in ctx.symbols else None
+    if lid := ctx.file_local_symbols.get(file_path, {}).get(name):
+        return lid
+    if aliased := ctx.file_import_aliases.get(file_path, {}).get(name):
+        return _lookup(aliased, ctx.symbols_by_qualname, ctx)
+    return ctx.unique_leaf.get(name)
+
+
+def resolve_callee(
+    callee: str,
+    file_path: str,
+    ctx: ProjectContext,
+    owner: Symbol | None = None,
+    var_classes: dict[str, ast.expr] | None = None,
+) -> str | None:
+    """Resolve a callee expression to a symbol id.
+
+    Precedence: enclosing nested scopes -> file-local -> imports (with `__init__`
+    re-exports) -> unique project-wide leaf name; `self.m()` / `cls.m()` within a class;
+    methods on receivers whose class is statically known.
+    """
+    if not callee or "[" in callee:
+        return None
+    var_classes = var_classes if var_classes is not None else (owner.var_classes if owner else {})
+    if "(" in callee:  # chained receiver such as `Cls(1).fit` or `get().run`
+        try:
+            expr = ast.parse(callee, mode="eval").body
+        except SyntaxError:
+            return None
+        if not isinstance(expr, ast.Attribute):
+            return None
+        cls_ref = _receiver_class(expr.value, file_path, ctx, var_classes)
+        return ctx.class_methods.get(cls_ref, {}).get(expr.attr) if cls_ref else None
+
+    if "." not in callee:
+        return _resolve_bare(callee, file_path, ctx, owner.id if owner else "")
+
+    parts = callee.split(".")
+    if len(parts) == 2:
+        head, attr = parts
+        if (
+            owner
+            and owner.class_name
+            and head in {owner.self_param, "self", "cls"}
+            and (mid := ctx.class_methods.get((file_path, owner.class_name), {}).get(attr))
+        ):
+            return mid
+        if head in var_classes:
+            cls_ref = _receiver_class(
+                var_classes[head], file_path, ctx, var_classes, frozenset({head})
+            )
+            if cls_ref:
+                return ctx.class_methods.get(cls_ref, {}).get(attr)
+    expanded = _expand_alias(callee, ctx.file_import_aliases.get(file_path, {}))
+    return _lookup(expanded, ctx.symbols_by_qualname, ctx) if expanded else None
+
+
+def _resolve_all_calls(files: list[ParsedFile], ctx: ProjectContext) -> None:
+    callers: dict[str, dict[tuple[str, str, int], CallerRef]] = {}
+
+    def link(call: CallRef, tid: str | None, ref: CallerRef) -> None:
+        call.target_symbol_id, call.is_internal = tid, tid is not None
+        if tid:
+            callers.setdefault(tid, {})[(ref.caller_id, ref.file, ref.line)] = ref
+
+    for pf in files:
+        cell_by_line = {c.line: cell for cell in pf.cells for c in cell.calls}
+        for sym in pf.symbols:
+            for c in sym.calls:
+                tid = resolve_callee(c.callee, pf.path, ctx, owner=sym)
+                link(c, tid, CallerRef(sym.id, sym.qualname, pf.path, c.line, "function"))
+        for c in pf.module_calls:
+            tid = resolve_callee(c.callee, pf.path, ctx, var_classes=pf.var_classes)
+            cell = cell_by_line.get(c.line)
+            label = f"{pf.path} ({cell.title})" if cell else pf.path
+            link(
+                c, tid, CallerRef(c.owner_id, label, pf.path, c.line, "cell" if cell else "module")
+            )
+
+    for sid, sym in ctx.symbols.items():
+        sym.called_by = sort_callers(callers.get(sid, {}).values())
+
+
+def sort_callers(refs: Iterable[CallerRef]) -> list[CallerRef]:
+    return sorted(refs, key=lambda r: (r.file, r.line, r.caller_id))
+
+
+def build_call_steps(
+    calls: list[CallRef],
+    ctx: ProjectContext,
+    active: frozenset[str] = frozenset(),
+    depth: int = 1,
+) -> list[StepItem]:
+    """Expand internal calls recursively up to `ctx.max_depth`, marking cycles."""
+    steps: list[StepItem] = []
+    for c in calls:
+        tid = c.target_symbol_id if c.target_symbol_id in ctx.symbols else None
+        cycle = tid is not None and tid in active
+        children = (
+            build_call_steps(ctx.symbols[tid].calls, ctx, active | {tid}, depth + 1)
+            if tid and not cycle and depth < ctx.max_depth
+            else []
+        )
+        steps.append(
+            StepItem(
+                label=f"await {c.callee}" if c.is_await else c.callee,
+                callee=c.callee,
+                args_text=c.args_text,
+                file=c.file,
+                line=c.line,
+                assigned_to=c.assigned_to,
+                condition=c.condition,
+                is_await=c.is_await,
+                is_internal=tid is not None,
+                is_cycle=cycle,
+                target_symbol_id=tid,
+                children=children,
+            )
+        )
+    return steps
+
+
+def symbol_steps(sym: Symbol, ctx: ProjectContext) -> list[StepItem]:
+    """Call tree rooted at `sym` (the symbol itself counts as active for cycle checks)."""
+    return build_call_steps(sym.calls, ctx, frozenset({sym.id}))
