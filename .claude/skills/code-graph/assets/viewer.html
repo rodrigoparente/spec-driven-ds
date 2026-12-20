@@ -120,6 +120,13 @@ svg#module-map.grabbing{cursor:grabbing}
 .card-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .step-row{display:flex;gap:14px;padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;scroll-margin-top:16px}
 .stage-divider{margin:32px 0 10px;padding:10px 16px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;scroll-margin-top:16px}
+.nav-sub{display:flex;flex-direction:column;gap:1px;margin:2px 0 8px 14px;padding-left:8px;border-left:1px solid var(--border)}
+.nav-sub-item{border:0;background:transparent;border-radius:5px;padding:4px 8px;font-size:12.5px;cursor:pointer;text-align:left;color:var(--text-secondary);display:flex;gap:8px;align-items:baseline}
+.nav-sub-item:hover{background:var(--surface-hover);color:var(--text)}
+.nav-sub-item[aria-current="page"]{color:var(--accent);font-weight:600;background:var(--accent-bg)}
+.nav-num{font:11px var(--mono);color:var(--text-muted);min-width:16px}
+.nav-stage{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin:8px 0 2px 8px}
+.file-head{display:flex;align-items:center;gap:10px;margin:20px 0 6px}
 .stage-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .stage-title{margin:0;font:700 15px var(--mono);overflow-wrap:anywhere}
 .stage-desc{margin:0;font-size:12.5px;color:var(--text-secondary)}
@@ -217,6 +224,8 @@ const FILE = Object.fromEntries(FILES.map((f) => [f.path, f]));
 const ENTRY = {};
 FLOWS.forEach((f) => { (ENTRY[f.file] = ENTRY[f.file] || []).push(f); });
 Object.values(ENTRY).forEach((a) => a.sort((x, y) => x.line - y.line));
+const NODE = {};
+FLOWS.forEach((f) => f.nodes.forEach((n) => { NODE[n.id] = { f, n }; }));
 const TINT = Object.fromEntries(FILES.map((f, i) => [f.path, "mod-t" + (i % 6)]));
 const KIND = { dag: "DAG", notebook: "Notebook", api: "API", cli: "CLI", script: "Script" };
 const FAMILIES = [["DAGs", ["dag"]], ["Notebooks", ["notebook"]], ["APIs / CLIs", ["api", "cli"]], ["Scripts", ["script"]]];
@@ -296,6 +305,7 @@ function route() {
 }
 function curView() {
   const { t, id } = st.cur;
+  if (t === "task" && NODE[id]) return { file: NODE[id].f.file, task: id };
   if (t === "flow" && FLOW[id]) return { file: FLOW[id].file, flow: id };
   if (t === "module" && FILE[id]) return { file: id };
   if (t === "fn" && SYMS[id]) return { file: SYMS[id].file, fn: id };
@@ -308,6 +318,7 @@ function render() {
   c.classList.toggle("overview-mode", !st.q && !v);
   nav();
   if (st.q) searchPage(m);
+  else if (v && v.task) taskPage(m, NODE[v.task].f, NODE[v.task].n);
   else if (v) filePage(m, FILE[v.file], v);
   else overview(m);
   if (!(v && (v.fn || v.flow)) || st.q) c.scrollTop = 0;
@@ -335,13 +346,35 @@ function nav() {
   };
   sec("Overview", [item("Project Map", "", () => go("overview"), on && !curView(), h("span", "nav-txt", "◆"))]);
   const v = on ? curView() : null;
-  FAMILIES.forEach(([label, kinds]) => sec(label, FILES.filter((f) => ENTRY[f.path] && kinds.includes(ENTRY[f.path][0].kind)).map((f) => {
-    const fl = ENTRY[f.path];
-    return item(fl.length === 1 && fl[0].kind === "dag" ? fl[0].title : short(f.path), fl.reduce((s, x) => s + x.nodes.length, 0), () => go("module", f.path),
-      Boolean(v && v.file === f.path), h("span", "mod-dot k-" + fl[0].kind), f.path);
+  FAMILIES.forEach(([label, kinds]) => sec(label, FILES.filter((f) => ENTRY[f.path] && kinds.includes(ENTRY[f.path][0].kind)).flatMap((f) => {
+    const fl = ENTRY[f.path], cur = Boolean(v && v.file === f.path);
+    const it = item(fl.length === 1 && fl[0].kind === "dag" ? fl[0].title : short(f.path), fl.reduce((s, x) => s + x.nodes.length, 0), () => go("module", f.path),
+      cur && !v.task, h("span", "mod-dot k-" + fl[0].kind), f.path);
+    return cur ? [it, subMenu(fl, v)] : [it];
   })));
   sec("Modules", FILES.filter((f) => !ENTRY[f.path]).map((f) => item(short(f.path), f.symbol_ids.length, () => go("module", f.path),
     Boolean(v && v.file === f.path), h("span", "mod-dot " + TINT[f.path]), f.path)));
+}
+
+function subMenu(fl, v) {
+  const box = h("div", "nav-sub"), add = (label, num, id) => {
+    const b = btn("nav-sub-item", null, () => (id ? go("task", id) : go("module", fl[0].file)));
+    if (id && v.task === id) b.setAttribute("aria-current", "page");
+    b.append(h("span", "nav-num", num), h("span", "nav-txt", label));
+    box.append(b);
+  };
+  if (fl.length > 1) {  // several entrypoints in one file (e.g. API handlers): one item each
+    fl.forEach((f) => { const b = btn("nav-sub-item", null, () => (f.nodes.length === 1 ? go("task", f.nodes[0].id) : go("flow", f.id))); b.append(h("span", "nav-txt", flowName(f))); if (f.nodes.length === 1 && v.task === f.nodes[0].id) b.setAttribute("aria-current", "page"); box.append(b); });
+    return box;
+  }
+  const f = fl[0], o = order(f), stage = (n) => n.group || "Stage " + (o.depth[n.id] + 1), byId = Object.fromEntries(f.nodes.map((n) => [n.id, n]));
+  const staged = f.kind === "dag" && (f.nodes.some((n) => n.group) || Math.max(...Object.values(o.depth)) + 1 < f.nodes.length);
+  let last = "";
+  o.ids.forEach((id, i) => {
+    if (staged && stage(byId[id]) !== last) { last = stage(byId[id]); box.append(h("div", "nav-stage", last)); }
+    add(byId[id].label, i + 1, id);
+  });
+  return box;
 }
 
 /* ---------- project map ---------- */
@@ -525,19 +558,20 @@ function overview(m) {
 }
 
 /* ---------- call trees ---------- */
-function calls(steps, force) {
+function calls(steps, force, open) {
   const vis = st.ext || force ? steps : steps.filter((s) => s.is_internal);
   if (!vis.length) return null;
   const list = h("div", "fn-call-list");
   vis.forEach((s) => {
     const row = h("div", "fn-call-row"), line = h("div", "chips");
     line.append(chip(s.label + "()", ":" + s.line, s.target_symbol_id && SYMS[s.target_symbol_id] ? () => go("fn", s.target_symbol_id) : null));
+    if (s.via) line.append(h("span", "badge par", "callback · " + s.via));
     if (s.assigned_to) line.append(h("span", "badge assign", "→ " + s.assigned_to));
     if (s.condition) line.append(h("span", "badge cond", "if " + s.condition));
     if (s.is_cycle) line.append(h("span", "badge cycle", "cycle"));
     row.append(line);
-    const kids = s.children && s.children.length ? calls(s.children, force) : null;
-    if (kids) row.append(det("Calls inside " + s.callee, kids, st.all));
+    const kids = s.children && s.children.length ? calls(s.children, force, open) : null;
+    if (kids) row.append(det("Calls inside " + s.callee, kids, st.all || open));
     else if (s.args_text) row.append(det("Args", h("div", "raw-args", s.callee + "(" + s.args_text + ")"), false));
     list.append(row);
   });
@@ -587,6 +621,8 @@ function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
   const row = h("div", "step-row"), main = h("div", "step-main"), steps = stepsOf(n), tree = steps.length ? calls(steps) : null, meta = nodeMeta(n);
   rows[n.id] = row;
   if (!single) main.append(h("div", "step-title", n.label));
+  meta.append(btn("btn sm", "Details →", () => go("task", n.id)));
+  if (n.group) meta.append(h("span", "badge par", n.group));
   if (!hideMeta) main.append(meta);
   const rel = (label, ids) => {
     if (!ids.length) return;
@@ -605,12 +641,52 @@ function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
   row.append(main);
   return row;
 }
+function taskPage(m, f, n) {
+  const box = h("div", "content-inner"), o = order(f), byId = Object.fromEntries(f.nodes.map((x) => [x.id, x])), sym = SYMS[n.target_symbol_id], steps = stepsOf(n);
+  const api = f.kind === "api" || f.kind === "cli", dag = f.kind === "dag", eyebrow = [h("span", "badge kind k-" + f.kind, KIND[f.kind] || f.kind)];
+  [n.operator, n.badge].filter((x) => x && x !== "API").forEach((x) => eyebrow.push(h("span", "badge neutral", x)));
+  if (n.group) eyebrow.push(h("span", "badge par", n.group));
+  const meta = [["flow", flowName(f)], ["step", o.ids.indexOf(n.id) + 1 + " of " + f.nodes.length], ["declared", base(f.file) + ":L" + n.line]];
+  if (dag) meta.push(["stage", n.group || String(o.depth[n.id] + 1)]);
+  box.append(pageHead(eyebrow, api && sym ? sym.name : n.label, n.docstring || (sym && sym.docstring.split("\n")[0]),
+    [btn("btn sm", "← " + (dag ? f.title : base(f.file)), () => go("module", f.file))].concat(toggles(true)), meta));
+  const rel = (label, ids) => {
+    if (!ids.length) return;
+    const r = h("div", "rel-row");
+    r.append(h("span", "rel-lbl", label), ...ids.map((id) => chip(byId[id].label, "", () => go("task", id))));
+    box.append(r);
+  };
+  rel("runs after", o.pre[n.id]);
+  rel("runs before", o.post[n.id]);
+  box.append(h("h2", "sec-heading", "Implementation"));
+  const impl = h("div", "chips");
+  if (sym) impl.append(chip((sym.class_name ? sym.class_name + "." : "") + sym.name + "()", base(sym.file) + ":L" + sym.line, () => go("fn", sym.id)), chip(sym.file, "", () => go("module", sym.file)));
+  if (n.target_file) impl.append(chip(n.target_file, "script", n.sub_flow_id ? () => go("flow", n.sub_flow_id) : () => go("module", n.target_file)));
+  box.append(impl.children.length ? impl : h("p", "empty", "No project code found for this step (library or empty operator)."));
+  const tree = steps.length ? calls(steps, false, true) : null;
+  box.append(h("h2", "sec-heading", "Execution flow"));
+  box.append(tree || h("p", "empty", steps.length ? "Only library calls (" + steps.length + ") — turn on “Show external” to list them." : "No calls found in this step."));
+  if (!tree && steps.length && st.ext) box.append(calls(steps, true, true));
+  const seen = new Set(), files = new Map(), walk = (id) => { if (id && SYMS[id] && !seen.has(id)) { seen.add(id); const s = SYMS[id]; files.set(s.file, (files.get(s.file) || []).concat(s)); } };
+  const dive = (arr) => arr.forEach((s) => { walk(s.target_symbol_id); dive(s.children || []); });
+  walk(n.target_symbol_id);
+  ((FLOW[n.sub_flow_id] || {}).nodes || []).forEach((x) => walk(x.target_symbol_id));
+  dive(steps);
+  if (seen.size) box.append(h("h2", "sec-heading", "Functions involved (" + seen.size + ")"));
+  files.forEach((arr, file) => {
+    const hd = h("div", "file-head"), list = h("div", "fn-list");
+    hd.append(btn("btn sm", file, () => go("module", file)), h("span", "line-num", arr.length + (arr.length === 1 ? " function" : " functions")));
+    arr.forEach((s) => list.append(fnAcc(s, st.all || s.id === n.target_symbol_id)));
+    box.append(hd, list);
+  });
+  m.append(box);
+}
 function flowSection(f, multi, anchors) {
   const sec = h("section"), o = order(f), rows = {}, byId = Object.fromEntries(f.nodes.map((n) => [n.id, n])), n0 = f.nodes[0];
   if (multi) {
     const d = h("div", "stage-divider"), top = h("div", "stage-top");
     top.append(h("span", "badge kind k-" + f.kind, (n0 && n0.badge) || KIND[f.kind] || f.kind), h("h2", "stage-title", flowName(f)), h("span", "line-num", "L" + f.line));
-    if (n0 && SYMS[n0.target_symbol_id]) top.append(btn("btn sm", "View function", () => go("fn", n0.target_symbol_id)));
+    if (n0) top.append(btn("btn sm", "Details →", () => go("task", n0.id)));
     d.append(top);
     if (f.docstring) d.append(h("p", "stage-desc", f.docstring.split("\n")[0]));
     sec.append(d);
@@ -653,6 +729,7 @@ function fnAcc(s, open) {
   block("Calls (" + s.calls.length + ")", s.calls.map((c) => {
     const r = h("div", "fn-call-row"), ln = h("div", "chips");
     ln.append(chip((c.is_await ? "await " : "") + c.callee + "()", ":" + c.line, c.target_symbol_id && SYMS[c.target_symbol_id] ? () => go("fn", c.target_symbol_id) : null));
+    if (c.via) ln.append(h("span", "badge par", "callback · " + c.via));
     if (c.assigned_to) ln.append(h("span", "badge assign", "→ " + c.assigned_to));
     if (c.condition) ln.append(h("span", "badge cond", "if " + c.condition));
     r.append(ln);
@@ -707,6 +784,7 @@ function searchPage(m) {
   };
   const sec = (label, rows) => { if (rows.length) { box.append(h("h2", "sec-heading", label + " (" + rows.length + ")")); rows.forEach((r) => box.append(r)); } };
   sec("Entrypoints", hit(FLOWS, (f) => flowName(f) + " " + f.file).map((f) => row(flowName(f), f.file + ":" + f.line, () => go("flow", f.id), f.kind)));
+  sec("Tasks", hit(Object.values(NODE).filter((x) => x.f.kind === "dag"), (x) => x.n.label + " " + x.n.operator).map((x) => row(x.n.label, flowName(x.f) + " · " + (x.n.operator || "task"), () => go("task", x.n.id), "dag")));
   sec("Modules", hit(FILES.filter((f) => !ENTRY[f.path]), (f) => f.path + " " + f.module).map((f) => row(f.path, f.module, () => go("module", f.path))));
   sec("Functions", hit(Object.values(SYMS), (s) => s.qualname + " " + (s.docstring || "")).map((s) => row(s.qualname, s.file + ":" + s.line, () => go("fn", s.id))));
   if (!box.querySelector(".flat-row")) box.append(h("p", "empty", "No matches."));

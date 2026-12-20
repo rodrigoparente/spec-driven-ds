@@ -155,7 +155,9 @@ def _receiver_class(
     return None
 
 
-def _resolve_bare(name: str, file_path: str, ctx: ProjectContext, owner_id: str) -> str | None:
+def _resolve_bare(
+    name: str, file_path: str, ctx: ProjectContext, owner_id: str, strict: bool = False
+) -> str | None:
     cur: str | None = owner_id
     while cur:  # enclosing nested-function scopes, innermost first
         if nid := ctx.nested_children.get(cur, {}).get(name):
@@ -165,7 +167,7 @@ def _resolve_bare(name: str, file_path: str, ctx: ProjectContext, owner_id: str)
         return lid
     if aliased := ctx.file_import_aliases.get(file_path, {}).get(name):
         return _lookup(aliased, ctx.symbols_by_qualname, ctx)
-    return ctx.unique_leaf.get(name)
+    return None if strict else ctx.unique_leaf.get(name)
 
 
 def resolve_callee(
@@ -174,8 +176,11 @@ def resolve_callee(
     ctx: ProjectContext,
     owner: Symbol | None = None,
     var_classes: dict[str, ast.expr] | None = None,
+    strict: bool = False,
 ) -> str | None:
     """Resolve a callee expression to a symbol id.
+
+    `strict` (callbacks passed as arguments) skips the unique-leaf-name guess.
 
     Precedence: enclosing nested scopes -> file-local -> imports (with `__init__`
     re-exports) -> unique project-wide leaf name; `self.m()` / `cls.m()` within a class;
@@ -195,7 +200,7 @@ def resolve_callee(
         return ctx.class_methods.get(cls_ref, {}).get(expr.attr) if cls_ref else None
 
     if "." not in callee:
-        return _resolve_bare(callee, file_path, ctx, owner.id if owner else "")
+        return _resolve_bare(callee, file_path, ctx, owner.id if owner else "", strict)
 
     parts = callee.split(".")
     if len(parts) == 2:
@@ -228,16 +233,27 @@ def _resolve_all_calls(files: list[ParsedFile], ctx: ProjectContext) -> None:
     for pf in files:
         cell_by_line = {c.line: cell for cell in pf.cells for c in cell.calls}
         for sym in pf.symbols:
+            params = {p.name for p in sym.params}
             for c in sym.calls:
-                tid = resolve_callee(c.callee, pf.path, ctx, owner=sym)
+                tid = None
+                if not (c.via and c.callee in params):
+                    tid = resolve_callee(c.callee, pf.path, ctx, owner=sym, strict=bool(c.via))
                 link(c, tid, CallerRef(sym.id, sym.qualname, pf.path, c.line, "function"))
+            sym.calls = [c for c in sym.calls if c.is_internal or not c.via]
         for c in pf.module_calls:
-            tid = resolve_callee(c.callee, pf.path, ctx, var_classes=pf.var_classes)
+            tid = resolve_callee(
+                c.callee, pf.path, ctx, var_classes=pf.var_classes, strict=bool(c.via)
+            )
             cell = cell_by_line.get(c.line)
             label = f"{pf.path} ({cell.title})" if cell else pf.path
             link(
                 c, tid, CallerRef(c.owner_id, label, pf.path, c.line, "cell" if cell else "module")
             )
+
+        keep = [c for c in pf.module_calls if c.is_internal or not c.via]
+        pf.module_calls = keep
+        for cell in pf.cells:
+            cell.calls = [c for c in cell.calls if c.is_internal or not c.via]
 
     for sid, sym in ctx.symbols.items():
         sym.called_by = sort_callers(callers.get(sid, {}).values())
@@ -275,6 +291,7 @@ def build_call_steps(
                 is_await=c.is_await,
                 is_internal=tid is not None,
                 is_cycle=cycle,
+                via=c.via,
                 target_symbol_id=tid,
                 children=children,
             )
@@ -285,3 +302,10 @@ def build_call_steps(
 def symbol_steps(sym: Symbol, ctx: ProjectContext) -> list[StepItem]:
     """Call tree rooted at `sym` (the symbol itself counts as active for cycle checks)."""
     return build_call_steps(sym.calls, ctx, frozenset({sym.id}))
+
+
+def class_method(cls_name: str, file_path: str, ctx: ProjectContext, *methods: str) -> str | None:
+    """Symbol id of the first of `methods` defined on project class `cls_name`."""
+    ref = _resolve_class(cls_name, file_path, ctx)
+    found = ctx.class_methods.get(ref, {}) if ref else {}
+    return next((found[m] for m in methods if m in found), None)

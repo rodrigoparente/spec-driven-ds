@@ -11,7 +11,13 @@ from pathlib import PurePosixPath
 
 from core.ast_utils import kwarg, terminal_name
 from core.model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
-from core.resolve import ProjectContext, build_call_steps, resolve_callee, symbol_steps
+from core.resolve import (
+    ProjectContext,
+    build_call_steps,
+    class_method,
+    resolve_callee,
+    symbol_steps,
+)
 from parsing.parse_calls import collect_expr_calls
 
 _PY_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)")
@@ -47,6 +53,7 @@ class TaskDef:
     call_node: ast.Call | None = None
     task_symbol_id: str | None = None
     args_text: str = ""
+    group: str = ""
 
 
 def topo_sort_tasks(
@@ -140,6 +147,12 @@ def _callable_symbol(node: ast.AST, pf: ParsedFile, ctx: ProjectContext) -> str 
 
 
 def _add_task_caller(sym: Symbol, task: TaskDef, pf: ParsedFile, flow_id: str) -> None:
+    end = getattr(task.call_node, "end_lineno", None) or task.line  # drop the module-level twin
+    sym.called_by[:] = [
+        c
+        for c in sym.called_by
+        if not (c.kind == "module" and c.file == pf.path and task.line <= c.line <= end)
+    ]
     sym.called_by.append(
         CallerRef(task.key, f"{pf.path}:{task.label}", pf.path, task.line, "task", flow_id)
     )
@@ -174,11 +187,14 @@ def task_to_flow_node(task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectC
         operator=task.operator,
         condition=task.condition,
         args_text=task.args_text,
+        group=task.group,
     )
     sym_id, py_callable = task.task_symbol_id, None
     if not sym_id and task.call_node is not None:
         py_callable = kwarg(task.call_node, "python_callable")
         sym_id = _callable_symbol(py_callable, pf, ctx) if py_callable is not None else None
+        if not sym_id:  # custom operator defined in the project: its `execute()` is the task body
+            sym_id = class_method(ast.unparse(task.call_node.func), pf.path, ctx, "execute", "poke")
     if sym_id and sym_id in ctx.symbols:
         sym = ctx.symbols[sym_id]
         _add_task_caller(sym, task, pf, flow_id)

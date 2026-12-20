@@ -102,7 +102,14 @@ class CallCollector:
             self.visit_expr(node.body, cond)
 
     def _push(
-        self, callee: str, args: str, node: ast.expr, assign: str, cond: str, aw: bool
+        self,
+        callee: str,
+        args: str,
+        node: ast.expr,
+        assign: str,
+        cond: str,
+        aw: bool,
+        via: str = "",
     ) -> None:
         self.records.append(
             CallRef(
@@ -115,26 +122,22 @@ class CallCollector:
                 assign,
                 cond,
                 aw,
+                via=via,
             )
         )
 
     def _record_call(self, call: ast.Call, cond: str, assigned_to: str, *, is_await: bool) -> None:
-        args_txt = format_call_args(call)
-        self._push(unparse(call.func), args_txt, call, assigned_to, cond, is_await)
-        # `df.pipe(fn)` invokes `fn`: record it as its own call site.
-        if (
-            isinstance(call.func, ast.Attribute)
-            and call.func.attr == "pipe"
-            and call.args
-            and isinstance(a0 := call.args[0], (ast.Name, ast.Attribute))
-        ):
-            self._push(unparse(a0), args_txt, a0, "", cond, False)
+        self._push(unparse(call.func), format_call_args(call), call, assigned_to, cond, is_await)
         self.visit_expr(call.func, cond)
         for expr in [*call.args, *(kw.value for kw in call.keywords)]:
             if isinstance(expr, ast.Lambda):
                 self._visit_lambda(expr, cond, include_body=True)
-            else:
-                self.visit_expr(expr, cond)
+                continue
+            if isinstance(expr, (ast.Name, ast.Attribute)):
+                # `pool.submit(fn)`, `Thread(target=fn)`, `df.pipe(fn)`: `fn` runs later. Kept
+                # only if it resolves to a project function (see `_resolve_all_calls`).
+                self._push(unparse(expr), "", expr, "", cond, False, via=unparse(call.func))
+            self.visit_expr(expr, cond)
 
 
 def collect_expr_calls(expr: ast.expr, owner_id: str, file_path: str) -> list[CallRef]:

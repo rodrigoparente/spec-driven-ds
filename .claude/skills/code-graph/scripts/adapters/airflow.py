@@ -17,6 +17,8 @@ from core.ast_utils import (
 from core.model import Flow, ParsedFile
 from core.resolve import ProjectContext, resolve_callee
 
+Ends = tuple[list[str], list[str]]  # (entry, exit) task keys of a wired expression
+
 
 def _is_shift(node: ast.AST) -> bool:
     return isinstance(node, ast.BinOp) and isinstance(node.op, (ast.RShift, ast.LShift))
@@ -39,6 +41,8 @@ class _AirflowExtractor:
         self.task_by_var: dict[str, str] = {}
         self.pending_calls: dict[str, tuple[ast.Call, str, str]] = {}  # var -> (call, dag, cond)
         self.raw_edges: list[tuple[str, str]] = []
+        self.group = ""  # current TaskGroup path
+        self.group_by_var: dict[str, str] = {}
         self.task_fns: dict[tuple[str | None, str], str] = {
             (s.parent_symbol_id, s.name): s.id for s in parsed.symbols if "task" in s.decorators
         }
@@ -76,12 +80,21 @@ class _AirflowExtractor:
                 self._visit_expr(s.value, dag, cond)
 
     def _visit_with(self, s: ast.With, dag: str, cond: str) -> None:
+        outer = self.group
         for item in s.items:
             ce = item.context_expr
+            var = item.optional_vars.id if isinstance(item.optional_vars, ast.Name) else ""
             if isinstance(ce, ast.Call) and terminal_name(ce.func) == "DAG":
-                var = item.optional_vars.id if isinstance(item.optional_vars, ast.Name) else ""
                 dag = self._add_dag(s.lineno, _dag_title(ce, var or f"dag_{s.lineno}"), var)
+            elif isinstance(ce, ast.Call) and terminal_name(ce.func) == "TaskGroup":
+                gid = literal_str(kwarg(ce, "group_id")) or literal_str(
+                    ce.args[0] if ce.args else None
+                )
+                self.group = f"{self.group} / {gid}" if self.group and gid else gid or self.group
+                if var:
+                    self.group_by_var[var] = self.group
         self._visit_block(s.body, dag, cond)
+        self.group = outer
 
     def _visit_dag_function(self, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         dec = next((d for d in fn.decorator_list if decorator_name(d) == "dag"), None)
@@ -123,7 +136,7 @@ class _AirflowExtractor:
         elif isinstance(expr, ast.Call) and terminal_name(expr.func) == "chain":
             groups = [self._operand(a, dag, cond) for a in expr.args]
             for left, right in zip(groups, groups[1:], strict=False):
-                self.raw_edges.extend((u, v) for u in left for v in right)
+                self.raw_edges.extend((u, v) for u in left[1] for v in right[0])
         elif isinstance(expr, ast.Call) and (task_sym := self._resolve_task_fn(expr.func, dag)):
             self._link_data_args(expr, self._register(expr, "", dag, cond, task_sym))
 
@@ -172,6 +185,7 @@ class _AirflowExtractor:
             call_node=call,
             task_symbol_id=sid,
             args_text=format_call_args(call),
+            group=self.group,
         )
         if var:
             self.task_by_var[var] = key
@@ -184,33 +198,48 @@ class _AirflowExtractor:
                 if isinstance(sub, ast.Name) and self.task_by_var.get(sub.id, dst) != dst:
                     self.raw_edges.append((self.task_by_var[sub.id], dst))
 
-    def _wire(self, expr: ast.expr, dag: str, cond: str) -> list[str]:
-        """Record `a >> b` / `a << b` edges; returns the rightmost operand's task keys."""
+    def _wire(self, expr: ast.expr, dag: str, cond: str) -> Ends:
+        """Record `a >> b` / `a << b` edges; returns the expression's (entry, exit) task keys."""
         if not (isinstance(expr, ast.BinOp) and _is_shift(expr)):
             return self._operand(expr, dag, cond)
         left, right = self._wire(expr.left, dag, cond), self._wire(expr.right, dag, cond)
-        src, dst = (left, right) if isinstance(expr.op, ast.RShift) else (right, left)
+        fwd = isinstance(expr.op, ast.RShift)
+        src, dst = (left[1], right[0]) if fwd else (right[1], left[0])
         self.raw_edges.extend((u, v) for u in src for v in dst)
-        return right
+        return (left[0], right[1]) if fwd else (right[0], left[1])
 
-    def _operand(self, expr: ast.expr, dag: str, cond: str) -> list[str]:
+    def _group_ends(self, group: str) -> Ends:
+        """Tasks of a TaskGroup with no in-group predecessor (entry) / successor (exit)."""
+        g = group + " / "
+        keys = [k for k, t in self.tasks.items() if (t.group + " / ").startswith(g)]
+        inner = [(u, v) for u, v in self.raw_edges if u in keys and v in keys]
+        has_in, has_out = {v for _, v in inner}, {u for u, _ in inner}
+        return [k for k in keys if k not in has_in], [k for k in keys if k not in has_out]
+
+    def _operand(self, expr: ast.expr, dag: str, cond: str) -> Ends:
         if isinstance(expr, (ast.List, ast.Tuple)):
-            return [t for e in expr.elts for t in self._operand(e, dag, cond)]
+            parts = [self._operand(e, dag, cond) for e in expr.elts]
+            return [k for p in parts for k in p[0]], [k for p in parts for k in p[1]]
         if isinstance(expr, ast.Call):
-            return [self._register(expr, "", dag, cond)]
+            key = [self._register(expr, "", dag, cond)]
+            return key, key
         if not isinstance(expr, ast.Name):
-            return []
+            return [], []
+        if expr.id in self.group_by_var:
+            return self._group_ends(self.group_by_var[expr.id])
         if expr.id in self.task_by_var:
-            return [self.task_by_var[expr.id]]
-        if expr.id in self.pending_calls:  # custom operator assigned earlier, e.g. `t = MyJob()`
+            key = [self.task_by_var[expr.id]]
+        elif expr.id in self.pending_calls:  # custom operator assigned earlier, e.g. `t = MyJob()`
             call, a_dag, a_cond = self.pending_calls[expr.id]
-            return [self._register(call, expr.id, a_dag or dag, a_cond or cond)]
-        key = f"task:{self.parsed.path}:{expr.lineno}:{expr.col_offset}:{expr.id}"
-        self.tasks[key] = TaskDef(
-            key, expr.id, expr.lineno, expr.col_offset, dag, expr.id, condition=cond
-        )
-        self.task_by_var[expr.id] = key
-        return [key]
+            key = [self._register(call, expr.id, a_dag or dag, a_cond or cond)]
+        else:
+            k = f"task:{self.parsed.path}:{expr.lineno}:{expr.col_offset}:{expr.id}"
+            pos = (expr.lineno, expr.col_offset)
+            self.tasks[k] = TaskDef(
+                k, expr.id, *pos, dag, expr.id, condition=cond, group=self.group
+            )
+            self.task_by_var[expr.id], key = k, [k]
+        return key, key
 
 
 class AirflowAdapter:

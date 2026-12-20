@@ -71,6 +71,7 @@ class CallRef:
     is_await: bool = False
     target_symbol_id: str | None = None
     is_internal: bool = False
+    via: str = ""  # set when a function is passed as an argument, not called: the receiving call
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,7 @@ class StepItem:
     is_await: bool = False
     is_internal: bool = False
     is_cycle: bool = False
+    via: str = ""
     target_symbol_id: str | None = None
     children: list[StepItem] = field(default_factory=list)
 
@@ -164,6 +166,7 @@ class FlowNode:
     condition: str = ""
     args_text: str = ""
     docstring: str = ""
+    group: str = ""  # Airflow TaskGroup path (the task's stage), if any
     steps: list[StepItem] = field(default_factory=list)
 
 

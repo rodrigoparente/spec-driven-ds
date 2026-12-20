@@ -632,6 +632,65 @@ if __name__ == "__main__":
     assert not (tmp_path / "docs" / "code-graph" / "onlyhtml.md").exists()
 
 
+def test_callbacks_custom_operators_and_task_groups(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    _write(proj / "lib" / "work.py", "def execute_something():\n    return heavy_step()\n\ndef heavy_step():\n    return 1\n\ndef payload():\n    return 2\n\ndef publish(x):\n    return x\n")
+    _write(
+        proj / "operators" / "report.py",
+        "from airflow.models import BaseOperator\nfrom lib.work import publish\n\n"
+        "class ReportOperator(BaseOperator):\n    def execute(self, context):\n"
+        "        return publish(self._build())\n\n    def _build(self):\n        return 1\n",
+    )
+    _write(
+        proj / "dags" / "pipe.py",
+        "from concurrent.futures import ThreadPoolExecutor\nfrom threading import Thread\n"
+        "from airflow import DAG\nfrom airflow.operators.empty import EmptyOperator\n"
+        "from airflow.operators.python import PythonOperator\n"
+        "from airflow.utils.task_group import TaskGroup\n"
+        "from operators.report import ReportOperator\nfrom lib.work import execute_something\n\n"
+        "def main():\n    payload = 1\n    print(payload)\n    def _generate():\n        return execute_something()\n"
+        "    with ThreadPoolExecutor() as pool:\n        pool.submit(_generate)\n"
+        "    Thread(target=_generate).start()\n\ndef prepare():\n    return 1\n\n"
+        'with DAG("pipe") as dag:\n    start = EmptyOperator(task_id="start")\n'
+        '    run = PythonOperator(task_id="run_main", python_callable=main)\n'
+        '    report = ReportOperator(task_id="report")\n'
+        '    with TaskGroup("quality") as qa:\n'
+        '        a = PythonOperator(task_id="check_a", python_callable=prepare)\n'
+        '        b = PythonOperator(task_id="check_b", python_callable=prepare)\n'
+        "        a >> b\n"
+        '    end = EmptyOperator(task_id="end")\n'
+        "    start >> run >> report >> qa >> end\n",
+    )
+    out = tmp_path / "out"
+    r = _run_cli(["--root", str(proj), "--out-dir", str(out), "--name", "cb"], tmp_path)
+    assert r.returncode == 0, r.stderr
+    data = _extract_json(out / "cb.html")
+    dag = next(f for f in data["flows"] if f["kind"] == "dag")
+    nodes = {n["label"]: n for n in dag["nodes"]}
+
+    # A function passed to a pool / Thread is listed, with everything it calls; plain
+    # variables that merely share a project function's name are not mistaken for callbacks.
+    run_steps = nodes["run_main"]["steps"]
+    callees = _flatten_step_callees(run_steps)
+    assert {"_generate", "execute_something", "heavy_step"} <= set(callees)
+    assert "payload" not in callees
+    assert {s["via"] for s in run_steps if s["callee"] == "_generate"} == {"pool.submit", "Thread"}
+
+    # Custom operator defined in another file: its execute() is the task body.
+    assert nodes["report"]["target_symbol_id"].endswith("ReportOperator.execute")
+    assert "publish" in _flatten_step_callees(nodes["report"]["steps"])
+
+    # TaskGroup membership and `task >> group >> task` wiring (entry / exit tasks only).
+    assert {nodes["check_a"]["group"], nodes["check_b"]["group"]} == {"quality"}
+    ids = {n["label"]: n["id"] for n in dag["nodes"]}
+    pairs = {(e["source"], e["target"]) for e in dag["edges"]}
+    assert (ids["report"], ids["check_a"]) in pairs and (ids["check_b"], ids["end"]) in pairs
+    assert (ids["report"], ids["check_b"]) not in pairs
+    # Task caller replaces the module-level duplicate.
+    prep = next(s for s in data["symbols"].values() if s["name"] == "prepare")
+    assert {cb["kind"] for cb in prep["called_by"]} == {"task"}
+
+
 def test_determinism_modularity_and_budgets(tmp_path: Path) -> None:
     _write(tmp_path / "mod.py", "def run():\n    return step()\ndef step():\n    return 1\nrun()\n")
     r1 = _run_cli(

@@ -58,7 +58,8 @@ def _step_lines(steps: list[StepItem], depth: int, out: list[str]) -> None:
     for s in steps:
         assigned = f" -> {_esc(s.assigned_to)}" if s.assigned_to else ""
         cond = f" [if {_esc(s.condition)}]" if s.condition else ""
-        tags = (" [cycle]" if s.is_cycle else "") + ("" if s.is_internal else " [ext]")
+        tags = (" [cycle]" if s.is_cycle else "") + (f" [via {_esc(s.via)}]" if s.via else "")
+        tags += "" if s.is_internal else " [ext]"
         out.append(
             f"{'  ' * depth}- {_esc(s.label)}(){assigned}{cond}{tags} ({_esc(s.file)}:{s.line})"
         )

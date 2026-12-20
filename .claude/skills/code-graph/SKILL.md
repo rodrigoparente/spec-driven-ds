@@ -15,7 +15,7 @@ Read-only static AST analyzer (`python3`, stdlib only) for mapping how execution
    python3 .claude/skills/code-graph/scripts/cli.py [paths...] --root .
    ```
    Flags: `--out-dir DIR` (default `<root>/docs/code-graph`), `--name NAME`, `--exclude GLOB` (repeatable), `--max-depth N` (default `4`), `--include-tests`, `--no-notebooks`, `--no-md`. On stdout it prints `files=… flows=… symbols=… calls=… skipped=…`.
-2. **Read the Markdown summary** (`docs/code-graph/<name>.md`). It lists flows (DAG wiring, ordered nodes, nested call steps tagged `[if …]`, `[ext]`, and `[cycle]`), function signatures, `calls`, and `called_by`.
+2. **Read the Markdown summary** (`docs/code-graph/<name>.md`). It lists flows (DAG wiring, ordered nodes, nested call steps tagged `[if …]`, `[ext]`, `[cycle]`, and `[via …]` for functions passed as callbacks), function signatures, `calls`, and `called_by`.
 3. **Respond concisely** with:
    - The key execution flows and module relationships, based only on the `.md` output (cite `file:line`).
    - A clickable link to the offline explorer (`docs/code-graph/<name>.html`).
