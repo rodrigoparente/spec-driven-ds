@@ -634,7 +634,10 @@ if __name__ == "__main__":
 
 def test_callbacks_custom_operators_and_task_groups(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
-    _write(proj / "lib" / "work.py", "def execute_something():\n    return heavy_step()\n\ndef heavy_step():\n    return 1\n\ndef payload():\n    return 2\n\ndef publish(x):\n    return x\n")
+    _write(
+        proj / "lib" / "work.py",
+        "def execute_something():\n    return heavy_step()\n\ndef heavy_step():\n    return 1\n\ndef payload():\n    return 2\n\ndef publish(x):\n    return x\n",
+    )
     _write(
         proj / "operators" / "report.py",
         "from airflow.models import BaseOperator\nfrom lib.work import publish\n\n"

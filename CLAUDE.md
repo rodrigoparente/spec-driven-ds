@@ -12,7 +12,7 @@ Lifecycle: **Brainstorm → Spec ↔ Code → Run**, plus optional add-ons. Skil
 | Summarize observed run outputs (`docs/reports/<NN-name>.md`) | `report` |
 | Research an external concept, paper, or tool (`docs/research/<NN-name>.md`) | `research` |
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
-| Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html`) | `code-graph` |
+| Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html` & `.md`) | `code-graph` |
 
 **ML playbook:** `crisp-ml` (`.claude/skills/crisp-ml/SKILL.md`, `user-invocable: false`) — optional CRISP-ML(Q) companion consulted *inside* `brainstorm`, `spec`, `code`, or `report` for ML work. Load only the 1–2 relevant phase references; never run standalone, replace a workflow skill, add its own handoff, or override an approved spec.
 
@@ -22,14 +22,14 @@ Lifecycle: **Brainstorm → Spec ↔ Code → Run**, plus optional add-ons. Skil
   - Skip loading only for Q&A, status updates, spec approvals/closeouts, and one-line fixes (e.g., typos, labels); non-trivial bug fixes use `code`.
   - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ crisp-ml: <phases>) — <purpose>.`).
 - **One stage per turn.** Finish the active workflow skill's deliverable and stop. Never chain workflow skills (e.g., `research` → `spec`, `spec` → `code`) without the user asking.
-- **The spec is the agreement.** `specs/<NN-name>.md` records what the user agreed to; only the user changes it.
+- **The spec is the agreement and intent.** `specs/<NN-name>.md` records what the user agreed to, *why* each step exists, and what was ruled out so `code` doesn't improvise arbitrary work; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (scoping answers and casual remarks like *"sounds good"* are not approval, and no `[OPEN]` items may remain). On *"approved"*, fill in any answers given with it, drop `*(proposed)*` tags, set `Status: approved`, and stop (*"approved, implement it"* → also implement).
   - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because the code can't follow it (e.g., missing column, parameter fails, better approach found): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.
   - **Fixes that keep the spec true** (bugs, typos, plot labels, formatting): just do them.
 - **Project overview.** `specs/context.md` is a 1–2 page project overview built from `.claude/skills/spec/assets/context-template.md`. Rewrite it in place, never append history, and create or edit it only when the user confirms.
 - **Closeout.** When the user confirms a spec is finished, set `Status: done` in the spec. If `specs/context.md` exists, move it into `Work So Far` as a one-sentence row, remove it from `Roadmap`, and refresh any sections whose facts changed.
 - **Clarify before producing.** Ask when goal, scope, or mode is unstated. Use plain text for open discovery questions and approval prompts; use `AskUserQuestion` for concrete choices, recommended option first.
-- **Evidence & honesty.** Never claim checks pass, a bug is fixed, or a metric holds without fresh output from this turn. Skip flattery; push back with technical reasons when a suggestion conflicts with the spec, the data, or simplicity.
+- **Evidence & honesty.** Never claim checks pass, a bug is fixed, or a metric holds without fresh output from this turn. Label defaults and assumptions honestly instead of inventing confident rationales for arbitrary choices. Skip flattery; push back with technical reasons when a suggestion conflicts with the spec, the data, or simplicity.
 
 ## Layout & Naming
 

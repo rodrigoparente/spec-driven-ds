@@ -20,10 +20,10 @@ Spec: specs/<NN-name>.md · Code: notebooks/py/<NN-name>.py (or src/) · Date: Y
 | ... | ... | ... |
 
 <!-- Embed saved figures if applicable: ![Caption](../figures/<NN-name>_<what>.png) -->
-<!-- Follow each table or figure with 1–3 sentences on the non-obvious pattern and *why* it matters (don't narrate every row). -->
+<!-- Follow each table or figure with 1–3 sentences on the non-obvious mechanism and *why* it matters (tables/charts carry the numbers—don't repeat them in prose or narrate every row). -->
 
 ## Analysis & Trade-offs
-<!-- Short connected paragraphs (2–4 sentences each, with descriptive ### subheadings if multiple topics): slice behavior, error modes, *why* patterns emerged, trade-offs, and limits on causal claims. -->
+<!-- Short connected paragraphs (2–4 sentences each, with descriptive ### subheadings if multiple topics): *how* the data or model produced the pattern, *why* it matters, *why* competing explanations or choices were ruled out (why not), and honest flags on uncertainty or limits on causal claims. -->
 
 ## Caveats & Limitations
 <!-- Constraints, edge cases, and assumptions that limit downstream decisions (given equal weight to wins): -->

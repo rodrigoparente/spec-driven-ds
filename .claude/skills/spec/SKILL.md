@@ -6,7 +6,7 @@ argument-hint: "[spec name or direction]"
 
 # Spec
 
-Turn a chosen direction into a short, verifiable agreement in `specs/<NN-name>.md`. If *what* to build or *how* is still open, stop and suggest `brainstorm`. Small changes to an approved spec don't need this skill: propose them in chat per `CLAUDE.md`.
+Turn a chosen direction into a short, verifiable intent and design agreement in `specs/<NN-name>.md`. If *what* to build or *how* is still open, stop and suggest `brainstorm`. Small changes to an approved spec don't need this skill: propose them in chat per `CLAUDE.md`.
 
 ## Process
 
@@ -18,13 +18,15 @@ Turn a chosen direction into a short, verifiable agreement in `specs/<NN-name>.m
 
 2. **Close small gaps.** If 1–2 concrete details are missing (e.g., scope boundary, success bar, key parameters), ask before drafting.
 
-3. **Draft from `assets/spec-template.md`.** Keep its 4 sections:
+3. **Draft from `assets/spec-template.md`.** Keep its 4 sections and ordered numbered `## Approach`:
    - Write each decision **in the section it affects**, with a short "— because …" when the reason isn't obvious (including layout exceptions).
-   - Mark unresolved points inline as `[OPEN: …]` and defaults you filled in as `*(proposed)*`.
+   - Give every numbered step in `## Approach` a decision-linked `*(intent: …)*` naming the concrete question or purpose it serves (never vague filler like *"inspect distributions"*), plus *how* it works and key parameters.
+   - Add a compact **`Why not:`** list (2–4 one-line bullets) capturing the main tempting alternatives deliberately skipped and why.
+   - Mark unresolved points inline as `[OPEN: …]` and agent-chosen defaults or assumptions as `*(proposed)*`—label arbitrary defaults honestly instead of inventing confident rationales.
    - In `## Checks`, list every deliverable plus the top 3–5 risks (e.g., leakage, join fan-out, silent row drops), each with where it lives and how it is verified.
    - Replace vague placeholders (e.g., `"TBD"`, `"handle edge cases"`, `"tune model"`) with concrete choices or `[OPEN]` items.
 
-4. **Self-check.** Confirm goal, contracts, approach, and checks agree with no contradictions, and that every success criterion has a check.
+4. **Self-check.** Confirm every step in `## Approach` earns its place (no arbitrary or unmotivated steps), goal/contracts/approach/checks agree with no contradictions, and every success criterion has a check.
 
 ## Handoff
 

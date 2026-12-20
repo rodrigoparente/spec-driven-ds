@@ -17,7 +17,7 @@ Verify generalization, calibration, robustness, interpretability, and software c
 
 ## Spec Checks & QA Gates
 - `Held-out test set meets acceptance bar with raw counts and uncertainty` · `notebooks/py/<NN-name>.py` or `src/eval.py` · `user run: held-out metrics & confusion/slice table`
-- `No critical slice falls below minimum guardrail threshold` · `src/eval.py` / `notebooks/` · `user run: slice audit table`
+- `No critical slice falls below minimum guardrail threshold` · `src/eval.py` / `notebooks/py/<NN-name>.py` · `user run: slice audit table`
 - `Inference outputs satisfy shape, finite, and range invariants` · `src/predict.py` · `tests/test_predict.py::test_output_invariants`
 - `Behavioral, perturbation, and invariance checks pass` · `src/predict.py` · `tests/test_predict.py::test_behavioral_robustness`
 - `Calibration curve and Brier/ECE logged on validation and holdout` · `notebooks/py/<NN-name>.py` or `src/eval.py` · `user run: printed calibration metrics & reliability plot`

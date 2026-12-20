@@ -15,7 +15,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
    - Read `specs/context.md` (if present), the spec, target files, and prior outputs (e.g., `nb_summary.py`, `data/` logs).
    - For ML work, consult `crisp-ml` (1–2 relevant phases) for implementation guardrails and diff review.
 
-2. **Implement simply and in scope.** Write flat, direct code that does what the spec says and nothing more—no speculative abstractions, extra config layers, or unrequested flags. Handle errors only at I/O or API boundaries; never swallow them (e.g., `except Exception: pass`).
+2. **Implement simply and in scope.** Write flat, direct code that does what the spec says and nothing more—every transform, metric, or figure must trace to an explicit intent in the spec (never silently add "nice-to-have" charts or unrequested analyses; propose them in chat instead). No speculative abstractions, extra config layers, or unrequested flags. Handle errors only at I/O or API boundaries; never swallow them (e.g., `except Exception: pass`).
    - **Setup at the top:** config, seeds (when used), and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`)—no scattered magic numbers or bare relative paths.
    - **Fail fast:** turn the spec's `## Checks` into inline `assert`s or explicit validation.
    - **Figures:** save to `FIGURES / f"{NAME}_<what>.png"` with clear titles and labels (matplotlib: save before `plt.show()`, `dpi=150, bbox_inches="tight"`).
@@ -40,7 +40,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 ## Handoff
 
 Reply with four parts, then stop:
-1. **Changes & judgment calls:** changed files, plus any non-trivial judgment calls and their cost if wrong.
+1. **Changes & judgment calls:** changed files, 2–4 tight bullets explaining *how* the core analytical logic works in plain language, plus any non-trivial micro-decisions made, *why not* the alternative, and their cost if wrong.
 2. **Checks:** walk every item in the spec's `## Checks` — ✅ verified (how), ⏳ needs the user's run, ❌ not done, or ⚠️ blocked (proposed spec edit or pre-existing drift). For bug fixes, list only the checks touched.
 3. **Verification:** exact commands run after the final edit and their observed results.
 4. **Run command:** exact command for the user (e.g., `uv run jupyter lab`, `uv run python -m src.<script>`, `uv run streamlit run ...`, `uv run uvicorn ...`), prefixed with `uv add <pkg> && ` if approved packages couldn't be installed here.

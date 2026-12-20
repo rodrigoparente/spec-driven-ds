@@ -21,8 +21,10 @@
 Ordered steps with key parameters and invariants. Include as relevant —
 modeling: split & leakage boundary, seeds, baseline & candidates, tuning budget, metrics & error slices;
 pipelines/services: run mode & trigger, idempotent writes, interfaces, train/serving parity, latency/resource limits.
-1. ...
+1. **<Step>** *(intent: <concrete question or decision it serves>)* — <how it works & key parameters>.
 2. ...
+
+- **Why not:** 2–4 one-line bullets on tempting alternatives deliberately skipped and why (label any arbitrary defaults as `*(proposed)*`).
 
 ## Checks
 Definition of done: every deliverable and the top 3–5 risks, each as `what must be true · where · how verified`

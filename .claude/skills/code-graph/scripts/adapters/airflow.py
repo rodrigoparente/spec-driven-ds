@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 
-from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
 from core.ast_utils import (
     decorator_name,
     format_call_args,
@@ -16,6 +15,8 @@ from core.ast_utils import (
 )
 from core.model import Flow, ParsedFile
 from core.resolve import ProjectContext, resolve_callee
+
+from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
 
 Ends = tuple[list[str], list[str]]  # (entry, exit) task keys of a wired expression
 

@@ -1,7 +1,5 @@
 """Flow adapters: each parsed file is owned by the first adapter that matches it.
-
-Adapters run in list order, which is also the display order of their flows. Airflow
-must run first: it records DAG-referenced scripts that the script adapter promotes.
+Runs in list order (display order); Airflow must run first to record DAG-referenced scripts.
 """
 
 from __future__ import annotations
@@ -9,12 +7,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Protocol
 
+from core.model import Flow, ParsedFile
+from core.resolve import ProjectContext, sort_callers
+
 from adapters.airflow import AirflowAdapter
 from adapters.decorated import DecoratedAdapter
 from adapters.notebook import NotebookAdapter
 from adapters.script import ScriptAdapter
-from core.model import Flow, ParsedFile
-from core.resolve import ProjectContext, sort_callers
 
 
 class Adapter(Protocol):

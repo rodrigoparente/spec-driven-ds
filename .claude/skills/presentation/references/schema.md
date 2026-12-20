@@ -8,7 +8,7 @@ See `assets/example.json` for a complete working deck covering `summary` (`numbe
 - **Localization:** For non-English decks, override `title` (and `kicker`, where shown) on `summary`, `tldr`, `agenda`, `section`, `conclusion`, and `thanks` (e.g., `"title": "Obrigado"`, `"kicker": "Seção"`).
 
 ## Fields (`?` = optional)
-- **Top-level theme:** `theme`: `"paper"` (warm editorial, Georgia + Calibri, default) \| `"swiss"` (clean minimalist white, Arial) \| `"forest"` (calm structured off-white, Georgia + Arial); `accent?`: `"#RRGGBB"`.
+- **Top-level options:** `theme`: `"paper"` (warm editorial, Georgia + Calibri, default) \| `"swiss"` (clean minimalist white, Arial) \| `"forest"` (calm structured off-white, Georgia + Arial); `accent?`: `"#RRGGBB"`; `notes?`: cover presenter notes string or `false` to disable notes deck-wide.
 - **Inline formatting:** `**bold**` and `` `code` `` work inside `bullets`, `lead`, `text`, `statement`, `flow`, `grid`, `table`, `subtitle`, `caption`, and `footnote`.
 - **Slide header & emphasis:** `kicker?`, `subtitle?`, `emphasis?`: `"default"` \| `"soft"` \| `"accent"`.
 - **Bullets (`bullets`):** Strings or `{text, sub?}` (2nd-level list); slide-level `lead?` intro line.

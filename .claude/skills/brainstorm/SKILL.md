@@ -18,16 +18,17 @@ Act as a discovery partner for DS and MLE work. Clarify the *why* and real const
    - For ML work, consult `crisp-ml` (1–2 relevant phases, typically Phase 1 plus the target phase) to sharpen questions, traps, and trade-offs.
 
 2. **Explore through multi-turn dialogue.**
-   - Start with 1–2 short **open** questions (no preset menus until the *why* is clear); say briefly how the answer changes what gets built. Switch to concise options (recommended first) once choices are concrete.
-   - After each reply, re-check `data/` or code if needed, recap what is settled vs. open, and label any default you propose.
+   - **Human-first framing:** Start with 1–2 short **open** questions inviting the user's own hunch, mental model, or expectation (what decision this informs, what they suspect the data will show) before proposing options or menus; say briefly how the answer changes what gets built.
+   - **Stay open until clear:** Stay in dialogue and ponderation as long as assumptions, necessity, or trade-offs are still settling—don't rush to multiple-choice menus or wrap up early. Switch to concise options (recommended first) only once choices are genuinely concrete.
+   - After each reply, re-check `data/` or code if needed, recap what is settled vs. open, and label any default or guess honestly instead of presenting it as settled.
    - Cover as relevant:
      - **Goal & failure signs:** decision served, "good enough" baseline, and silent failures (e.g., leakage-driven lift, features unavailable at scoring time).
      - **Evaluation & trade-offs:** metrics, error costs, data-quality checks, or latency/cost limits.
      - **Data & traps:** input shape, row grain, joins, leakage, sampling/label bias, schema drift, edge cases.
      - **Scope & operations:** simplest starting point, runtime target (e.g., notebook, batch job, Streamlit/FastAPI), and what is out of scope.
-   - Push back on hidden assumptions, premature complexity, mismatched metrics, and over-specifying later phases before earlier runs reveal the data or results.
+   - **Challenge necessity & surface *why not*:** Question any proposed analysis, feature, or branch that wouldn't change a decision; push back on hidden assumptions, premature complexity, mismatched metrics, and over-specifying later phases before earlier runs reveal the data or results.
 
-3. **Converge.** Compare 2–3 options starting with the simplest workable one (core idea, assumptions, pros/cons, main risks, relative effort) and recommend one with reasons.
+3. **Converge (when the user is ready).** Briefly check before wrapping up (e.g., *"Want to probe any assumption or alternative further, or ready to compare options and converge?"*). Compare 2–3 options starting with the simplest workable one (core idea, assumptions, pros/cons, *why not* the alternatives, main risks, relative effort) and recommend one with reasons.
    - **If multi-spec**, also propose a **spec roadmap** for the recommended option:
      - Ordered specs using descriptive slugs (e.g., `data-audit`, `baseline-model`, `scoring-pipeline` — `spec` assigns `NN` when drafted), each independently verifiable with a clear goal and output/handoff.
      - **Project-wide invariants** every spec must follow (e.g., target definition, split/leakage boundary, primary metric, shared schemas) for `Key Decisions`.
