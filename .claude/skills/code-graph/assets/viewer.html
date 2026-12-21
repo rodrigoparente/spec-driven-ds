@@ -27,7 +27,7 @@ button:focus-visible,summary:focus-visible,.m-box:focus-visible{outline:2px soli
 #content{flex:1 1 auto;min-width:0;height:100vh;overflow-y:auto;overscroll-behavior:contain;background:var(--bg)}
 #content.overview-mode{overflow:hidden;display:flex;flex-direction:column}
 #content.overview-mode>#main{flex:1 1 auto;display:flex;min-height:0}
-.content-inner{max-width:1180px;padding:28px 36px 80px}
+.content-inner{padding:28px 36px 80px}
 .mob-bar{display:none;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--surface-subtle);border-bottom:1px solid var(--border)}
 .sb-top{padding:16px 14px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:12px}
 .sb-brand{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
@@ -120,7 +120,7 @@ svg#module-map.grabbing{cursor:grabbing}
 .card-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .step-row{display:flex;gap:14px;padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;scroll-margin-top:16px}
 .stage-divider{margin:32px 0 10px;padding:10px 16px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;scroll-margin-top:16px}
-#subnav{flex:0 0 250px;background:var(--bg);border-right:1px solid var(--border);height:100vh;overflow-y:auto;overscroll-behavior:contain;padding:16px 8px 28px}
+#subnav{flex:0 0 var(--subw,250px);min-width:180px;max-width:40vw;background:var(--bg);border-right:1px solid var(--border);height:100vh;overflow-y:auto;overscroll-behavior:contain;padding:16px 8px 28px}
 .sub-head{padding:0 8px 12px;margin-bottom:8px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .sub-title{font-weight:700;font-size:13.5px;overflow-wrap:anywhere}
 .nav-sub{display:flex;flex-direction:column;gap:1px}
@@ -188,7 +188,7 @@ body{overflow:auto}
 .mob-bar{display:flex}
 #sidebar{display:none;flex:none;width:100%;max-width:100%;height:auto;border-right:0}
 #sidebar.open{display:flex}
-#subnav{flex:none;width:100%;height:auto;max-height:40vh;border-right:0;border-bottom:1px solid var(--border)}
+#subnav{flex:none;width:100%;max-width:100%;height:auto;max-height:40vh;border-right:0;border-bottom:1px solid var(--border)}
 .resizer{display:none}
 #content{height:auto}
 #content.overview-mode{height:76vh}
@@ -213,6 +213,7 @@ body{overflow:auto}
   </nav>
   <div class="resizer" id="resizer" title="Drag to resize menu"></div>
   <aside id="subnav" class="hidden" aria-label="Entrypoint steps"></aside>
+  <div class="resizer hidden" id="sub-resizer" title="Drag to resize submenu"></div>
   <main id="content"><div id="main"></div></main>
 </div>
 <script id="code-graph-data" type="application/json">__CODE_GRAPH_JSON__</script>
@@ -387,6 +388,7 @@ function renderSub(v) {
   const s = $("subnav"), fl = v && !st.q ? ENTRY[v.file] : null;
   s.replaceChildren();
   s.classList.toggle("hidden", !fl);
+  $("sub-resizer").classList.toggle("hidden", !fl);
   if (!fl) return;
   const head = h("div", "sub-head"), one = fl.length === 1 ? fl[0] : null;
   head.append(h("span", "badge kind k-" + fl[0].kind, KIND[fl[0].kind] || fl[0].kind), h("div", "sub-title", one && one.kind === "dag" ? one.title : short(v.file)));
@@ -407,7 +409,8 @@ function fileEdges() {
   Object.values(SYMS).forEach((s) => (s.calls || []).forEach((c) => { const t = SYMS[c.target_symbol_id]; if (t) add(s.file, t.file, t.name); }));
   FLOWS.forEach((f) => f.nodes.forEach((n) => {
     if (n.target_file) add(f.file, n.target_file, base(n.target_file));
-    if (!n.target_symbol_id) (n.steps || []).forEach((s) => { const t = SYMS[s.target_symbol_id]; if (t) add(f.file, t.file, t.name); });
+    if (n.target_symbol_id) { const t = SYMS[n.target_symbol_id]; if (t) add(f.file, t.file, t.name); }
+    else (n.steps || []).forEach((s) => { const t = SYMS[s.target_symbol_id]; if (t) add(f.file, t.file, t.name); });
   }));
   return Array.from(E.values());
 }
@@ -717,6 +720,22 @@ function flowSection(f, multi, anchors) {
 function sigText(s) {
   return "(" + (s.params || []).map((p) => (p.kind === "vararg" ? "*" : p.kind === "kwarg" ? "**" : "") + p.name + (p.annotation ? ": " + p.annotation : "") + (p.default ? " = " + p.default : "")).join(", ") + ")" + (s.returns ? " → " + s.returns : "");
 }
+function groupFnCalls(list) {
+  const map = new Map();
+  list.forEach((c) => {
+    const internal = Boolean(c.target_symbol_id && SYMS[c.target_symbol_id]);
+    const key = internal
+      ? "int:" + (c.is_await ? "a:" : "") + c.callee + ":" + c.target_symbol_id + ":" + (c.via || "") + ":" + (c.assigned_to || "") + ":" + (c.condition || "")
+      : "ext:" + (c.is_await ? "a:" : "") + c.callee;
+    let g = map.get(key);
+    if (!g) { g = { sample: c, internal, lines: [], assigns: new Set(), conds: new Set(), vias: new Set() }; map.set(key, g); }
+    g.lines.push(c.line);
+    if (c.assigned_to) g.assigns.add(c.assigned_to);
+    if (c.condition) g.conds.add(c.condition);
+    if (c.via) g.vias.add(c.via);
+  });
+  return Array.from(map.values());
+}
 function fnAcc(s, open) {
   const d = h("details", "fn-acc"), sum = h("summary", "fn-sum"), left = h("div", "fn-sum-left"), row = h("div", "fn-sig-row"), sig = h("span", "fn-sig"), right = h("div", "fn-sum-right"), body = h("div", "fn-body");
   d.open = open;
@@ -742,12 +761,21 @@ function fnAcc(s, open) {
     if (rows.length) { l.append(...rows); w.append(l); } else w.append(h("p", "empty", empty));
     body.append(w);
   };
-  block("Calls (" + s.calls.length + ")", s.calls.map((c) => {
-    const r = h("div", "fn-call-row"), ln = h("div", "chips");
-    ln.append(chip((c.is_await ? "await " : "") + c.callee + "()", ":" + c.line, c.target_symbol_id && SYMS[c.target_symbol_id] ? () => go("fn", c.target_symbol_id) : null));
-    if (c.via) ln.append(h("span", "badge par", "callback · " + c.via));
-    if (c.assigned_to) ln.append(h("span", "badge assign", "→ " + c.assigned_to));
-    if (c.condition) ln.append(h("span", "badge cond", "if " + c.condition));
+  const groupedCalls = groupFnCalls(s.calls || []);
+  const callHeading = groupedCalls.length < (s.calls || []).length
+    ? "Calls (" + groupedCalls.length + " · " + s.calls.length + " total)"
+    : "Calls (" + (s.calls || []).length + ")";
+  block(callHeading, groupedCalls.map((g) => {
+    const c = g.sample, r = h("div", "fn-call-row"), ln = h("div", "chips");
+    const uniq = Array.from(new Set(g.lines));
+    const loc = ":" + uniq.slice(0, 3).join(", :") + (uniq.length > 3 ? " +" + (uniq.length - 3) : "");
+    const ch = chip((c.is_await ? "await " : "") + c.callee + "()", loc, g.internal ? () => go("fn", c.target_symbol_id) : null);
+    if (g.lines.length > 1) ch.title = "Lines: " + uniq.join(", ");
+    ln.append(ch);
+    if (g.lines.length > 1) ln.append(h("span", "badge neutral", "×" + g.lines.length));
+    if (g.vias.size === 1) ln.append(h("span", "badge par", "callback · " + Array.from(g.vias)[0]));
+    if (g.assigns.size === 1) ln.append(h("span", "badge assign", "→ " + Array.from(g.assigns)[0]));
+    if (g.conds.size === 1) ln.append(h("span", "badge cond", "if " + Array.from(g.conds)[0]));
     r.append(ln);
     return r;
   }), "No calls.");
@@ -825,17 +853,25 @@ document.addEventListener("keydown", (e) => {
     if (typing) e.target.blur();
   }
 });
-(function resizer() {
-  const r = $("resizer");
+function bindResizer(resId, paneId, cssVar, minW, maxFrac) {
+  const r = $(resId), pane = $(paneId);
+  if (!r || !pane) return;
   r.addEventListener("pointerdown", (e) => {
     r.setPointerCapture(e.pointerId);
     r.classList.add("drag");
-    const mv = (ev) => $("sidebar").style.setProperty("--sbw", Math.max(220, Math.min(window.innerWidth * 0.46, ev.clientX)) + "px");
-    const up = () => { r.classList.remove("drag"); r.removeEventListener("pointermove", mv); r.removeEventListener("pointerup", up); };
+    const mv = (ev) => {
+      const w = ev.clientX - pane.getBoundingClientRect().left;
+      pane.style.setProperty(cssVar, Math.max(minW, Math.min(window.innerWidth * maxFrac, w)) + "px");
+      if (fitMap) fitMap();
+    };
+    const up = () => { r.classList.remove("drag"); r.removeEventListener("pointermove", mv); r.removeEventListener("pointerup", up); r.removeEventListener("pointercancel", up); };
     r.addEventListener("pointermove", mv);
     r.addEventListener("pointerup", up);
+    r.addEventListener("pointercancel", up);
   });
-})();
+}
+bindResizer("resizer", "sidebar", "--sbw", 220, 0.46);
+bindResizer("sub-resizer", "subnav", "--subw", 180, 0.40);
 const name = META.name || "Code Graph";
 $("sb-title").textContent = name;
 $("mob-title").textContent = name;

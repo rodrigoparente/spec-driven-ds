@@ -24,4 +24,4 @@ Read-only static AST analyzer (`python3`, stdlib only) for mapping how execution
 
 - **Never** make up, drop, or reorder edges, tasks, flows, or callers beyond what the script outputs. Calls marked `[ext]` were not resolved, so do not guess their targets.
 - **Never** execute or import project code. **Never** read `.env*`, `~/.ssh`, dot-directory agent trees (`.claude/`, `.agents/`, `.cursor/`), or raw `.ipynb` outputs directly.
-- Before changing the scripts, read [references/architecture.md](references/architecture.md). After changing them, run its verification commands.
+- Before changing the scripts, read [references/architecture.md](references/architecture.md). After changing them, run its verification command.

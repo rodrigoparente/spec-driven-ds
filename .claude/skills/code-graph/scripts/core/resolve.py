@@ -35,6 +35,7 @@ class ProjectContext:
     class_by_qualname: dict[str, ClassRef] = field(default_factory=dict)
     file_local_classes: dict[str, dict[str, ClassRef]] = field(default_factory=dict)
     unique_class_leaf: dict[str, ClassRef] = field(default_factory=dict)
+    unique_module_suffix: dict[str, str] = field(default_factory=dict)
     # Filled by the Airflow adapter; read by the script adapter.
     referenced_script_files: set[str] = field(default_factory=set)
 
@@ -53,28 +54,57 @@ def _absolute_module(pf: ParsedFile, imp: ImportRef) -> str:
     return ".".join([*base, *imp.module.split(".")] if imp.module else base)
 
 
-def _import_aliases(pf: ParsedFile) -> dict[str, str]:
+def _resolve_mod(mod: str, ctx: ProjectContext) -> str:
+    if not mod or mod in ctx.files_by_module:
+        return mod
+    return ctx.unique_module_suffix.get(mod, mod)
+
+
+def _import_aliases(pf: ParsedFile, ctx: ProjectContext) -> dict[str, str]:
     """Map each local import alias to the dotted name it refers to."""
     aliases: dict[str, str] = {}
     for imp in pf.imports:
         if imp.is_star:
             continue
         mod = _absolute_module(pf, imp)
+        resolved = _resolve_mod(mod, ctx) if imp.level == 0 else mod
         if imp.name:
-            aliases[imp.alias] = f"{mod}.{imp.name}" if mod else imp.name
+            target = f"{resolved}.{imp.name}" if resolved else imp.name
+            if imp.level == 0 and resolved == mod and target not in ctx.files_by_module:
+                target = ctx.unique_module_suffix.get(target, target)
+            aliases[imp.alias] = target
         elif imp.alias:
-            aliases[imp.alias] = mod if imp.has_asname else imp.alias
+            if imp.has_asname or "." not in mod:
+                aliases[imp.alias] = resolved
+            elif resolved != mod and resolved.endswith("." + mod):
+                aliases[imp.alias] = f"{resolved.removesuffix('.' + mod)}.{imp.alias}"
+            else:
+                aliases[imp.alias] = imp.alias
     return aliases
+
+
+def _build_unique_module_suffix(files: list[ParsedFile], ctx: ProjectContext) -> dict[str, str]:
+    suffix_buckets: dict[str, list[str]] = {}
+    for pf in files:
+        parts = pf.module.split(".")
+        for idx in range(1, len(parts)):
+            suffix_buckets.setdefault(".".join(parts[idx:]), []).append(pf.module)
+    return {
+        k: v[0]
+        for k, v in suffix_buckets.items()
+        if len(v) == 1 and k not in ctx.files_by_module
+    }
 
 
 def build_context(files: list[ParsedFile], max_depth: int) -> ProjectContext:
     """Build symbol tables, resolve every call site, and populate `called_by`."""
     ctx = ProjectContext(max_depth, {f.path: f for f in files}, {f.module: f for f in files})
+    ctx.unique_module_suffix = _build_unique_module_suffix(files, ctx)
     leaf_buckets: dict[str, list[str]] = {}
     class_buckets: dict[str, list[ClassRef]] = {}
 
     for pf in files:
-        ctx.file_import_aliases[pf.path] = _import_aliases(pf)
+        ctx.file_import_aliases[pf.path] = _import_aliases(pf, ctx)
         if _is_init(pf.path):
             ctx.init_reexports[pf.module] = ctx.file_import_aliases[pf.path]
         local_classes = ctx.file_local_classes.setdefault(pf.path, {})

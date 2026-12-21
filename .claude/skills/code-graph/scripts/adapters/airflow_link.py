@@ -21,6 +21,7 @@ from core.resolve import (
 from parsing.parse_calls import collect_expr_calls
 
 _PY_FILE_RE = re.compile(r"([A-Za-z0-9_./-]+\.py)")
+_PATH_CALLS = frozenset({"join", "Path", "PurePath", "PurePosixPath"})
 # Operator kwargs most likely to name the script a task runs; checked before the rest.
 _SCRIPT_KEYS = frozenset(
     {
@@ -88,11 +89,37 @@ def topo_sort_tasks(
     return ordered, [FlowEdge(u, v, "cycle" if pos[u] >= pos[v] else "dependency") for u, v in uniq]
 
 
+def _call_strings(node: ast.Call) -> list[str]:
+    recv = _strings(node.func.value) if isinstance(node.func, ast.Attribute) else []
+    args = [s for a in node.args for s in _strings(a)]
+    kws = [s for kw in node.keywords for s in _strings(kw.value)]
+    if len(args) >= 2 and terminal_name(node.func) in _PATH_CALLS and not recv:
+        return ["/".join(args), *args, *kws]
+    return [*recv, *args, *kws]
+
+
+def _binop_strings(node: ast.BinOp) -> list[str]:
+    left, right = _strings(node.left), _strings(node.right)
+    if isinstance(node.op, ast.Div) and left and right:
+        return [f"{left[-1].rstrip('/')}/{right[0].lstrip('/')}", *left, *right]
+    return [*left, *right]
+
+
 def _strings(node: ast.AST) -> list[str]:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
-    if isinstance(node, (ast.List, ast.Tuple)):
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
         return [s for elt in node.elts for s in _strings(elt)]
+    if isinstance(node, ast.Dict):
+        return [s for val in node.values if val is not None for s in _strings(val)]
+    if isinstance(node, ast.JoinedStr):
+        return [s for val in node.values for s in _strings(val)]
+    if isinstance(node, ast.FormattedValue):
+        return _strings(node.value)
+    if isinstance(node, ast.Call):
+        return _call_strings(node)
+    if isinstance(node, ast.BinOp):
+        return _binop_strings(node)
     return []
 
 
@@ -104,7 +131,22 @@ def _match_py_path(token: str, dag_file: str, ctx: ProjectContext) -> str | None
     if beside_dag in ctx.files_by_path:
         return beside_dag
     hits = [p for p in ctx.files_by_path if p.endswith("/" + norm)]
-    return hits[0] if len(hits) == 1 else None
+    if hits:
+        return hits[0] if len(hits) == 1 else None
+    suf = [p for p in ctx.files_by_path if norm.endswith("/" + p)]
+    if not suf:
+        return None
+    best = max(len(p) for p in suf)
+    longest = [p for p in suf if len(p) == best]
+    return longest[0] if len(longest) == 1 else None
+
+
+def _match_module(mod: str, ctx: ProjectContext) -> str | None:
+    if pf := ctx.files_by_module.get(mod):
+        return pf.path
+    if full := ctx.unique_module_suffix.get(mod):
+        return ctx.files_by_module[full].path
+    return None
 
 
 def _match_command(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | None:
@@ -120,8 +162,8 @@ def _match_command(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | N
     except ValueError:
         parts = text.split()
     for flag, mod in zip(parts, parts[1:], strict=False):
-        if flag == "-m" and mod in ctx.files_by_module:
-            return ctx.files_by_module[mod].path
+        if flag == "-m" and (hit := _match_module(mod, ctx)):
+            return hit
     return None
 
 
@@ -132,8 +174,8 @@ def _script_target(call: ast.Call, dag_file: str, ctx: ProjectContext) -> str | 
         if hit := _match_command(expr, dag_file, ctx):
             return hit
     module = kwarg(call, "module")
-    if isinstance(module, ast.Constant) and str(module.value) in ctx.files_by_module:
-        return ctx.files_by_module[str(module.value)].path
+    if isinstance(module, ast.Constant) and (hit := _match_module(str(module.value), ctx)):
+        return hit
     return None
 
 
