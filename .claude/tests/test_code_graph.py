@@ -10,6 +10,7 @@ CG_SCRIPTS = REPO_ROOT / ".claude" / "skills" / "code-graph" / "scripts"
 if str(CG_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(CG_SCRIPTS))
 
+from adapters.airflow import AirflowAdapter  # noqa: E402
 from adapters.airflow_link import _binop_strings  # noqa: E402
 from adapters.script import ScriptAdapter  # noqa: E402
 from cli import build_parser, run_pipeline  # noqa: E402
@@ -129,3 +130,180 @@ def test_end_to_end_pipeline_and_no_notebooks(tmp_path: Path) -> None:
     assert (out_dir / "demo.html").is_file()
     assert (out_dir / "demo.md").is_file()
     assert all(f.kind != "notebook" for f in graph.flows)
+
+
+def _parse_project(tmp_path: Path, files: dict[str, str]):
+    parsed = []
+    for rel, src in files.items():
+        fp = tmp_path / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(src, encoding="utf-8")
+        pf = parse_file(DiscoveredFile(fp, rel, False))
+        assert pf is not None
+        parsed.append(pf)
+    return parsed, build_context(parsed, max_depth=3)
+
+
+def test_resolve_same_name_package_and_module(tmp_path: Path) -> None:
+    _, ctx = _parse_project(
+        tmp_path,
+        {
+            "src/foo/__init__.py": "",
+            "src/foo/foo.py": (
+                "def run():\n"
+                "    return 1\n"
+                "class Worker:\n"
+                "    def work(self):\n"
+                "        return run()\n"
+            ),
+            "src/foo/utils.py": "def helper():\n    return 2\n",
+            "src/other.py": "def run():\n    return 99\n",
+            "dags/use_a.py": "from foo import run\nrun()\n",
+            "dags/use_b.py": "import foo\nfoo.run()\n",
+            "dags/use_c.py": "import foo as f\nf.run()\n",
+            "dags/use_d.py": "import foo\nfoo.foo.run()\n",
+            "dags/use_e.py": "from foo import foo\nfoo.run()\n",
+            "dags/use_f.py": "from foo import Worker\nWorker().work()\n",
+            "dags/use_g.py": "import foo\nfoo.Worker().work()\n",
+            "dags/use_h.py": "from foo import utils\nutils.helper()\n",
+            "dags/use_i.py": "import foo\nfoo.utils.helper()\n",
+        },
+    )
+    run_id = ctx.symbols_by_qualname["src.foo.foo.run"]
+    work_id = ctx.symbols_by_qualname["src.foo.foo.Worker.work"]
+    helper_id = ctx.symbols_by_qualname["src.foo.utils.helper"]
+
+    assert resolve_callee("run", "dags/use_a.py", ctx) == run_id
+    assert resolve_callee("foo.run", "dags/use_b.py", ctx) == run_id
+    assert resolve_callee("f.run", "dags/use_c.py", ctx) == run_id
+    assert resolve_callee("foo.foo.run", "dags/use_d.py", ctx) == run_id
+    assert resolve_callee("foo.run", "dags/use_e.py", ctx) == run_id
+    assert resolve_callee("Worker().work", "dags/use_f.py", ctx) == work_id
+    assert resolve_callee("foo.Worker().work", "dags/use_g.py", ctx) == work_id
+    assert resolve_callee("utils.helper", "dags/use_h.py", ctx) == helper_id
+    assert resolve_callee("foo.utils.helper", "dags/use_i.py", ctx) == helper_id
+
+    _, ctx2 = _parse_project(
+        tmp_path / "reexport",
+        {
+            "src/foo/__init__.py": (
+                "from .foo import run\n"
+                "from .utils import helper\n"
+                "def init_fn():\n"
+                "    return 0\n"
+            ),
+            "src/foo/foo.py": (
+                "def run():\n"
+                "    return 1\n"
+                "def only_in_mod():\n"
+                "    return 3\n"
+            ),
+            "src/foo/utils.py": "def helper():\n    return 2\n",
+            "dags/use_from.py": "from foo import run, helper, init_fn\nrun()\nhelper()\ninit_fn()\n",
+            "dags/use_mod.py": "import foo\nfoo.helper()\nfoo.init_fn()\nfoo.only_in_mod()\n",
+        },
+    )
+    assert resolve_callee("run", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.foo.run"
+    ]
+    assert resolve_callee("helper", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.utils.helper"
+    ]
+    assert resolve_callee("init_fn", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.init_fn"
+    ]
+    assert resolve_callee("foo.helper", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.utils.helper"
+    ]
+    assert resolve_callee("foo.init_fn", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.init_fn"
+    ]
+    assert resolve_callee("foo.only_in_mod", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
+        "src.foo.foo.only_in_mod"
+    ]
+
+
+def test_resolve_same_name_root_and_namespace_package(tmp_path: Path) -> None:
+    _, ctx = _parse_project(
+        tmp_path / "root_pkg",
+        {
+            "foo/__init__.py": "",
+            "foo/foo.py": "def run():\n    return 1\n",
+            "other.py": "def run():\n    return 2\n",
+            "use_from.py": "from foo import run\nrun()\n",
+            "use_mod.py": "import foo\nfoo.run()\n",
+        },
+    )
+    run_id = ctx.symbols_by_qualname["foo.foo.run"]
+    assert resolve_callee("run", "use_from.py", ctx) == run_id
+    assert resolve_callee("foo.run", "use_mod.py", ctx) == run_id
+
+    _, ns_ctx = _parse_project(
+        tmp_path / "ns_pkg",
+        {
+            "src/bar/bar.py": "def run():\n    return 1\n",
+            "src/bar/sub.py": "def helper():\n    return 2\n",
+            "other.py": "def run():\n    return 9\n",
+            "use_from.py": "from bar import run\nrun()\n",
+            "use_self.py": "from bar import bar\nbar.run()\n",
+            "use_sub.py": "from bar import sub\nsub.helper()\n",
+        },
+    )
+    bar_run = ns_ctx.symbols_by_qualname["src.bar.bar.run"]
+    sub_helper = ns_ctx.symbols_by_qualname["src.bar.sub.helper"]
+    assert resolve_callee("run", "use_from.py", ns_ctx) == bar_run
+    assert resolve_callee("bar.run", "use_self.py", ns_ctx) == bar_run
+    assert resolve_callee("sub.helper", "use_sub.py", ns_ctx) == sub_helper
+
+
+def test_resolve_same_name_ambiguity_stays_unresolved(tmp_path: Path) -> None:
+    _, dup_ctx = _parse_project(
+        tmp_path / "dup",
+        {
+            "src/foo/__init__.py": "def dup():\n    return 1\n",
+            "src/foo/foo.py": "def dup():\n    return 2\n",
+            "use.py": "from foo import dup\ndup()\n",
+        },
+    )
+    assert resolve_callee("dup", "use.py", dup_ctx) is None
+
+    _, conflict_ctx = _parse_project(
+        tmp_path / "conflict",
+        {
+            "src/foo/__init__.py": "",
+            "src/foo/foo.py": "def run():\n    return 1\n",
+            "other/foo.py": "def run():\n    return 2\n",
+            "use.py": "from foo import run\nrun()\n",
+        },
+    )
+    assert resolve_callee("run", "use.py", conflict_ctx) is None
+
+    _, sibling_ctx = _parse_project(
+        tmp_path / "sibling",
+        {
+            "src/foo.py": "def run():\n    return 1\n",
+            "src/foo/foo.py": "def run():\n    return 2\n",
+            "use.py": "from foo import run\nrun()\n",
+        },
+    )
+    assert resolve_callee("run", "use.py", sibling_ctx) is None
+
+
+def test_airflow_match_module_same_name_package(tmp_path: Path) -> None:
+    parsed, ctx = _parse_project(
+        tmp_path,
+        {
+            "src/etl/__init__.py": "",
+            "src/etl/etl.py": "def main():\n    return 0\n",
+            "dags/dag.py": (
+                "from airflow import DAG\n"
+                "from airflow.operators.bash import BashOperator\n"
+                "with DAG(dag_id='etl_dag'):\n"
+                "    run = BashOperator(task_id='run', bash_command='python -m etl')\n"
+            ),
+        },
+    )
+    dag_pf = next(pf for pf in parsed if pf.path == "dags/dag.py")
+    flows = AirflowAdapter().extract(dag_pf, ctx)
+    assert len(flows) == 1
+    assert flows[0].nodes[0].target_file == "src/etl/etl.py"

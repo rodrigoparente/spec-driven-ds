@@ -57,7 +57,7 @@ Dependencies point one way: `core` imports nothing from the other packages, `par
 
 `resolve_callee` returns a symbol id only when a single target is justified:
 
-1. Bare names: enclosing nested-function scopes → file-local functions → imports (including relative imports, flat unique-stem/suffix module resolution for non-relative imports when unambiguous, and one hop of `__init__.py` re-exports) → a project-wide leaf name that is unique.
+1. Bare names: enclosing nested-function scopes → file-local functions → imports (including relative imports, flat unique-stem/suffix module resolution for non-relative imports when unambiguous—including a package containing a same-named module such as `pkg/foo/__init__.py` and `pkg/foo/foo.py` when exactly one target matches—and one hop of `__init__.py` re-exports) → a project-wide leaf name that is unique.
 2. `self.m()` / `cls.m()` resolve to methods of the enclosing class.
 3. Receivers with a statically known class: `Cls(...).m()`, `x = Cls(...); x.m()`, type-annotated parameters and variables (unwrapping `Optional`, `| None`, `Union`, `Annotated`, forward-reference strings, and generic project classes; multi-type unions stay external), `self.<attr>` instance attributes, factory and classmethod return annotations, `with` context managers, and fluent chains through methods that `return self` or are annotated `-> Self` / `-> Cls`. Lookup walks enclosing scopes to module level, stopping at unannotated parameters that shadow outer bindings.
 4. Dotted import aliases (`import pkg.mod as m; m.f()`).

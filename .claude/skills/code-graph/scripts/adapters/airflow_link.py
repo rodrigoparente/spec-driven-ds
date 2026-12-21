@@ -13,9 +13,10 @@ from core.ast_utils import kwarg, literal_str, terminal_name, unparse
 from core.model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
 from core.resolve import (
     ProjectContext,
-    _resolve_mod,
+    _resolve_mod_candidates,
     build_call_steps,
     class_method,
+    is_init_file,
     resolve_callee,
     symbol_steps,
 )
@@ -145,9 +146,15 @@ def _match_py_path(token: str, dag_file: str, ctx: ProjectContext) -> str | None
 
 
 def _match_module(mod: str, ctx: ProjectContext) -> str | None:
-    resolved = _resolve_mod(mod, ctx)
-    pf = ctx.files_by_module.get(resolved)
-    return pf.path if pf else None
+    hits = [
+        ctx.files_by_module[m]
+        for m in _resolve_mod_candidates(mod, ctx)
+        if m in ctx.files_by_module
+    ]
+    non_init = [pf for pf in hits if not is_init_file(pf.path)]
+    if len(non_init) == 1:
+        return non_init[0].path
+    return hits[0].path if len(hits) == 1 else None
 
 
 def _match_command(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | None:

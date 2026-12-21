@@ -29,13 +29,13 @@ class ProjectContext:
     nested_children: dict[str, dict[str, str]] = field(default_factory=dict)
     class_methods: dict[ClassRef, dict[str, str]] = field(default_factory=dict)
     unique_leaf: dict[str, str] = field(default_factory=dict)
-    file_import_aliases: dict[str, dict[str, str]] = field(default_factory=dict)
-    init_reexports: dict[str, dict[str, str]] = field(default_factory=dict)
+    file_import_aliases: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+    init_reexports: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     class_by_qualname: dict[str, ClassRef] = field(default_factory=dict)
     file_local_classes: dict[str, dict[str, ClassRef]] = field(default_factory=dict)
     unique_class_leaf: dict[str, ClassRef] = field(default_factory=dict)
     class_attr_classes: dict[ClassRef, dict[str, ClassRef]] = field(default_factory=dict)
-    unique_module_suffix: dict[str, str] = field(default_factory=dict)
+    module_suffixes: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Filled by the Airflow adapter; read by the script adapter.
     referenced_script_files: set[str] = field(default_factory=set)
 
@@ -56,50 +56,90 @@ def _absolute_module(pf: ParsedFile, imp: ImportRef) -> str:
     return ".".join([*base, *imp.module.split(".")] if imp.module else base)
 
 
-def _resolve_mod(mod: str, ctx: ProjectContext) -> str:
-    if not mod or mod in ctx.files_by_module:
-        return mod
-    return ctx.unique_module_suffix.get(mod, mod)
+def _resolve_mod_candidates(mod: str, ctx: ProjectContext) -> tuple[str, ...]:
+    if not mod:
+        return ()
+    return ctx.module_suffixes.get(mod, (mod,))
 
 
-def _import_aliases(pf: ParsedFile, ctx: ProjectContext) -> dict[str, str]:
-    """Map each local import alias to the dotted name it refers to."""
-    aliases: dict[str, str] = {}
+def _from_import_targets(
+    imp: ImportRef, mod: str, mods: tuple[str, ...], ctx: ProjectContext
+) -> tuple[str, ...]:
+    targets = tuple(f"{m}.{imp.name}" for m in mods) if mods else (imp.name,)
+    if imp.level == 0:
+        raw = f"{mod}.{imp.name}" if mod else imp.name
+        if (
+            raw not in ctx.files_by_module
+            and not any(t in ctx.files_by_module for t in targets)
+            and (extra := ctx.module_suffixes.get(raw))
+        ):
+            return tuple(dict.fromkeys([*targets, *extra]))
+    return targets
+
+
+def _bare_import_targets(imp: ImportRef, mod: str, mods: tuple[str, ...]) -> tuple[str, ...]:
+    if imp.has_asname or "." not in mod:
+        return mods or (imp.alias,)
+    suffix = "." + mod
+    mapped = [
+        f"{m.removesuffix(suffix)}.{imp.alias}" if m != mod and m.endswith(suffix) else imp.alias
+        for m in mods
+    ]
+    return tuple(dict.fromkeys(mapped)) or (imp.alias,)
+
+
+def _import_aliases(pf: ParsedFile, ctx: ProjectContext) -> dict[str, tuple[str, ...]]:
+    """Map each local import alias to the candidate dotted names it may refer to."""
+    aliases: dict[str, tuple[str, ...]] = {}
     for imp in pf.imports:
         if imp.is_star:
             continue
         mod = _absolute_module(pf, imp)
-        resolved = _resolve_mod(mod, ctx) if imp.level == 0 else mod
+        mods = _resolve_mod_candidates(mod, ctx) if imp.level == 0 else ((mod,) if mod else ())
         if imp.name:
-            target = f"{resolved}.{imp.name}" if resolved else imp.name
-            if imp.level == 0 and resolved == mod and target not in ctx.files_by_module:
-                target = ctx.unique_module_suffix.get(target, target)
-            aliases[imp.alias] = target
+            aliases[imp.alias] = _from_import_targets(imp, mod, mods, ctx)
         elif imp.alias:
-            if imp.has_asname or "." not in mod:
-                aliases[imp.alias] = resolved
-            elif resolved != mod and resolved.endswith("." + mod):
-                aliases[imp.alias] = f"{resolved.removesuffix('.' + mod)}.{imp.alias}"
-            else:
-                aliases[imp.alias] = imp.alias
+            aliases[imp.alias] = _bare_import_targets(imp, mod, mods)
     return aliases
 
 
-def _build_unique_module_suffix(files: list[ParsedFile], ctx: ProjectContext) -> dict[str, str]:
+def _same_name_chain(suffix: str, mods: list[str], ctx: ProjectContext) -> tuple[str, ...] | None:
+    if "." in suffix or not mods:
+        return None
+    ordered = sorted(set(mods), key=lambda m: (len(m), m))
+    for a, b in zip(ordered, ordered[1:], strict=False):
+        pf = ctx.files_by_module.get(a)
+        if b != f"{a}.{suffix}" or pf is None or not is_init_file(pf.path) or pf.path == "__init__.py":
+            return None
+    while ordered[0] == f"{suffix}.{suffix}" or ordered[0].endswith(f".{suffix}.{suffix}"):
+        parent = ordered[0].removesuffix(f".{suffix}")
+        if parent in ctx.files_by_module:
+            break
+        ordered.insert(0, parent)
+    return tuple(ordered)
+
+
+def _build_module_suffixes(files: list[ParsedFile], ctx: ProjectContext) -> dict[str, tuple[str, ...]]:
     suffix_buckets: dict[str, list[str]] = {}
     for pf in files:
         parts = pf.module.split(".")
-        for idx in range(1, len(parts)):
+        for idx in range(len(parts)):
             suffix_buckets.setdefault(".".join(parts[idx:]), []).append(pf.module)
-    return {
-        k: v[0] for k, v in suffix_buckets.items() if len(v) == 1 and k not in ctx.files_by_module
-    }
+    resolved: dict[str, tuple[str, ...]] = {}
+    for suffix, mods in suffix_buckets.items():
+        uniq = sorted(set(mods), key=lambda m: (len(m), m))
+        if chain := _same_name_chain(suffix, uniq, ctx):
+            if len(chain) > 1 or suffix not in ctx.files_by_module:
+                resolved[suffix] = chain
+        elif len(uniq) == 1 and suffix not in ctx.files_by_module:
+            resolved[suffix] = (uniq[0],)
+    return resolved
 
 
 def build_context(files: list[ParsedFile], max_depth: int) -> ProjectContext:
     """Build symbol tables, resolve every call site, and populate `called_by`."""
     ctx = ProjectContext(max_depth, {f.path: f for f in files}, {f.module: f for f in files})
-    ctx.unique_module_suffix = _build_unique_module_suffix(files, ctx)
+    ctx.module_suffixes = _build_module_suffixes(files, ctx)
     leaf_buckets: dict[str, list[str]] = {}
     class_buckets: dict[str, list[ClassRef]] = {}
 
@@ -133,25 +173,38 @@ def build_context(files: list[ParsedFile], max_depth: int) -> ProjectContext:
     return ctx
 
 
-def _lookup[T](qual: str, table: dict[str, T], ctx: ProjectContext) -> T | None:
+def _lookup_one[T](qual: str, table: dict[str, T], ctx: ProjectContext) -> list[T]:
     """Look up a dotted name, following one hop of package `__init__.py` re-exports."""
     if qual in table:
-        return table[qual]
+        return [table[qual]]
+    hits: list[T] = []
     parts = qual.split(".")
     for idx in range(1, len(parts)):
         reexports = ctx.init_reexports.get(".".join(parts[:idx]), {})
-        if target := reexports.get(parts[idx]):
+        for target in reexports.get(parts[idx], ()):
             cand = ".".join([target, *parts[idx + 1 :]])
             if cand in table:
-                return table[cand]
-    return None
+                hits.append(table[cand])
+    return hits
 
 
-def _expand_alias(dotted: str, aliases: dict[str, str]) -> str | None:
+def _lookup[T](cands: tuple[str, ...], table: dict[str, T], ctx: ProjectContext) -> T | None:
+    """Resolve candidate dotted names only when every matching lookup agrees on one target."""
+    found: T | None = None
+    for qual in cands:
+        for hit in _lookup_one(qual, table, ctx):
+            if found is not None and hit != found:
+                return None
+            found = hit
+    return found
+
+
+def _expand_alias(dotted: str, aliases: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
     head, _, rest = dotted.partition(".")
-    if head not in aliases:
-        return None
-    return f"{aliases[head]}.{rest}" if rest else aliases[head]
+    targets = aliases.get(head)
+    if not targets:
+        return ()
+    return tuple(f"{t}.{rest}" for t in targets) if rest else targets
 
 
 def _resolve_class(name: str, file_path: str, ctx: ProjectContext) -> ClassRef | None:
