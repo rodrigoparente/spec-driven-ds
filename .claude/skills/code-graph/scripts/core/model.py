@@ -133,12 +133,14 @@ class ParsedFile:
     symbols: list[Symbol]
     module_calls: list[CallRef]
     cells: list[NotebookCell]
-    tree: ast.Module
-    defined_classes: dict[str, str] = field(default_factory=dict)
-    var_classes: dict[str, ast.expr] = field(default_factory=dict)
-    var_types: dict[str, ast.expr] = field(default_factory=dict)
-    cm_vars: set[str] = field(default_factory=set)
-    class_attr_types: dict[str, dict[str, ast.expr]] = field(default_factory=dict)
+    tree: ast.Module = field(metadata=INTERNAL)
+    defined_classes: dict[str, str] = field(default_factory=dict, metadata=INTERNAL)
+    var_classes: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
+    var_types: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
+    cm_vars: set[str] = field(default_factory=set, metadata=INTERNAL)
+    class_attr_types: dict[str, dict[str, ast.expr]] = field(
+        default_factory=dict, metadata=INTERNAL
+    )
 
 
 @dataclass
@@ -150,7 +152,6 @@ class StepItem:
     line: int
     assigned_to: str = ""
     condition: str = ""
-    is_await: bool = False
     is_internal: bool = False
     is_cycle: bool = False
     via: str = ""
@@ -170,9 +171,7 @@ class FlowNode:
     target_symbol_id: str | None = None
     target_file: str | None = None
     sub_flow_id: str | None = None
-    assigned_to: str = ""
     condition: str = ""
-    args_text: str = ""
     docstring: str = ""
     group: str = ""  # Airflow TaskGroup path (the task's stage), if any
     steps: list[StepItem] = field(default_factory=list)
@@ -183,7 +182,6 @@ class FlowEdge:
     source: str
     target: str
     kind: str = "sequence"  # sequence | dependency | cycle
-    label: str = ""
 
 
 @dataclass

@@ -9,13 +9,11 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TypeVar
 
-from core.ast_utils import unwrap_annotation_name
+from core.ast_utils import unparse, unwrap_annotation_name
 from core.model import CallerRef, CallRef, ImportRef, ParsedFile, StepItem, Symbol
 
 ClassRef = tuple[str, str]  # (file path, dotted class name within the file)
-_T = TypeVar("_T")
 
 
 @dataclass
@@ -52,7 +50,9 @@ def _absolute_module(pf: ParsedFile, imp: ImportRef) -> str:
     is_pkg = is_init_file(pf.path)
     drop = max(0, imp.level - 1) if is_pkg else imp.level
     parts = [] if (is_pkg and pf.module == "module") else pf.module.split(".")
-    base = parts[: len(parts) - min(drop, len(parts))]
+    if drop > len(parts):
+        return ""
+    base = parts[: len(parts) - drop]
     return ".".join([*base, *imp.module.split(".")] if imp.module else base)
 
 
@@ -92,9 +92,7 @@ def _build_unique_module_suffix(files: list[ParsedFile], ctx: ProjectContext) ->
         for idx in range(1, len(parts)):
             suffix_buckets.setdefault(".".join(parts[idx:]), []).append(pf.module)
     return {
-        k: v[0]
-        for k, v in suffix_buckets.items()
-        if len(v) == 1 and k not in ctx.files_by_module
+        k: v[0] for k, v in suffix_buckets.items() if len(v) == 1 and k not in ctx.files_by_module
     }
 
 
@@ -135,7 +133,7 @@ def build_context(files: list[ParsedFile], max_depth: int) -> ProjectContext:
     return ctx
 
 
-def _lookup(qual: str, table: dict[str, _T], ctx: ProjectContext) -> _T | None:
+def _lookup[T](qual: str, table: dict[str, T], ctx: ProjectContext) -> T | None:
     """Look up a dotted name, following one hop of package `__init__.py` re-exports."""
     if qual in table:
         return table[qual]
@@ -204,11 +202,37 @@ def _build_class_attrs(files: list[ParsedFile], ctx: ProjectContext) -> None:
         for sym in methods:
             table = ctx.class_attr_classes.setdefault((pf.path, sym.class_name), {})
             for attr, ann in sym.attr_types.items():
-                if attr not in table and (ref := _annotation_class(ann, pf.path, ctx, sym.class_name)):
+                if attr not in table and (
+                    ref := _annotation_class(ann, pf.path, ctx, sym.class_name)
+                ):
                     table[attr] = ref
             for attr, val in sym.attr_values.items():
                 if attr not in table and (ref := _receiver_class(val, pf.path, ctx, owner=sym)):
                     table[attr] = ref
+
+
+def _scope_var_class(
+    name: str,
+    file_path: str,
+    ctx: ProjectContext,
+    scope: Symbol | ParsedFile,
+    key: tuple[str, str],
+    seen: frozenset[tuple[str, str]],
+) -> ClassRef | None:
+    owner = scope if isinstance(scope, Symbol) else None
+    enclosing = owner.class_name if owner else ""
+    if ref := _annotation_class(scope.var_types.get(name), file_path, ctx, enclosing):
+        return ref
+    if name in scope.var_classes:
+        return _receiver_class(
+            scope.var_classes[name],
+            file_path,
+            ctx,
+            owner,
+            seen | {key},
+            unwrap_cm=name in scope.cm_vars,
+        )
+    return None
 
 
 def _var_class(
@@ -216,27 +240,17 @@ def _var_class(
     file_path: str,
     ctx: ProjectContext,
     owner: Symbol | None,
-    var_classes: dict[str, ast.expr] | None,
     seen: frozenset[tuple[str, str]],
 ) -> ClassRef | None:
-    if owner and owner.class_name and name in {owner.self_param, "self", "cls"}:
+    if owner and owner.class_name and owner.self_param and name == owner.self_param:
         return (file_path, owner.class_name)
-    if var_classes is not None:
-        key = ("", name)
-        if name in var_classes and key not in seen:
-            return _receiver_class(var_classes[name], file_path, ctx, owner, var_classes, seen | {key})
-        return None
     cur = owner
     while cur is not None:
         key = (cur.id, name)
         if key in seen:
             return None
-        if ref := _annotation_class(cur.var_types.get(name), file_path, ctx, cur.class_name):
+        if ref := _scope_var_class(name, file_path, ctx, cur, key, seen):
             return ref
-        if name in cur.var_classes:
-            return _receiver_class(
-                cur.var_classes[name], file_path, ctx, cur, None, seen | {key}, unwrap_cm=name in cur.cm_vars
-            )
         if any(p.name == name for p in cur.params):
             return None
         cur = ctx.symbols.get(cur.parent_symbol_id) if cur.parent_symbol_id else None
@@ -244,13 +258,7 @@ def _var_class(
     key = ("module", name)
     if pf is None or key in seen:
         return None
-    if ref := _annotation_class(pf.var_types.get(name), file_path, ctx):
-        return ref
-    if name in pf.var_classes:
-        return _receiver_class(
-            pf.var_classes[name], file_path, ctx, None, None, seen | {key}, unwrap_cm=name in pf.cm_vars
-        )
-    return None
+    return _scope_var_class(name, file_path, ctx, pf, key, seen)
 
 
 def _call_receiver_class(
@@ -258,14 +266,14 @@ def _call_receiver_class(
     file_path: str,
     ctx: ProjectContext,
     owner: Symbol | None,
-    var_classes: dict[str, ast.expr] | None,
     seen: frozenset[tuple[str, str]],
     *,
     unwrap_cm: bool = False,
 ) -> ClassRef | None:
     func = call.func
+    func_str = unparse(func)
     if isinstance(func, (ast.Name, ast.Attribute)) and (
-        ref := _resolve_class(ast.unparse(func), file_path, ctx)
+        ref := _resolve_class(func_str, file_path, ctx)
     ):
         return ref
     if isinstance(func, ast.Name):
@@ -273,14 +281,14 @@ def _call_receiver_class(
         sym = ctx.symbols.get(sid) if sid else None
         return _sym_return_class(sym, ctx, unwrap_cm=unwrap_cm) if sym else None
     if isinstance(func, ast.Attribute):
-        recv = _receiver_class(func.value, file_path, ctx, owner, var_classes, seen)
+        recv = _receiver_class(func.value, file_path, ctx, owner, seen)
         if recv and (mid := ctx.class_methods.get(recv, {}).get(func.attr)):
             return _sym_return_class(ctx.symbols[mid], ctx, unwrap_cm=unwrap_cm)
-        if (cls_ref := _resolve_class(ast.unparse(func.value), file_path, ctx)) and (
+        if (cls_ref := _resolve_class(unparse(func.value), file_path, ctx)) and (
             mid := ctx.class_methods.get(cls_ref, {}).get(func.attr)
         ):
             return _sym_return_class(ctx.symbols[mid], ctx, unwrap_cm=unwrap_cm)
-        expanded = _expand_alias(ast.unparse(func), ctx.file_import_aliases.get(file_path, {}))
+        expanded = _expand_alias(func_str, ctx.file_import_aliases.get(file_path, {}))
         sid = _lookup(expanded, ctx.symbols_by_qualname, ctx) if expanded else None
         if sid and sid in ctx.symbols:
             return _sym_return_class(ctx.symbols[sid], ctx, unwrap_cm=unwrap_cm)
@@ -292,20 +300,19 @@ def _receiver_class(
     file_path: str,
     ctx: ProjectContext,
     owner: Symbol | None = None,
-    var_classes: dict[str, ast.expr] | None = None,
     seen: frozenset[tuple[str, str]] = frozenset(),
     *,
     unwrap_cm: bool = False,
 ) -> ClassRef | None:
     """Infer the class of a receiver expression from constructors, annotations, or returns."""
     if isinstance(expr, ast.Await):
-        return _receiver_class(expr.value, file_path, ctx, owner, var_classes, seen, unwrap_cm=unwrap_cm)
+        return _receiver_class(expr.value, file_path, ctx, owner, seen, unwrap_cm=unwrap_cm)
     if isinstance(expr, ast.Call):
-        return _call_receiver_class(expr, file_path, ctx, owner, var_classes, seen, unwrap_cm=unwrap_cm)
+        return _call_receiver_class(expr, file_path, ctx, owner, seen, unwrap_cm=unwrap_cm)
     if isinstance(expr, ast.Name):
-        return _var_class(expr.id, file_path, ctx, owner, var_classes, seen)
+        return _var_class(expr.id, file_path, ctx, owner, seen)
     if isinstance(expr, ast.Attribute):
-        base = _receiver_class(expr.value, file_path, ctx, owner, var_classes, seen)
+        base = _receiver_class(expr.value, file_path, ctx, owner, seen)
         return ctx.class_attr_classes.get(base, {}).get(expr.attr) if base else None
     return None
 
@@ -330,7 +337,6 @@ def resolve_callee(
     file_path: str,
     ctx: ProjectContext,
     owner: Symbol | None = None,
-    var_classes: dict[str, ast.expr] | None = None,
     strict: bool = False,
 ) -> str | None:
     """Resolve a callee expression to a symbol id.
@@ -341,23 +347,23 @@ def resolve_callee(
     re-exports) -> unique project-wide leaf name; `self.m()` / `cls.m()` within a class;
     methods on receivers whose class is statically known.
     """
-    if not callee or "[" in callee:
+    if not callee:
         return None
-    if "(" in callee:  # chained receiver such as `Cls(1).fit` or `get().run`
+    if "(" in callee or "[" in callee:  # chained receiver such as `Factory(["a"]).run`
         try:
             expr = ast.parse(callee, mode="eval").body
         except SyntaxError:
             return None
         if not isinstance(expr, ast.Attribute):
             return None
-        cls_ref = _receiver_class(expr.value, file_path, ctx, owner, var_classes)
+        cls_ref = _receiver_class(expr.value, file_path, ctx, owner)
         return ctx.class_methods.get(cls_ref, {}).get(expr.attr) if cls_ref else None
 
     if "." not in callee:
         return _resolve_bare(callee, file_path, ctx, owner.id if owner else "", strict)
 
     parts = callee.split(".")
-    cls_ref = _var_class(parts[0], file_path, ctx, owner, var_classes, frozenset())
+    cls_ref = _var_class(parts[0], file_path, ctx, owner, frozenset())
     for attr in parts[1:-1]:
         cls_ref = ctx.class_attr_classes.get(cls_ref, {}).get(attr) if cls_ref else None
     if cls_ref and (mid := ctx.class_methods.get(cls_ref, {}).get(parts[-1])):
@@ -436,7 +442,6 @@ def build_call_steps(
                 line=c.line,
                 assigned_to=c.assigned_to,
                 condition=c.condition,
-                is_await=c.is_await,
                 is_internal=tid is not None,
                 is_cycle=cycle,
                 via=c.via,

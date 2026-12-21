@@ -371,15 +371,21 @@ function subMenu(fl, v) {
   };
   add("Overview", "", null);
   if (fl.length > 1) {  // several entrypoints in one file (e.g. API handlers): one item each
-    fl.forEach((f) => { const b = btn("nav-sub-item", null, () => (f.nodes.length === 1 ? go("task", f.nodes[0].id) : go("flow", f.id))); b.append(h("span", "nav-txt", flowName(f))); if (f.nodes.length === 1 && v.task === f.nodes[0].id) b.setAttribute("aria-current", "page"); box.append(b); });
+    fl.forEach((f) => {
+      const b = btn("nav-sub-item", null, () => (f.nodes.length === 1 ? go("task", f.nodes[0].id) : go("flow", f.id)));
+      b.append(h("span", "nav-txt", flowName(f)));
+      if ((f.nodes.length === 1 && v.task === f.nodes[0].id) || v.flow === f.id) b.setAttribute("aria-current", "page");
+      box.append(b);
+    });
     return box;
   }
-  const f = fl[0], o = order(f), stage = (n) => n.group || "Stage " + (o.depth[n.id] + 1), byId = Object.fromEntries(f.nodes.map((n) => [n.id, n]));
+  const f = fl[0], o = order(f), stage = (n) => n.group || "Stage " + (o.depth[n.id] + 1);
   const staged = f.kind === "dag" && (f.nodes.some((n) => n.group) || Math.max(...Object.values(o.depth)) + 1 < f.nodes.length);
   let last = "";
   o.ids.forEach((id, i) => {
-    if (staged && stage(byId[id]) !== last) { last = stage(byId[id]); box.append(h("div", "nav-stage", last)); }
-    add(byId[id].label, i + 1, id);
+    const node = NODE[id];
+    if (staged && stage(node) !== last) { last = stage(node); box.append(h("div", "nav-stage", last)); }
+    add(node.label, i + 1, id);
   });
   return box;
 }
@@ -601,7 +607,6 @@ function nodeMeta(n) {
   if (n.operator) meta.append(h("span", "badge neutral", n.operator));
   if (n.badge) meta.append(h("span", "badge neutral", n.badge));
   if (n.condition) meta.append(h("span", "badge cond", "if " + n.condition));
-  if (n.assigned_to) meta.append(h("span", "badge assign", "→ " + n.assigned_to));
   const sym = n.target_symbol_id && SYMS[n.target_symbol_id];
   if (sym) meta.append(chip(sym.name + "()", ":" + sym.line, () => go("fn", sym.id)));
   if (n.target_file) meta.append(chip(n.target_file, n.sub_flow_id ? "→" : "", n.sub_flow_id ? () => go("flow", n.sub_flow_id) : (FILE[n.target_file] ? () => go("module", n.target_file) : null)));
@@ -620,8 +625,10 @@ function flowName(f) {
 }
 function flash(el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
 function jump(el) { el.scrollIntoView({ block: "start" }); flash(el); }
+const _orderCache = new Map();
 function order(f) {
-  const idx = Object.fromEntries(f.nodes.map((n, i) => [n.id, i])), pre = {}, post = {}, indeg = {}, depth = {}, out = [];
+  if (_orderCache.has(f.id)) return _orderCache.get(f.id);
+  const idx = Object.fromEntries(f.nodes.map((n, i) => [n.id, i])), pre = {}, post = {}, indeg = {}, depth = {}, out = [], seen = new Set();
   f.nodes.forEach((n) => { pre[n.id] = []; post[n.id] = []; indeg[n.id] = 0; depth[n.id] = 0; });
   f.edges.filter((e) => e.kind !== "cycle" && idx[e.source] !== undefined && idx[e.target] !== undefined).forEach((e) => {
     post[e.source].push(e.target); pre[e.target].push(e.source); indeg[e.target] += 1;
@@ -630,11 +637,19 @@ function order(f) {
   while (ready.length) {
     ready.sort((a, b) => idx[a] - idx[b]);
     const u = ready.shift();
-    out.push(u);
+    out.push(u); seen.add(u);
     post[u].forEach((v) => { depth[v] = Math.max(depth[v], depth[u] + 1); indeg[v] -= 1; if (!indeg[v]) ready.push(v); });
   }
-  f.nodes.forEach((n) => { if (!out.includes(n.id)) out.push(n.id); });
-  return { ids: out, pre, post, depth };
+  f.nodes.forEach((n) => { if (!seen.has(n.id)) out.push(n.id); });
+  const res = { ids: out, pre, post, depth };
+  _orderCache.set(f.id, res);
+  return res;
+}
+function relRow(parent, label, ids, onClick) {
+  if (!ids.length) return;
+  const r = h("div", "rel-row");
+  r.append(h("span", "rel-lbl", label), ...ids.map((id) => chip(NODE[id].label, "", () => onClick(id))));
+  parent.append(r);
 }
 function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
   const row = h("div", "step-row"), main = h("div", "step-main"), steps = stepsOf(n), tree = steps.length ? calls(steps) : null, meta = nodeMeta(n);
@@ -643,15 +658,8 @@ function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
   meta.append(btn("btn sm", "Details →", () => go("task", n.id)));
   if (n.group) meta.append(h("span", "badge par", n.group));
   if (!hideMeta) main.append(meta);
-  const rel = (label, ids) => {
-    if (!ids.length) return;
-    const r = h("div", "rel-row");
-    r.append(h("span", "rel-lbl", label));
-    ids.forEach((id) => r.append(chip(byId[id].label, "", () => jump(rows[id]))));
-    main.append(r);
-  };
-  rel("runs after", o.pre[n.id]);
-  rel("runs before", o.post[n.id]);
+  relRow(main, "runs after", o.pre[n.id], (id) => jump(rows[id]));
+  relRow(main, "runs before", o.post[n.id], (id) => jump(rows[id]));
   if (f.kind === "dag" && f.nodes.filter((x) => o.depth[x.id] === o.depth[n.id]).length > 1) meta.append(h("span", "badge par", "parallel"));
   if (tree) main.append(f.kind === "notebook" ? det("Call steps", tree, st.all || num === 1) : tree);
   else if (steps.length) main.append(det("Library calls (" + steps.length + ")", calls(steps, true), false));
@@ -661,31 +669,25 @@ function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
   return row;
 }
 function taskPage(m, f, n) {
-  const box = h("div", "content-inner"), o = order(f), byId = Object.fromEntries(f.nodes.map((x) => [x.id, x])), sym = SYMS[n.target_symbol_id], steps = stepsOf(n);
-  const api = f.kind === "api" || f.kind === "cli", dag = f.kind === "dag", eyebrow = [h("span", "badge kind k-" + f.kind, KIND[f.kind] || f.kind)];
-  [n.operator, n.badge].filter((x) => x && x !== "API").forEach((x) => eyebrow.push(h("span", "badge neutral", x)));
+  const box = h("div", "content-inner"), o = order(f), sym = SYMS[n.target_symbol_id], steps = stepsOf(n);
+  const kindLabel = KIND[f.kind] || f.kind;
+  const api = f.kind === "api" || f.kind === "cli", dag = f.kind === "dag", eyebrow = [h("span", "badge kind k-" + f.kind, kindLabel)];
+  [n.operator, n.badge].filter((x) => x && x !== kindLabel).forEach((x) => eyebrow.push(h("span", "badge neutral", x)));
   if (n.group) eyebrow.push(h("span", "badge par", n.group));
   const meta = [["flow", flowName(f)], ["step", o.ids.indexOf(n.id) + 1 + " of " + f.nodes.length], ["declared", base(f.file) + ":L" + n.line]];
   if (dag) meta.push(["stage", n.group || String(o.depth[n.id] + 1)]);
-  box.append(pageHead(eyebrow, api && sym ? sym.name : n.label, n.docstring || (sym && sym.docstring.split("\n")[0]),
+  box.append(pageHead(eyebrow, api && sym ? sym.name : n.label, n.docstring || (sym && sym.docstring),
     [btn("btn sm", "← " + (dag ? f.title : base(f.file)), () => go("module", f.file))].concat(toggles(true)), meta));
-  const rel = (label, ids) => {
-    if (!ids.length) return;
-    const r = h("div", "rel-row");
-    r.append(h("span", "rel-lbl", label), ...ids.map((id) => chip(byId[id].label, "", () => go("task", id))));
-    box.append(r);
-  };
-  rel("runs after", o.pre[n.id]);
-  rel("runs before", o.post[n.id]);
+  relRow(box, "runs after", o.pre[n.id], (id) => go("task", id));
+  relRow(box, "runs before", o.post[n.id], (id) => go("task", id));
   box.append(h("h2", "sec-heading", "Implementation"));
   const impl = h("div", "chips");
   if (sym) impl.append(chip((sym.class_name ? sym.class_name + "." : "") + sym.name + "()", base(sym.file) + ":L" + sym.line, () => go("fn", sym.id)), chip(sym.file, "", () => go("module", sym.file)));
-  if (n.target_file) impl.append(chip(n.target_file, "script", n.sub_flow_id ? () => go("flow", n.sub_flow_id) : () => go("module", n.target_file)));
+  if (n.target_file) impl.append(chip(n.target_file, "script", n.sub_flow_id ? () => go("flow", n.sub_flow_id) : (FILE[n.target_file] ? () => go("module", n.target_file) : null)));
   box.append(impl.children.length ? impl : h("p", "empty", "No project code found for this step (library or empty operator)."));
   const tree = steps.length ? calls(steps, false, true) : null;
   box.append(h("h2", "sec-heading", "Execution flow"));
   box.append(tree || h("p", "empty", steps.length ? "Only library calls (" + steps.length + ") — turn on “Show external” to list them." : "No calls found in this step."));
-  if (!tree && steps.length && st.ext) box.append(calls(steps, true, true));
   const seen = new Set(), files = new Map(), walk = (id) => { if (id && SYMS[id] && !seen.has(id)) { seen.add(id); const s = SYMS[id]; files.set(s.file, (files.get(s.file) || []).concat(s)); } };
   const dive = (arr) => arr.forEach((s) => { walk(s.target_symbol_id); dive(s.children || []); });
   walk(n.target_symbol_id);
@@ -718,7 +720,19 @@ function flowSection(f, multi, anchors) {
 
 /* ---------- module page ---------- */
 function sigText(s) {
-  return "(" + (s.params || []).map((p) => (p.kind === "vararg" ? "*" : p.kind === "kwarg" ? "**" : "") + p.name + (p.annotation ? ": " + p.annotation : "") + (p.default ? " = " + p.default : "")).join(", ") + ")" + (s.returns ? " → " + s.returns : "");
+  const parts = [];
+  let seenPosonly = false, seenKwonly = false;
+  (s.params || []).forEach((p) => {
+    if (p.kind === "posonly") seenPosonly = true;
+    else if (seenPosonly) { parts.push("/"); seenPosonly = false; }
+    if (p.kind === "kwonly" && !seenKwonly) {
+      if (!parts.some((x) => x === "*" || x.startsWith("*"))) parts.push("*");
+      seenKwonly = true;
+    }
+    parts.push((p.kind === "vararg" ? "*" : p.kind === "kwarg" ? "**" : "") + p.name + (p.annotation ? ": " + p.annotation : "") + (p.default ? " = " + p.default : ""));
+  });
+  if (seenPosonly) parts.push("/");
+  return "(" + parts.join(", ") + ")" + (s.returns ? " → " + s.returns : "");
 }
 function groupFnCalls(list) {
   const map = new Map();
@@ -728,11 +742,11 @@ function groupFnCalls(list) {
       ? "int:" + (c.is_await ? "a:" : "") + c.callee + ":" + c.target_symbol_id + ":" + (c.via || "") + ":" + (c.assigned_to || "") + ":" + (c.condition || "")
       : "ext:" + (c.is_await ? "a:" : "") + c.callee;
     let g = map.get(key);
-    if (!g) { g = { sample: c, internal, lines: [], assigns: new Set(), conds: new Set(), vias: new Set() }; map.set(key, g); }
+    if (!g) { g = { sample: c, internal, lines: [], assigns: new Set(), conds: new Set(), vias: new Set(), assignsCount: 0, condsCount: 0, viasCount: 0 }; map.set(key, g); }
     g.lines.push(c.line);
-    if (c.assigned_to) g.assigns.add(c.assigned_to);
-    if (c.condition) g.conds.add(c.condition);
-    if (c.via) g.vias.add(c.via);
+    if (c.assigned_to) { g.assigns.add(c.assigned_to); g.assignsCount += 1; }
+    if (c.condition) { g.conds.add(c.condition); g.condsCount += 1; }
+    if (c.via) { g.vias.add(c.via); g.viasCount += 1; }
   });
   return Array.from(map.values());
 }
@@ -773,9 +787,9 @@ function fnAcc(s, open) {
     if (g.lines.length > 1) ch.title = "Lines: " + uniq.join(", ");
     ln.append(ch);
     if (g.lines.length > 1) ln.append(h("span", "badge neutral", "×" + g.lines.length));
-    if (g.vias.size === 1) ln.append(h("span", "badge par", "callback · " + Array.from(g.vias)[0]));
-    if (g.assigns.size === 1) ln.append(h("span", "badge assign", "→ " + Array.from(g.assigns)[0]));
-    if (g.conds.size === 1) ln.append(h("span", "badge cond", "if " + Array.from(g.conds)[0]));
+    if (g.vias.size === 1 && g.viasCount === g.lines.length) ln.append(h("span", "badge par", "callback · " + Array.from(g.vias)[0]));
+    if (g.assigns.size === 1 && g.assignsCount === g.lines.length) ln.append(h("span", "badge assign", "→ " + Array.from(g.assigns)[0]));
+    if (g.conds.size === 1 && g.condsCount === g.lines.length) ln.append(h("span", "badge cond", "if " + Array.from(g.conds)[0]));
     r.append(ln);
     return r;
   }), "No calls.");
@@ -849,7 +863,7 @@ document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
   if (e.key === "Escape") {
-    if (st.q) { st.q = ""; $("search").value = ""; render(); } else if (st.pin) { st.pin = null; render(); }
+    if (st.q) { st.q = ""; $("search").value = ""; render(); } else if (st.pin) { pin(null); }
     if (typing) e.target.blur();
   }
 });

@@ -8,9 +8,11 @@ Pick an arc that fits the goal and audience; adapt section names and skip `summa
 
 | Goal | Example arc |
 |---|---|
-| **Study / Teaching** | Intuition & motivation → Core definitions → How it works (step by step) → Worked example → Pitfalls & takeaways |
-| **Project / Results** | Context → Problem → Approach → Key results & trade-offs → Next steps |
-| **Proposal / Decision** | Recommendation up front (`summary`/`tldr`) → Why now → Options compared → Plan & risks → Decision needed |
+| **Project update** | Context → Problem → Approach → Key results & trade-offs → Next steps |
+| **Technical deep-dive** | Problem & constraints → Architecture / mechanism → Worked walkthrough → Failure modes & trade-offs → Summary |
+| **Executive decision** | Recommendation up front (`summary`/`tldr`) → Why now → Options compared → Plan & risks → Decision needed |
+| **Study / teaching** | Intuition & motivation → Core definitions → How it works (step by step) → Worked example → Pitfalls & takeaways |
+| **Paper walkthrough** | Problem & motivation → Key idea / method → Experiments & ablations → Limitations → Takeaways |
 
 Give each `section` divider a one-line `subtitle` (the question that section answers). On full talks or decision decks, opening with `summary`/`tldr` and closing with `conclusion` + `thanks` keeps the takeaway sharp; on study notes or short updates, jump straight into the material if that reads cleaner.
 
@@ -25,29 +27,11 @@ Give each `section` divider a one-line `subtitle` (the question that section ans
 
 ## Choosing the evidence
 
-Which layout fits which idea (JSON syntax is in `references/schema.md`):
+For field syntax, limits, and counts for each layout (`bullets`, `numbered`, `text`, `statement`, `callout`, `compare`, `grid`, `flow`, `stats`, `bars`, `table`, `image`/`images`, `code`), see `references/schema.md`.
 
-| Evidence | Use for (limit) | Example slide |
-|---|---|---|
-| `bullets` | Core scannable points, takeaways, or checklists (max 7) | Concept breakdown, key drivers, next steps, study takeaways |
-| `numbered` | Ordered points, ranked findings, or principles (max 6) | Top 3 takeaways, ordered principles, ranked findings |
-| `text` | 1–3 labeled concept blocks or 1–2 short takeaway sentences (never prose walls; `deck.py` warns > 4 paragraphs) | Definitions, intuition, concise design framing, conclusion |
-| `statement` | One crisp thesis, definition, or pull-quote | Core intuition, pivotal shift, guiding principle |
-| `callout` | Split hero verdict or key number + 2–5 `bullets` or 1–2 line `text` | `-42% query cost` + caveats; core claim + implications |
-| `compare` | 2–3 uniform comparison columns (`bullets` or short 1–2 line `text`) | Baseline vs. candidate; supervised vs. self-supervised |
-| `grid` | 2, 3, 4, or 6 uniform cards | 3 model families (`3x1`), risks & mitigations (`2x2`) |
-| `flow` | 3–5 sequential steps, pipelines, algorithms, or milestones | Forward pass steps; data-prep pipeline; staged rollout |
-| `stats` | 2–4 headline metrics | Accuracy, p95 latency, sample size with deltas |
-| `bars` | Ranked horizontal bars (max 8) | Benchmark comparison across models or cohorts |
-| `table` | Exact cross-cuts (max 6 rows, 6 cols) | Complexity comparison, metrics by segment or ablation |
-| `image` / `images` | 1 saved chart/diagram, or 2 side by side | Attention map, loss curves, before vs. after comparison |
-| `code` | 1 snippet (max 14 lines), or 2 side by side | Minimal PyTorch block, buggy vs. fixed query |
-| `+ bullets` / `+ text` | Concise `bullets` or a 1–2 line `text` takeaway paired with `image`, `code`, `stats`, or `table` | Chart + takeaway; code + explanation; table + driver |
-
-**Visual & pacing guardrails:**
 - **Vary visual rhythm:** Avoid back-to-back identical layouts; weave in 1–2 pacing beats (`"emphasis": "soft"` or `"accent"`, `statement`, or split `callout`) without jarring color jumps.
 - **Keep sibling items uniform:** Columns in `compare`, cards in `grid`, steps in `flow`, and KPIs in `stats` share one clean palette—signal status with headings, `subtitle`, `phase`, or `tag` labels rather than extra colors (`bars` keeps optional `"highlight": true`; `code` keeps `"tone"`).
-- **Anchor visuals concisely:** Pair charts, tables, KPI strips, or code blocks with 2–3 crisp bullets or a single 1–2 line takeaway stating what to notice and why it matters. Keep bullets, cards, and companion text to 1–2 lines each and keep code lines under ~65 chars single (~48 chars split/with companion text).
+- **Anchor visuals concisely:** Pair charts, tables, KPI strips, or code blocks with 2–3 crisp bullets or a single 1–2 line takeaway stating what to notice and why it matters. Keep bullets, cards, and companion text to 1–2 lines each and keep code lines concise so they don't wrap.
 - **Reuse repo figures:** Prefer saved figures (e.g., `docs/figures/`) whenever they carry the idea better than text or tables.
 
 ## Notes (presenter or study)
@@ -61,7 +45,7 @@ Use `notes` for the fluid **how and why** explanation that slides keep concise�
 ## Length & pacing
 
 - **Live talk:** Roughly 1 slide per 1–2 minutes of speaking time.
-- **Study or async deck:** Size by scope—short (~5–8 slides) for a focused concept, standard (~10–15) for a topic or paper, deeper (~15–25) for a full lecture/module. Fewer, clearer slides always beat crowded ones.
+- **Study or async deck:** Use the size brackets in `SKILL.md` (`short` / `standard` / `deep`); fewer, clearer slides always beat crowded ones.
 
 ## Building the JSON
 

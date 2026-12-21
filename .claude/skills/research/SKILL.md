@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Researches an external concept, method, paper, library, tool, or domain topic and writes a cited, scannable explainer to docs/research/<NN-name>.md, in quick (web) or deep (web plus papers) mode. Use when asked to learn about, compare, or investigate something outside this repository rather than explore the repo or change project code."
+description: "Researches an external concept, method, paper, or tool into docs/research/<NN-name>.md in quick (web) or deep (web + papers) mode. Use when investigating outside the repo. Not for exploring repo code."
 argument-hint: "[topic or question]"
 ---
 

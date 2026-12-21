@@ -1,5 +1,5 @@
 {
-  "//": "Flat script directory: modules import each other by bare name and entry points add this directory to sys.path.",
+  "//": "Package-structured scripts directory (core/, parsing/, adapters/); cli.py adds scripts/ to sys.path.",
   "extraPaths": ["."],
   "pythonVersion": "3.12"
 }

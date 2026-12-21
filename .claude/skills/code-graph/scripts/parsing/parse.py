@@ -5,8 +5,9 @@ from __future__ import annotations
 import ast
 import tokenize
 
-from core.ast_utils import decorator_name, first_paragraph, unparse
-from core.model import DiscoveredFile, ImportRef, Param, ParsedFile, Symbol
+from core.ast_utils import decorator_name, first_paragraph, iter_compound_children, unparse
+from core.model import DiscoveredFile, ImportRef, NotebookCell, Param, ParsedFile, Symbol
+
 from parsing.parse_calls import CallCollector
 from parsing.parse_nb import extract_percent_cells, parse_ipynb_source
 
@@ -58,11 +59,8 @@ def _extract_imports(tree: ast.Module) -> list[ImportRef]:
     return out
 
 
-def _returns_self(fn: _FnDef, cls_leaf: str, self_p: str) -> bool:
-    """True when a method is annotated `-> Self`/`-> Cls` or contains `return self`."""
-    ret = unparse(fn.returns).strip("'\"")
-    if ret in {"Self", cls_leaf} or ret.endswith(".Self"):
-        return True
+def _returns_self(fn: _FnDef, self_p: str) -> bool:
+    """True when a method contains `return self` (annotations handled in resolve.py)."""
     if self_p != "self":
         return False
     stack: list[ast.AST] = list(fn.body)
@@ -118,16 +116,23 @@ class _SymbolCollector:
                 self.walk(stmt.body, c_chain, s_chain, pid)
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._add_func(stmt, classes, scope, pid)
-            elif nested := _child_stmts(stmt):
+            elif nested := list(iter_compound_children(stmt)):
                 self.walk(nested, classes, scope, pid)
 
     def _add_func(self, fn: _FnDef, classes: list[str], scope: list[str], pid: str | None) -> None:
         is_method = bool(classes) and pid is None
+        # Methods of a class defined inside a function should NOT register as nested_children of `pid`.
+        effective_pid = None if (bool(classes) and pid is not None) else pid
         qual = ".".join([self.module, *scope, fn.name])
         sym_id = f"{self.file_path}:{fn.lineno}:{qual}"
         params = _extract_params(fn.args)
+        decorators = [decorator_name(d) for d in fn.decorator_list]
         first = params[0].name if params and params[0].kind in {"posonly", "positional"} else ""
-        self_p = first if is_method and first in {"self", "cls"} else ""
+        self_p = (
+            first
+            if is_method and "staticmethod" not in decorators and first in {"self", "cls"}
+            else ""
+        )
         param_types = {
             a.arg: a.annotation
             for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
@@ -149,10 +154,10 @@ class _SymbolCollector:
                 returns=unparse(fn.returns),
                 docstring=first_paragraph(ast.get_docstring(fn)),
                 calls=calls.sorted_calls(),
-                parent_symbol_id=pid,
+                parent_symbol_id=effective_pid,
                 self_param=self_p,
-                decorators=[decorator_name(d) for d in fn.decorator_list],
-                returns_self=is_method and _returns_self(fn, classes[-1], self_p),
+                decorators=decorators,
+                returns_self=is_method and _returns_self(fn, self_p),
                 var_classes=calls.var_classes,
                 var_types={**param_types, **calls.var_types},
                 cm_vars=calls.cm_vars,
@@ -164,7 +169,7 @@ class _SymbolCollector:
         self.walk(fn.body, [], [*scope, fn.name], sym_id)
 
 
-def _read_source(item: DiscoveredFile) -> tuple[str, list, str] | None:
+def _read_source(item: DiscoveredFile) -> tuple[str, list[NotebookCell], str] | None:
     if item.ext == ".ipynb":
         extracted = parse_ipynb_source(item.abs_path)
         return None if extracted is None else (*extracted, "ipynb")

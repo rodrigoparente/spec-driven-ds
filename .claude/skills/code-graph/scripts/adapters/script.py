@@ -22,18 +22,18 @@ def _is_main_guard(stmt: ast.stmt) -> bool:
 
 
 def _unwrap_call(expr: ast.expr) -> ast.Call | None:
-    """`main()`, `await main()`, `sys.exit(main())`, `sys.exit(await main())` -> `main()`."""
+    """`main()`, `await main()`, `sys.exit(main())`, `asyncio.run(main())` -> `main()`."""
     cur = expr.value if isinstance(expr, ast.Await) else expr
     if not isinstance(cur, ast.Call):
         return None
     f = cur.func
-    is_exit = (
+    is_wrapper = (
         isinstance(f, ast.Attribute)
         and isinstance(f.value, ast.Name)
-        and (f.value.id, f.attr) == ("sys", "exit")
+        and (f.value.id, f.attr) in {("sys", "exit"), ("asyncio", "run")}
         and len(cur.args) == 1
     )
-    if not is_exit:
+    if not is_wrapper:
         return cur
     inner = cur.args[0].value if isinstance(cur.args[0], ast.Await) else cur.args[0]
     return inner if isinstance(inner, ast.Call) else None
@@ -45,11 +45,18 @@ def _main_guard(parsed: ParsedFile, ctx: ProjectContext) -> tuple[ast.If | None,
     if not isinstance(guard, ast.If) or not guard.body:
         return None, None
     last = guard.body[-1]
-    call = (
-        _unwrap_call(last.value)
-        if isinstance(last, (ast.Expr, ast.Return)) and last.value
-        else None
-    )
+    if isinstance(last, ast.Expr):
+        call = _unwrap_call(last.value)
+    elif (
+        isinstance(last, ast.Raise)
+        and isinstance(last.exc, ast.Call)
+        and isinstance(last.exc.func, ast.Name)
+        and last.exc.func.id == "SystemExit"
+        and len(last.exc.args) == 1
+    ):
+        call = _unwrap_call(last.exc.args[0])
+    else:
+        call = None
     if call is None or not isinstance(call.func, ast.Name):
         return guard, None
     sid = ctx.file_local_symbols.get(parsed.path, {}).get(call.func.id)

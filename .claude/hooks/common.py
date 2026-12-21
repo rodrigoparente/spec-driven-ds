@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -16,25 +15,41 @@ from typing import Any
 class HookContext:
     root: Path
     file_path: str = ""
+    raw_tool_input: dict[str, Any] = field(default_factory=dict)
+    parse_error: bool = False
+
+    def __post_init__(self) -> None:
+        self.root = self.root.resolve()
+
+    def raw_path(self) -> Path | None:
+        """Return expanded path without resolving symlinks, or None if unset."""
+        if not self.file_path:
+            return None
+        expanded = Path(self.file_path).expanduser()
+        return expanded if expanded.is_absolute() else self.root / expanded
 
     def abs_path(self) -> Path | None:
         """Return resolved absolute path for `file_path`, or None if unset."""
-        if not self.file_path:
-            return None
-        expanded = os.path.expanduser(self.file_path)
-        return (
-            Path(expanded).resolve()
-            if os.path.isabs(expanded)
-            else (self.root / expanded).resolve()
-        )
+        raw = self.raw_path()
+        return raw.resolve() if raw is not None else None
+
+    def raw_rel_path(self) -> str:
+        """Return non-symlink-resolved project-relative forward-slash path, or empty string."""
+        raw = self.raw_path()
+        if raw is None:
+            return ""
+        try:
+            return raw.relative_to(self.root).as_posix()
+        except ValueError:
+            return ""
 
     def rel_path(self) -> str:
-        """Return project-relative forward-slash path, or empty string."""
+        """Return resolved project-relative forward-slash path, or empty string."""
         abs_p = self.abs_path()
         if abs_p is None:
             return ""
         try:
-            return abs_p.relative_to(self.root.resolve()).as_posix()
+            return abs_p.relative_to(self.root).as_posix()
         except ValueError:
             return ""
 
@@ -52,63 +67,119 @@ def _detect_root(payload: dict[str, Any]) -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def _venv_dirs(root: Path) -> list[Path]:
+    dirs = [root / ".venv", root / "venv"]
+    if active := os.environ.get("VIRTUAL_ENV"):
+        dirs.append(Path(active))
+    return dirs
+
+
+def find_venv_tool(root: Path, tool: str) -> str | None:
+    """Locate an executable inside project venvs only (`.venv/`, `venv/`, `VIRTUAL_ENV`)."""
+    for venv_dir in _venv_dirs(root):
+        candidate = venv_dir / "bin" / tool
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def find_project_tool(root: Path, tool: str) -> str | None:
     """Locate a CLI executable in `.venv/`, `venv/`, `VIRTUAL_ENV`, or `PATH`."""
-    venv_dirs = [root / ".venv", root / "venv"]
-    if active := os.environ.get("VIRTUAL_ENV"):
-        venv_dirs.append(Path(active))
-    for venv_dir in venv_dirs:
-        candidate = venv_dir / "bin" / tool
-        if candidate.is_file():
-            return str(candidate)
-    return shutil.which(tool)
+    import shutil
+
+    return find_venv_tool(root, tool) or shutil.which(tool)
 
 
 def _extract_path(mapping: Any, *keys: str) -> str:
     if not isinstance(mapping, dict):
         return ""
     for key in keys:
-        if val := mapping.get(key):
-            return str(val)
+        val = mapping.get(key)
+        if isinstance(val, str) and val:
+            return val
     return ""
 
 
 def parse_payload() -> HookContext:
     """Parse stdin JSON into a normalized HookContext."""
     raw_text = sys.stdin.read().strip()
+    if not raw_text:
+        return HookContext(root=_detect_root({}))
     try:
-        data = json.loads(raw_text) if raw_text else {}
+        data = json.loads(raw_text)
     except json.JSONDecodeError:
-        data = {}
+        return HookContext(root=_detect_root({}), parse_error=True)
+    if not isinstance(data, dict):
+        return HookContext(root=_detect_root({}), parse_error=True)
 
+    tool_input = data.get("tool_input")
+    raw_input = tool_input if isinstance(tool_input, dict) else {}
     return HookContext(
         root=_detect_root(data),
-        file_path=_extract_path(data.get("tool_input"), "file_path", "notebook_path", "path"),
+        file_path=_extract_path(raw_input, "file_path", "notebook_path", "path"),
+        raw_tool_input=raw_input,
     )
 
 
 def run_project_tool(
-    root: Path, *args: str, env: dict[str, str] | None = None
+    root: Path,
+    tool: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout: int = 60,
 ) -> subprocess.CompletedProcess[str] | None:
     """Run a CLI tool via `.venv/`, `venv/`, `VIRTUAL_ENV`, or PATH; None if missing."""
-    exe = find_project_tool(root, args[0])
+    exe = find_project_tool(root, tool)
     if exe is None:
         return None
-    cmd = (exe, *args[1:])
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=root, env=env)
+    cmd = (exe, *args)
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            cwd=root,
+            env=env,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd, returncode=124, stdout="", stderr=f"{tool} timed out after {timeout}s."
+        )
 
 
-def run_ruff(root: Path, target: str) -> tuple[bool, list[str]]:
+def _join_streams(*streams: str) -> str:
+    parts = [s.strip() for s in streams if s and s.strip()]
+    return "\n".join(parts)
+
+
+def run_ruff(root: Path, target: str, ruff_exe: str | None = None) -> tuple[bool, list[str]]:
     """Run ruff check --fix and format. Return `(fatal_format_error, errors)`."""
-    chk = run_project_tool(root, "ruff", "check", "--fix", "--unfixable", "F401", "--quiet", target)
-    if chk is None:
+    exe = ruff_exe or find_project_tool(root, "ruff")
+    if exe is None:
         return False, ["ruff is not installed (run `uv sync`)."]
-    fmt = run_project_tool(root, "ruff", "format", "--quiet", target)
-    if fmt is not None and fmt.returncode != 0:
-        out = (fmt.stderr or fmt.stdout).strip()
+    chk = subprocess.run(
+        (exe, "check", "--fix", "--unfixable", "F401", "--quiet", target),
+        capture_output=True,
+        text=True,
+        cwd=root,
+        check=False,
+        timeout=60,
+    )
+    fmt = subprocess.run(
+        (exe, "format", "--quiet", target),
+        capture_output=True,
+        text=True,
+        cwd=root,
+        check=False,
+        timeout=60,
+    )
+    if fmt.returncode != 0:
+        out = _join_streams(fmt.stderr, fmt.stdout, chk.stdout, chk.stderr)
         return True, [f"ruff format:\n{out}"]
     if chk.returncode != 0:
-        out = (chk.stdout or chk.stderr).strip()
+        out = _join_streams(chk.stdout, chk.stderr)
         return False, [f"ruff check:\n{out}"]
     return False, []
 
@@ -124,7 +195,8 @@ def emit_pre_tool_decision(reason: str = "") -> None:
 def emit_post_tool_feedback(error_text: str = "", warning_text: str = "") -> None:
     """Emit PostToolUse result (feedback on check errors or warnings) and exit."""
     if error_text:
-        print(error_text, file=sys.stderr)
+        combined = f"{error_text}\n\n{warning_text}" if warning_text else error_text
+        print(combined, file=sys.stderr)
         sys.exit(2)
     if warning_text:
         payload = {

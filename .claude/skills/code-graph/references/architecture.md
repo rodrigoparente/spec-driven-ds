@@ -42,7 +42,7 @@ scripts/
 
 Dependencies point one way: `core` imports nothing from the other packages, `parsing` imports only `core`, and `adapters` import `core` and `parsing`.
 
-`scripts/` is the import root: `cli.py` puts it on `sys.path`, and modules import each other by package path (`from core.model import ...`). The packages have no `__init__.py`, except `adapters/`, which holds the adapter registry. `pyrightconfig.json` mirrors the import root.
+`scripts/` is the import root: `cli.py` puts it on `sys.path`, and modules import each other by package path (`from core.model import ...`). Each package (`core/`, `parsing/`, `adapters/`) contains an `__init__.py`, and `pyrightconfig.json` mirrors the import root.
 
 ## Discovery
 
@@ -87,12 +87,12 @@ To add an adapter, implement `name`, `matches(parsed)`, and `extract(parsed, ctx
 ## Output contract
 
 - **HTML**: a single offline file. `render.py` replaces `__CODE_GRAPH_JSON__` (which must appear exactly once in `assets/viewer.html`) with sorted, ASCII-only JSON inside `<script id="code-graph-data" type="application/json">`. `</` becomes `<\/` and `<!--` becomes `\u003c!--`. Both are valid JSON escapes, so `JSON.parse` reads the text unchanged.
-- **Viewer**: no network access (a `Content-Security-Policy` meta also blocks it), no external URLs other than the SVG namespace, and the DOM is built only through `createElement` / `textContent` / `replaceChildren` (no `innerHTML`, `document.write`, or web storage). Pages are routed through the URL hash (`#overview`, `#flow/<id>`, `#module/<path>`, `#fn/<symbol id>`) so back/forward work. Every file is shown once:
+- **Viewer**: no network access (a `Content-Security-Policy` meta also blocks it), no external URLs other than the SVG namespace, and the DOM is built only through `createElement` / `textContent` / `replaceChildren` (no `innerHTML`, `document.write`, or web storage). Pages are routed through the URL hash (`#overview`, `#flow/<id>`, `#module/<path>`, `#fn/<symbol id>`, `#task/<node id>`) so back/forward work. Every file is shown once:
   - **Sidebar**: one item per entrypoint *file*, grouped by kind (DAGs, Notebooks, APIs / CLIs, Scripts), so an API module with four handlers is one item. **Modules** lists only files without entrypoints, so nothing appears twice.
   - **Task page** (`#task/<node id>`): one DAG task, notebook cell, or handler. It shows runs-after / runs-before, where the code lives (the function or custom operator `execute()`, and its file), the fully expanded call tree (callbacks carry a `callback · via` badge), and every project function involved, grouped by file, including ones in other files and scripts run by the task. While an entrypoint file is selected, a second resizable column to the right of the main menu lists its tasks (or handlers) in execution order, with stage / TaskGroup headings and an Overview entry. It stacks above the content on small screens.
   - **File page** (`#module/...`, also reached by `#flow/...` and `#fn/...`): expands to the full width of the content pane. For an entrypoint file, the entrypoints as an ordered list (DAG tasks in topological order with "runs after / runs before" and a `parallel` badge; notebook cells, handler or script calls in source order), then "Functions defined in this file". For other files, only the function list. In each function's call list, repeated external calls (by callee) and identical repeated internal calls are grouped for display with line lists and a `×N` badge, without removing them from the JSON or Markdown output. A file with several entrypoints (for example API handlers) gets one divider per handler plus jump buttons. API handlers carry their HTTP method (`GET`, `POST`, ...) as the badge.
   - **Project Map** (landing): files as tiered cards (entrypoint files first, then by call depth) joined by call edges. Drag to pan, scroll to zoom, click to pin a highlight card, double-click to open. Back edges of cycles are dashed.
-  - **Search page**: entrypoints, non-entrypoint modules, and functions.
+  - **Search page**: entrypoints, tasks, non-entrypoint modules, and functions.
   - **Theme**: light/dark toggle (defaults to the system setting, not persisted), resizable sidebar and submenu, and a mobile menu.
 - **Markdown**: the second line equals `meta.summary`, and every flow title, node label, and symbol qualname appears in it. Control characters are escaped so each entry stays on one line.
 - **Determinism**: identical input produces byte-identical output regardless of `PYTHONHASHSEED`.

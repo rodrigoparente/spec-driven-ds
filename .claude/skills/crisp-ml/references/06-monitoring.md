@@ -1,22 +1,15 @@
 # Phase 6: Monitoring & Maintenance
 
-Continuously verify live data integrity, distribution stability, and predictive efficacy to catch model staleness before business KPIs degrade.
+Verify live data integrity, distribution stability, and predictive quality over time to catch staleness early.
 
-## Key Questions
-- How long is the delay between prediction and ground-truth outcome, and what leading proxy signals exist while labels are pending?
-- Which upstream schema breaks, missingness spikes, or covariate shifts happen first in this domain?
-- What concrete threshold separates normal noise from actionable data drift, concept drift, or model staleness?
-- When an alert fires, is the action rollback/fallback, upstream data fix, or scheduled retraining—and what QA gate blocks bad retrains?
+## Traps & Framing
+- **Track what breaks first:** Monitor (1) input quality & drift (schema, null rates, unseen categories, PSI/KS on top features), (2) prediction/score distribution drift, and (3) ground-truth performance plus leading proxy signals while labels are delayed.
+- **Reproducible scoring logs:** Persist `(entity_id, timestamp, model_version, feature_hash_or_snapshot, prediction)` so errors and shifts can be diagnosed without leakage.
+- **Fix bad data before retraining:** Halt scheduled/manual retraining when input schema checks fail or null rates spike—fix upstream data first instead of fitting on corrupted feeds.
+- **Re-validate retrains:** Treat any retrained model as a candidate that must pass Phase 4 QA (holdout, slice guardrails, parity) before replacing the active model. Watch for feedback loops where predictions alter observed labels.
 
-## Rules & Failure Modes
-- **Monitor four layers with tiered alerts:** Track (1) system health (latency, error rate, timeouts), (2) input quality & covariate drift (schema, null rates, unseen categories, PSI/KS/Wasserstein on top features), (3) prediction/calibration drift, and (4) ground-truth performance + leading proxies — avoid monitoring only HTTP 200s (missing silent feature corruption, unit changes, or all-constant predictions) and avoid alert fatigue by using severity tiers, persistence windows, and runbook actions rather than alerting on every minor feature.
-- **Log every prediction immutably:** Persist `(request_or_entity_id, timestamp, model_version, feature_snapshot_or_hash, prediction, outcome_join_key)` so production errors and covariate shifts can be reproduced and future training sets avoid leakage — avoid unlogged inference inputs.
-- **Guard against blind auto-retraining:** Never trigger automatic retraining when input schema checks fail or upstream null rates spike — halt/fallback and fix upstream data first to avoid retraining on poisoned data from broken feeds or unverified label shifts.
-- **Gate every retrain with Phase 4 QA:** Treat retrained models as challengers that must pass offline holdout, slice guardrails, and parity tests against the current champion before promotion.
-- **Watch feedback loops:** Account for selection bias/censoring when a deployed model changes which entities receive interventions or observed labels.
-
-## Spec Checks & QA Gates
-- `Prediction log records id, timestamp, model_version, features/hash, and score` · `src/monitor.py` · `tests/test_monitor.py::test_prediction_log_schema`
-- `Drift detector flags synthetic distribution shift and stays quiet on baseline fixture` · `src/monitor.py` · `tests/test_monitor.py::test_drift_sensitivity`
-- `Outage/schema-break guard blocks auto-retrain and triggers fallback` · `src/monitor.py` · `tests/test_monitor.py::test_no_retrain_on_corrupt_input`
-- `Retrain promotion gate blocks challenger worse than current champion` · `src/monitor.py` · `tests/test_monitor.py::test_challenger_promotion_gate`
+## Spec Checks
+- Scoring log records id, timestamp, `model_version`, features/hash, and score (pytest)
+- Drift check flags synthetic distribution shift and stays quiet on baseline fixture (pytest)
+- Corrupt-input / schema-break check halts retraining cleanly (pytest)
+- Candidate model must pass Phase 4 comparison gate before overwriting active artifact (pytest)

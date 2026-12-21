@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -11,12 +12,13 @@ from core.model import DiscoveredFile
 
 PRUNED_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules", "build", "dist"})
 TEST_DIR_NAMES = frozenset({"tests", "test"})
-_JUPYTEXT_MARKERS = ("# %%", "# COMMAND ----------")
+BLOCKED_DOT_DIRS = frozenset({".claude", ".git", ".venv", ".ssh"})
+_JUPYTEXT_RE = re.compile(r"^\s*#\s*(?:%%|COMMAND ----------)")
 
 
 def _is_env_file(name: str) -> bool:
     low = name.lower()
-    return low == ".env" or low.startswith(".env.")
+    return low.startswith(".env") and low not in {".env.example", ".env.template"}
 
 
 def _is_test_file(name: str) -> bool:
@@ -34,9 +36,15 @@ def _has_dot_component(path: Path, base: Path) -> bool:
 
 
 def is_blocked(path: Path, cwd: Path, root: Path) -> bool:
-    """Never read `~/.ssh` or anything under a dot-directory (`.claude/`, `.git/`, ...)."""
-    ssh_dir = (Path.home() / ".ssh").resolve()
-    if path == ssh_dir or ssh_dir in path.parents:
+    """Never read `~/.ssh` (even via symlink) or anything under a dot-directory."""
+    try:
+        ssh_dir = (Path.home() / ".ssh").resolve()
+        if path.resolve().is_relative_to(ssh_dir):
+            return True
+    except RuntimeError:
+        return True
+    dir_parts = path.parts if path.is_dir() else path.parts[:-1]
+    if any(p in BLOCKED_DOT_DIRS or _is_env_file(p) for p in dir_parts):
         return True
     return _has_dot_component(path, cwd) or _has_dot_component(path, root)
 
@@ -105,8 +113,7 @@ def _is_jupytext_py(path: Path) -> bool:
             for idx, line in enumerate(fh):
                 if idx >= 60:
                     break
-                s = line.strip()
-                if s.startswith(_JUPYTEXT_MARKERS) or "jupytext:" in s:
+                if _JUPYTEXT_RE.match(line) or "jupytext:" in line.strip():
                     return True
     except OSError:
         pass
@@ -141,7 +148,8 @@ def discover_files(
     Explicit file targets bypass `--exclude` and test filters, but never the
     dot-directory / `.env` / `~/.ssh` safety blocks.
     """
-    abs_root, abs_cwd = Path(os.path.abspath(root)), Path(os.path.abspath(cwd))
+    abs_root = Path(os.path.abspath(root))
+    abs_cwd = Path(os.path.abspath(cwd))
     scan = _Scan(
         abs_root,
         abs_cwd,
@@ -170,6 +178,6 @@ def discover_files(
         if (prev := by_real_path.get(key)) is None:
             by_real_path[key] = item
         else:
-            best = min(prev, item, key=lambda d: d.rel_path)
+            best = min(prev, item, key=lambda d: (len(d.rel_path), d.rel_path))
             by_real_path[key] = replace(best, explicit=prev.explicit or item.explicit)
     return _drop_jupytext_pairs(sorted(by_real_path.values(), key=lambda d: d.rel_path))

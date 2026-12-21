@@ -9,10 +9,11 @@ import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from core.ast_utils import kwarg, terminal_name
+from core.ast_utils import kwarg, literal_str, terminal_name, unparse
 from core.model import CallerRef, FlowEdge, FlowNode, ParsedFile, StepItem, Symbol
 from core.resolve import (
     ProjectContext,
+    _resolve_mod,
     build_call_steps,
     class_method,
     resolve_callee,
@@ -48,12 +49,10 @@ class TaskDef:
     line: int
     col: int
     dag_key: str
-    var_name: str = ""
     operator: str = ""
     condition: str = ""
     call_node: ast.Call | None = None
     task_symbol_id: str | None = None
-    args_text: str = ""
     group: str = ""
 
 
@@ -102,6 +101,8 @@ def _binop_strings(node: ast.BinOp) -> list[str]:
     left, right = _strings(node.left), _strings(node.right)
     if isinstance(node.op, ast.Div) and left and right:
         return [f"{left[-1].rstrip('/')}/{right[0].lstrip('/')}", *left, *right]
+    if isinstance(node.op, ast.Add) and left and right:
+        return [f"{left[-1]}{right[0]}", *left, *right]
     return [*left, *right]
 
 
@@ -124,7 +125,9 @@ def _strings(node: ast.AST) -> list[str]:
 
 
 def _match_py_path(token: str, dag_file: str, ctx: ProjectContext) -> str | None:
-    norm = token.replace("\\", "/").lstrip("./")
+    norm = token.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm.removeprefix("./")
     if norm in ctx.files_by_path:
         return norm
     beside_dag = str(PurePosixPath(dag_file).parent / norm)
@@ -142,11 +145,9 @@ def _match_py_path(token: str, dag_file: str, ctx: ProjectContext) -> str | None
 
 
 def _match_module(mod: str, ctx: ProjectContext) -> str | None:
-    if pf := ctx.files_by_module.get(mod):
-        return pf.path
-    if full := ctx.unique_module_suffix.get(mod):
-        return ctx.files_by_module[full].path
-    return None
+    resolved = _resolve_mod(mod, ctx)
+    pf = ctx.files_by_module.get(resolved)
+    return pf.path if pf else None
 
 
 def _match_command(expr: ast.AST, dag_file: str, ctx: ProjectContext) -> str | None:
@@ -173,8 +174,8 @@ def _script_target(call: ast.Call, dag_file: str, ctx: ProjectContext) -> str | 
     for expr in prio + rest:
         if hit := _match_command(expr, dag_file, ctx):
             return hit
-    module = kwarg(call, "module")
-    if isinstance(module, ast.Constant) and (hit := _match_module(str(module.value), ctx)):
+    module = literal_str(kwarg(call, "module"))
+    if module and (hit := _match_module(module, ctx)):
         return hit
     return None
 
@@ -184,7 +185,7 @@ def _callable_symbol(node: ast.AST, pf: ParsedFile, ctx: ProjectContext) -> str 
     if isinstance(node, ast.Call) and terminal_name(node.func) == "partial" and node.args:
         node = node.args[0]
     if isinstance(node, (ast.Name, ast.Attribute)):
-        return resolve_callee(ast.unparse(node), pf.path, ctx)
+        return resolve_callee(unparse(node), pf.path, ctx)
     return None
 
 
@@ -228,7 +229,6 @@ def task_to_flow_node(task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectC
         task.line,
         operator=task.operator,
         condition=task.condition,
-        args_text=task.args_text,
         group=task.group,
     )
     sym_id, py_callable = task.task_symbol_id, None
@@ -236,7 +236,7 @@ def task_to_flow_node(task: TaskDef, flow_id: str, pf: ParsedFile, ctx: ProjectC
         py_callable = kwarg(task.call_node, "python_callable")
         sym_id = _callable_symbol(py_callable, pf, ctx) if py_callable is not None else None
         if not sym_id:  # custom operator defined in the project: its `execute()` is the task body
-            sym_id = class_method(ast.unparse(task.call_node.func), pf.path, ctx, "execute", "poke")
+            sym_id = class_method(unparse(task.call_node.func), pf.path, ctx, "execute", "poke")
     if sym_id and sym_id in ctx.symbols:
         sym = ctx.symbols[sym_id]
         _add_task_caller(sym, task, pf, flow_id)

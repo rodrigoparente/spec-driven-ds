@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import ast
 
-from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
 from core.ast_utils import (
     decorator_name,
-    format_call_args,
+    first_paragraph,
     if_branches,
+    iter_compound_children,
     kwarg,
     literal_str,
     terminal_name,
@@ -16,6 +16,8 @@ from core.ast_utils import (
 )
 from core.model import Flow, ParsedFile
 from core.resolve import ProjectContext, resolve_callee
+
+from adapters.airflow_link import TaskDef, task_to_flow_node, topo_sort_tasks
 
 Ends = tuple[list[str], list[str]]  # (entry, exit) task keys of a wired expression
 
@@ -60,7 +62,7 @@ class _AirflowExtractor:
 
     def _add_dag(self, line: int, title: str, var: str = "", doc: str = "") -> str:
         key = f"dag:{self.parsed.path}:{line}:{title}"
-        self.dags[key] = (title, line, doc.splitlines()[0] if doc else "")
+        self.dags[key] = (title, line, first_paragraph(doc))
         if var:
             self.dag_by_var[var] = key
         return key
@@ -78,6 +80,8 @@ class _AirflowExtractor:
                 self._visit_assign(s, dag, cond)
             elif isinstance(s, ast.Expr):
                 self._visit_expr(s.value, dag, cond)
+            elif nested := list(iter_compound_children(s)):
+                self._visit_block(nested, dag, cond)
 
     def _visit_with(self, s: ast.With, dag: str, cond: str) -> None:
         outer = self.group
@@ -102,7 +106,11 @@ class _AirflowExtractor:
             return
         title = _dag_title(dec, fn.name) if isinstance(dec, ast.Call) else fn.name
         key = self._add_dag(fn.lineno, title, doc=ast.get_docstring(fn) or "")
-        self.dag_symbol[key] = f"{self.parsed.path}:{fn.lineno}:{self.parsed.module}.{fn.name}"
+        sym_id = next(
+            (s.id for s in self.parsed.symbols if s.line == fn.lineno and s.name == fn.name),
+            f"{self.parsed.path}:{fn.lineno}:{self.parsed.module}.{fn.name}",
+        )
+        self.dag_symbol[key] = sym_id
         self._visit_block(fn.body, key, "")
 
     def _visit_assign(self, s: ast.Assign | ast.AnnAssign, dag: str, cond: str) -> None:
@@ -144,14 +152,14 @@ class _AirflowExtractor:
 
     def _resolve_task_fn(self, expr: ast.expr, dag_key: str = "") -> str | None:
         """Symbol id of a `@task` function called as `expr`, preferring the @dag scope."""
-        name = terminal_name(expr)
         dag_sym = self.dag_symbol.get(dag_key)
-        if dag_sym and (dag_sym, name) in self.task_fns:
-            return self.task_fns[(dag_sym, name)]
-        if (None, name) in self.task_fns:
-            return self.task_fns[(None, name)]
+        if isinstance(expr, ast.Name):
+            if dag_sym and (dag_sym, expr.id) in self.task_fns:
+                return self.task_fns[(dag_sym, expr.id)]
+            if (None, expr.id) in self.task_fns:
+                return self.task_fns[(None, expr.id)]
         sid = resolve_callee(
-            unparse(expr), self.parsed.path, self.ctx, self.ctx.symbols.get(dag_sym or ""), {}
+            unparse(expr), self.parsed.path, self.ctx, self.ctx.symbols.get(dag_sym or "")
         )
         if sid and sid in self.ctx.symbols and "task" in self.ctx.symbols[sid].decorators:
             return sid
@@ -160,8 +168,6 @@ class _AirflowExtractor:
     def _register(
         self, call: ast.Call, var: str, dag: str, cond: str, task_sym: str | None = None
     ) -> str:
-        if var and var in self.task_by_var:
-            return self.task_by_var[var]
         op = terminal_name(call.func) or unparse(call.func)
         task_id = literal_str(kwarg(call, "task_id")) or (
             literal_str(call.args[0]) if call.args and op.endswith("Operator") else ""
@@ -179,12 +185,10 @@ class _AirflowExtractor:
             line=call.lineno,
             col=call.col_offset,
             dag_key=dag_key,
-            var_name=var,
             operator="@task" if sid else op,
             condition=cond,
             call_node=call,
             task_symbol_id=sid,
-            args_text=format_call_args(call),
             group=self.group,
         )
         if var:
@@ -212,7 +216,8 @@ class _AirflowExtractor:
         """Tasks of a TaskGroup with no in-group predecessor (entry) / successor (exit)."""
         g = group + " / "
         keys = [k for k, t in self.tasks.items() if (t.group + " / ").startswith(g)]
-        inner = [(u, v) for u, v in self.raw_edges if u in keys and v in keys]
+        key_set = set(keys)
+        inner = [(u, v) for u, v in self.raw_edges if u in key_set and v in key_set]
         has_in, has_out = {v for _, v in inner}, {u for u, _ in inner}
         return [k for k in keys if k not in has_in], [k for k in keys if k not in has_out]
 
@@ -235,9 +240,7 @@ class _AirflowExtractor:
         else:
             k = f"task:{self.parsed.path}:{expr.lineno}:{expr.col_offset}:{expr.id}"
             pos = (expr.lineno, expr.col_offset)
-            self.tasks[k] = TaskDef(
-                k, expr.id, *pos, dag, expr.id, condition=cond, group=self.group
-            )
+            self.tasks[k] = TaskDef(k, expr.id, *pos, dag, condition=cond, group=self.group)
             self.task_by_var[expr.id], key = k, [k]
         return key, key
 

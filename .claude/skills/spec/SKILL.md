@@ -1,12 +1,12 @@
 ---
 name: spec
-description: "Drafts a verifiable spec in specs/<NN-name>.md before coding, or rewrites one when the user asks. Use when a direction is chosen and a new task, experiment, pipeline, or app change needs a spec, or when revising a draft. Not for small edits to an approved spec (propose those in chat)."
+description: "Drafts or rewrites specs/<NN-name>.md before coding. Use when a direction is chosen and needs a verifiable spec, or when revising a draft. Not for small edits to an approved or done spec (propose those in chat)."
 argument-hint: "[spec name or direction]"
 ---
 
 # Spec
 
-Turn a chosen direction into a short, verifiable intent and design agreement in `specs/<NN-name>.md`. If *what* to build or *how* is still open, stop and suggest `brainstorm`. Small changes to an approved spec don't need this skill: propose them in chat per `CLAUDE.md`.
+Turn a chosen direction into a short, verifiable intent and design agreement in `specs/<NN-name>.md`. If *what* to build or *how* is still open, stop and suggest `brainstorm`. Small changes to an approved or done spec don't need this skill: propose them in chat per `CLAUDE.md`.
 
 ## Process
 

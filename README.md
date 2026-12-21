@@ -16,14 +16,14 @@ $$
 - **2-Tier Execution Control:** Claude may inspect `data/`, run read-only probes, run static checks and `pytest`, and `uv add` spec-approved packages—while **you control** entrypoints, training/sweeps, mutating external calls, unapproved dependencies, and destructive git/fs ops ([CLAUDE.md](CLAUDE.md)).
 - **Predictable Layout with Explicit Exceptions:** Role-based folders created lazily as needed (`notebooks/`, `src/`, `tests/`, `specs/`). Standard layout is default; genuine exceptions are proposed in `specs/<NN-name>.md` for approval.
 - **Self-Contained, Git-Friendly Notebooks ([Jupytext](https://jupytext.readthedocs.io/) + [nbstripout](https://github.com/kynan/nbstripout) + [uv](https://docs.astral.sh/uv/)):** Claude edits `notebooks/py/<NN-name>.py` synced to `notebooks/<NN-name>.ipynb` via `check_notebook.py` (enforcing Ruff, opening markdown header, no live `# %pip install`, and `.ipynb` sync; warning on missing `# # %pip install` entries or bare relative paths). `nbstripout` strips outputs on Git commit/diff while keeping disk outputs for `nb_summary.py`.
-- **Stage-Gated, Intent-First Workflow:** One stage per turn (`brainstorm` → `spec` → `code` → `run`, plus optional `research`, `report`, `presentation`, and `code-graph`). Brainstorming leads with facts, explanations, and quick context from `data/`, code, and external lookups before asking targeted questions; each spec records decision-linked *intent* and *why-not* choices alongside its 4-section contract; `code` traces every change to the spec and explains *how* core logic works in plain language; `report` asks for your raw read first and trades repeated numbers for *why/how* mechanisms. Each code handoff walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked), with `specs/context.md` as the project overview.
+- **Stage-Gated, Intent-First Workflow:** One stage per turn (`brainstorm` → `spec` → `code` → `run`, plus optional add-ons). Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
 - **Claude Code Lifecycle Hooks:** `.claude/hooks/` wired via `.claude/settings.json` enforce secret/notebook guardrails, auto-lint/sync Python edits, and inject session startup checks.
 
 ---
 
 ## Starting a New Project from This Template
 
-**Prerequisites:** Linux, macOS, or WSL with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) (plus `python3` for lifecycle hooks):
+**Prerequisites:** Linux, macOS, or WSL with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) (plus `python3` for lifecycle hooks). Optional: `soffice` (LibreOffice) and `pdftoppm` (Poppler) for `presentation` slide previews/PDF export.
 
 - **macOS / Linux / WSL:** `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`)
 
@@ -49,7 +49,7 @@ $$
 3. Activate the `nbstripout` Git filter:
 
    ```bash
-   uv run nbstripout --install
+   uv run nbstripout --install --attributes .gitattributes
    ```
 
 4. Launch JupyterLab to run notebooks interactively:
@@ -113,7 +113,7 @@ Approval (`draft` → `approved`) happens once; later spec changes are proposed 
 |---|---|---|---|
 | `research` | Literature, method, or tool deep-dive brief | `docs/research/<NN-name>.md` | — |
 | `report` | Human-first explanatory memo (~1–2 pages) from executed runs (`.docx` on request) | `docs/reports/<NN-name>.md` | `--group docs` (`.docx` only) |
-| `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` |
+| `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` (+ `soffice`/`pdftoppm` for previews) |
 | `code-graph` | Read-only static map of Airflow DAGs, notebooks, CLI/API handlers & scripts down to helper calls | `docs/code-graph/<name>.html` & `.md` | — |
 
 ### CRISP-ML(Q) Playbook
@@ -122,7 +122,8 @@ Approval (`draft` → `approved`) happens once; later spec changes are proposed 
 
 ---
 
-## Research Foundations
+<details>
+<summary><h2>Research Foundations</h2></summary>
 
 The workflow's stage gates, human-first checks, and intent/rationale rules are grounded in the following papers:
 
@@ -137,10 +138,13 @@ The workflow's stage gates, human-first checks, and intent/rationale rules are g
 - **Risk-based ML quality assurance:**
   - Stefan Studer et al. (2021), [*Towards CRISP-ML(Q): A Machine Learning Process Model with Quality Assurance Methodology*](https://doi.org/10.3390/make3020020) ([arXiv:2003.05155](https://arxiv.org/abs/2003.05155)) — underpins the `crisp-ml` companion playbook and `## Checks`.
 
+</details>
+
 ---
 
 ## Lifecycle Hooks & Permissions
 
-- **`pre_tool.py` (`PreToolUse`):** Blocks direct read/grep/edit/write access to `.env*` (except `.env.example`/`.env.template`), `~/.ssh/**`, and raw `notebooks/**/*.ipynb`.
-- **`post_edit.py` (`PostToolUse`):** Runs `check_notebook.py` on `notebooks/py/*.py` (surfacing both errors and warnings) and `ruff check --fix --unfixable F401` + `ruff format` on all other `.py` edits, feeding issues back immediately (skips quietly if tools aren't installed yet).
+- **`permissions.deny` (`.claude/settings.json`):** Declaratively blocks direct `Read`/`Edit`/`Write` on `.env` and `~/.ssh/**`.
+- **`pre_tool.py` (`PreToolUse`):** Blocks direct read/grep/edit/write access to `.env*` (except `.env.example`/`.env.template`), `~/.ssh/**`, and raw `notebooks/**/*.ipynb` (including symlinks).
+- **`post_edit.py` (`PostToolUse`):** Runs `check_notebook.py` on `notebooks/py/**/*.py` (surfacing both errors and warnings) and `ruff check --fix --unfixable F401` + `ruff format` on all other `.py` edits, feeding issues back immediately.
 - **`session_start.py` (`SessionStart`, read-only):** Warns if workspace tooling (`ruff`, `jupytext`, `pytest`, `nbstripout`) or the `nbstripout` Git filter is missing, notes `specs/context.md` when present, and lists any open specs (`draft` / `approved`) in `specs/`.

@@ -9,7 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 from common import (  # noqa: E402
     emit_session_start,
     find_project_tool,
@@ -19,13 +21,18 @@ from common import (  # noqa: E402
 SPEC_FILE_RE = re.compile(r"^\d{2}-.+\.md$")
 
 
-def _has_nbstripout_filter(root: Path) -> bool:
-    r = subprocess.run(
-        ["git", "config", "--get", "filter.nbstripout.clean"],
-        capture_output=True,
-        text=True,
-        cwd=root,
-    )
+def _has_nbstripout_filter(root: Path, git_exe: str) -> bool:
+    try:
+        r = subprocess.run(
+            [git_exe, "config", "--get", "filter.nbstripout.clean"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            check=False,
+            timeout=5,
+        )
+    except subprocess.TimeoutExpired:
+        return False
     return r.returncode == 0 and bool(r.stdout.strip())
 
 
@@ -38,22 +45,24 @@ def _toolchain_warnings(root: Path) -> list[str]:
     ]
     if missing:
         warnings.append(f"Warning: missing workspace tools ({', '.join(missing)}); run `uv sync`.")
-    if (root / ".git").exists() and shutil.which("git") and not _has_nbstripout_filter(root):
+    git_exe = shutil.which("git")
+    if (root / ".git").exists() and git_exe and not _has_nbstripout_filter(root, git_exe):
         warnings.append(
-            "Warning: `nbstripout` git filter is not configured; run `uv run nbstripout --install`."
+            "Warning: `nbstripout` git filter is not configured; "
+            "run `uv run nbstripout --install --attributes .gitattributes`."
         )
     return warnings
 
 
 def _spec_status(text: str) -> str | None:
-    """Return `draft`, `approved`, or `done` from a spec's header (before `## `), else None."""
+    """Return `draft` or `approved` from a spec's header (before `## `), else None."""
     for raw in text.splitlines():
         if raw.startswith("## "):
             break
         line = raw.strip().lstrip("-* ").replace("*", "").replace("`", "")
         if line.lower().startswith("status:"):
             value = line.split(":", 1)[1].split("·", 1)[0].strip().lower()
-            return value if value in ("draft", "approved", "done") else None
+            return value if value in ("draft", "approved") else None
     return None
 
 
@@ -68,9 +77,9 @@ def _open_spec_summaries(root: Path) -> list[str]:
             continue
         try:
             status = _spec_status(path.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
-        if status in ("draft", "approved"):
+        if status is not None:
             summaries.append(f"{path.stem} ({status})")
     return summaries
 

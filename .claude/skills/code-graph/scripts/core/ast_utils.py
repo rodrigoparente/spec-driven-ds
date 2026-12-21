@@ -133,14 +133,39 @@ def unwrap_annotation_name(
     return ""
 
 
-def if_branches(stmt: ast.If, outer: str) -> Iterator[tuple[ast.expr | None, list[ast.stmt], str]]:
+def iter_compound_children(stmt: ast.stmt) -> Iterator[ast.stmt]:
+    """Yield direct child statements of a compound statement (including handlers/cases)."""
+    for ch in ast.iter_child_nodes(stmt):
+        if isinstance(ch, ast.stmt):
+            yield ch
+        elif isinstance(ch, (ast.excepthandler, ast.match_case)):
+            yield from ch.body
+
+
+def _and_cond(a: str, b: str) -> str:
+    if a and b:
+        return f"({a}) and ({b})"
+    return a or b
+
+
+def if_branches(
+    stmt: ast.If, outer: str, negated: tuple[str, ...] = ()
+) -> Iterator[tuple[ast.expr | None, list[ast.stmt], str]]:
     """Yield `(test, body, condition)` for each branch of an if/elif/else chain.
 
-    `test` is None for the final `else`. Branch tests themselves run under `outer`.
+    `test` is None for the final `else`. Conditions preserve `outer` and negate prior branches.
     """
     test = unparse(stmt.test)
-    yield stmt.test, stmt.body, test
+    pos_parts = [*negated, test] if test else list(negated)
+    cond = outer
+    for part in pos_parts:
+        cond = _and_cond(cond, part)
+    yield stmt.test, stmt.body, cond
+    next_neg = (*negated, f"not ({test})") if test else negated
     if len(stmt.orelse) == 1 and isinstance(stmt.orelse[0], ast.If):
-        yield from if_branches(stmt.orelse[0], outer)
+        yield from if_branches(stmt.orelse[0], outer, next_neg)
     elif stmt.orelse:
-        yield None, stmt.orelse, f"not ({test})" if test else outer
+        else_cond = outer
+        for part in next_neg:
+            else_cond = _and_cond(else_cond, part)
+        yield None, stmt.orelse, else_cond

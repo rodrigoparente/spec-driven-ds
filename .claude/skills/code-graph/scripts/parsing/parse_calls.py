@@ -107,9 +107,8 @@ class CallCollector:
         if stmt.value is None:
             return
         self.visit_expr(stmt.value, cond, ", ".join(unparse(t) for t in targets))
-        if isinstance(stmt, ast.Assign):
-            for t in targets:
-                self.visit_expr(t, cond)
+        for t in targets:
+            self.visit_expr(t, cond)
 
     def _visit_compound(self, stmt: ast.stmt, cond: str) -> None:
         for ch in ast.iter_child_nodes(stmt):
@@ -127,6 +126,7 @@ class CallCollector:
                     and isinstance(ch.optional_vars, ast.Name)
                     and isinstance(ch.context_expr, _BINDABLE)
                 ):
+                    self.var_types.pop(ch.optional_vars.id, None)
                     self.var_classes[ch.optional_vars.id] = ch.context_expr
                     self.cm_vars.add(ch.optional_vars.id)
                 self.visit_expr(ch.context_expr, cond)
@@ -164,7 +164,8 @@ class CallCollector:
         )
 
     def _record_call(self, call: ast.Call, cond: str, assigned_to: str, *, is_await: bool) -> None:
-        self._push(unparse(call.func), format_call_args(call), call, assigned_to, cond, is_await)
+        callee_str = unparse(call.func)
+        self._push(callee_str, format_call_args(call), call, assigned_to, cond, is_await)
         self.visit_expr(call.func, cond)
         for expr in [*call.args, *(kw.value for kw in call.keywords)]:
             if isinstance(expr, ast.Lambda):
@@ -173,7 +174,7 @@ class CallCollector:
             if isinstance(expr, (ast.Name, ast.Attribute)):
                 # `pool.submit(fn)`, `Thread(target=fn)`, `df.pipe(fn)`: `fn` runs later. Kept
                 # only if it resolves to a project function (see `_resolve_all_calls`).
-                self._push(unparse(expr), "", expr, "", cond, False, via=unparse(call.func))
+                self._push(unparse(expr), "", expr, "", cond, False, via=callee_str)
             self.visit_expr(expr, cond)
 
 

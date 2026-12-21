@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """code-graph CLI: discover -> parse -> resolve -> adapters -> render.
 
 Read-only static analysis: project code is parsed with `ast`, never imported or run.
@@ -10,7 +11,9 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
 from adapters import run_adapters  # noqa: E402
 from core.model import ParsedFile, ProjectGraph  # noqa: E402
@@ -39,7 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exclude", action="append", default=[], help="Glob to exclude (repeatable).")
     p.add_argument("--max-depth", type=int, default=4, help="Max call expansion depth (>=1).")
     p.add_argument("--include-tests", action="store_true", help="Include test files/directories.")
-    p.add_argument("--no-notebooks", action="store_true", help="Skip .ipynb notebooks.")
+    p.add_argument(
+        "--no-notebooks", action="store_true", help="Skip .ipynb and # %% percent notebooks."
+    )
     p.add_argument("--no-md", action="store_true", help="Write HTML output only.")
     return p
 
@@ -78,6 +83,8 @@ def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGr
         args.paths, root, cwd, args.exclude, args.include_tests, args.no_notebooks
     )
     parsed = [pf for item in discovered if (pf := parse_file(item)) is not None]
+    if args.no_notebooks:
+        parsed = [pf for pf in parsed if pf.kind != "percent"]
     ctx = build_context(parsed, args.max_depth)
     flows = run_adapters(parsed, ctx)
     referenced = {fl.file for fl in flows} | ctx.referenced_script_files

@@ -5,6 +5,9 @@ description = "Workspace tooling for data science projects."
 requires-python = ">=3.12"
 dependencies = []
 
+[tool.uv]
+package = false
+
 [dependency-groups]
 dev = [
     "jupyterlab",
@@ -15,6 +18,7 @@ dev = [
 ]
 docs = [
     "python-pptx",     # builds .pptx slide decks (optional presentation skill)
+    "lxml",            # direct XML manipulation used by presentation deck builder
     "pypandoc-binary", # exports markdown reports to .docx (optional report skill)
 ]
 
@@ -33,4 +37,4 @@ max-complexity = 12
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "src"]
+pythonpath = ["."]

@@ -2,24 +2,67 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import tokenize
 from pathlib import Path
 
 from core.model import NotebookCell
 
 _MAGIC_RE = re.compile(r"^\s*(?:%%|%|!|\?)")
+_CELL_MAGIC_RE = re.compile(r"^\s*%%([A-Za-z0-9_]+)")
+_NON_PY_CELL_MAGICS = frozenset(
+    {"bash", "sh", "sql", "html", "javascript", "js", "writefile", "latex", "markdown", "md"}
+)
 _PERCENT_RE = re.compile(r"^\s*#\s*(?:%%|COMMAND ----------)(.*)$")
 _MD_HEAD_RE = re.compile(r"^\s*#+\s*(.+?)\s*$")
 _COMMENT_PREFIX_RE = re.compile(r"^\s*# ?")
+_FSTRING_START = getattr(tokenize, "FSTRING_START", None)
+_FSTRING_END = getattr(tokenize, "FSTRING_END", None)
+_FSTRING_MIDDLE = getattr(tokenize, "FSTRING_MIDDLE", None)
+
+
+def _multiline_string_lines(source: str) -> set[int]:
+    """Line numbers (1-indexed) inside multiline strings/f-strings (excluding start line)."""
+    interior: set[int] = set()
+    fstring_starts: list[int] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
+                interior.update(range(tok.start[0] + 1, tok.end[0] + 1))
+            elif _FSTRING_START is not None and tok.type == _FSTRING_START:
+                fstring_starts.append(tok.start[0])
+            elif _FSTRING_MIDDLE is not None and tok.type == _FSTRING_MIDDLE:
+                if fstring_starts and tok.end[0] > fstring_starts[-1]:
+                    interior.update(
+                        range(max(tok.start[0], fstring_starts[-1] + 1), tok.end[0] + 1)
+                    )
+            elif _FSTRING_END is not None and tok.type == _FSTRING_END and fstring_starts:
+                start = fstring_starts.pop()
+                if tok.end[0] > start:
+                    interior.update(range(start + 1, tok.end[0] + 1))
+    except (tokenize.TokenError, IndentationError):
+        return set()
+    return interior
 
 
 def _strip_magics(source: str) -> str:
+    lines = source.splitlines(keepends=True)
+    if (
+        lines
+        and (m := _CELL_MAGIC_RE.match(lines[0]))
+        and m.group(1).lower() in _NON_PY_CELL_MAGICS
+    ):
+        return "".join(
+            f"# MAGIC {ln.rstrip()}" + ("\n" if ln.endswith("\n") else "") for ln in lines
+        )
+    interior = _multiline_string_lines(source)
     return "".join(
         f"# MAGIC {ln.rstrip()}" + ("\n" if ln.endswith("\n") else "")
-        if _MAGIC_RE.match(ln)
+        if idx not in interior and _MAGIC_RE.match(ln)
         else ln
-        for ln in source.splitlines(keepends=True)
+        for idx, ln in enumerate(lines, start=1)
     )
 
 

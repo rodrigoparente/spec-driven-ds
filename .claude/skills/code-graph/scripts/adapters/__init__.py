@@ -9,12 +9,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Protocol
 
+from core.model import Flow, ParsedFile
+from core.resolve import ProjectContext, sort_callers
+
 from adapters.airflow import AirflowAdapter
 from adapters.decorated import DecoratedAdapter
 from adapters.notebook import NotebookAdapter
 from adapters.script import ScriptAdapter
-from core.model import Flow, ParsedFile
-from core.resolve import ProjectContext, sort_callers
 
 
 class Adapter(Protocol):

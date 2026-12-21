@@ -2,7 +2,6 @@
 .venv/
 venv/
 __pycache__/
-*.pyc
 .ruff_cache/
 .pytest_cache/
 .ipynb_checkpoints/
@@ -10,11 +9,11 @@ __pycache__/
 ~$*
 
 # Secrets & local agent settings
-.env
-.env.*
+.env*
 !.env.example
 !.env.template
 .claude/settings.local.json
+CLAUDE.local.md
 
 # Heavy local data & serialized model artifacts
 data/

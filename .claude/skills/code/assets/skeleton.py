@@ -26,11 +26,12 @@ if str(ROOT) not in sys.path:
 # Paths and settings. Change values here only.
 
 # %%
-NAME = "NN-name"  # same as the spec file name, specs/NN-name.md
+NAME = "<NN-name>"  # same as the spec file name, specs/<NN-name>.md
 DATA = ROOT / "data"
-MODELS = ROOT / "models"
 FIGURES = ROOT / "docs" / "figures"
-SEED = 42  # remove or pass to RNGs as needed
+# Uncomment if modeling:
+# MODELS = ROOT / "models"
+# SEED = 42
 # Add spec parameters here
 # FIGURES.mkdir(parents=True, exist_ok=True)
 # MODELS.mkdir(parents=True, exist_ok=True)  # always use MODELS / ..., never "models/..."

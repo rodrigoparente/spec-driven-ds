@@ -6,6 +6,8 @@ Usage:
     [--source s2|arxiv] [--limit 10]
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import shlex
@@ -18,6 +20,7 @@ import xml.etree.ElementTree as ET
 S2 = "https://api.semanticscholar.org/graph/v1/paper/search"
 ARXIV = "https://export.arxiv.org/api/query"
 ATOM = "{http://www.w3.org/2005/Atom}"
+ARXIV_PREFIXES = ("ti:", "au:", "abs:", "cat:", "all:", "co:", "jr:", "rn:", "id:")
 
 
 def get(url: str) -> bytes:
@@ -31,7 +34,14 @@ def _xml_text(elem: ET.Element, tag: str) -> str:
     return node.text.strip() if node is not None and node.text else ""
 
 
-def show(title, year, authors, extra, url, abstract):
+def show(
+    title: str,
+    year: str | int | None,
+    authors: list[str],
+    extra: str,
+    url: str,
+    abstract: str | None,
+) -> None:
     year_str = f" ({year})" if year else ""
     print(f"- {title}{year_str}")
     print(f"  {', '.join(authors[:4])}{' et al.' if len(authors) > 4 else ''}")
@@ -41,6 +51,23 @@ def show(title, year, authors, extra, url, abstract):
         ellipsis = "..." if len(clean) > 300 else ""
         print(f"  {clean[:300]}{ellipsis}")
     print()
+
+
+def _format_arxiv_query(query: str) -> str:
+    try:
+        tokens = shlex.split(query)
+    except ValueError:
+        tokens = query.split()
+    parts: list[str] = []
+    for tok in tokens:
+        if any(tok.startswith(p) for p in ARXIV_PREFIXES):
+            prefix, val = tok.split(":", 1)
+            safe_val = val.replace('"', "")
+            parts.append(f'{prefix}:"{safe_val}"' if " " in safe_val else f"{prefix}:{safe_val}")
+        else:
+            safe_tok = tok.replace('"', "")
+            parts.append(f'all:"{safe_tok}"' if " " in safe_tok else f"all:{safe_tok}")
+    return " AND ".join(parts)
 
 
 def search_s2(query: str, limit: int) -> None:
@@ -61,11 +88,7 @@ def search_s2(query: str, limit: int) -> None:
 
 
 def search_arxiv(query: str, limit: int) -> None:
-    try:
-        tokens = shlex.split(query)
-    except ValueError:
-        tokens = query.split()
-    terms = " AND ".join(f'all:"{t}"' if " " in t else f"all:{t}" for t in tokens)
+    terms = _format_arxiv_query(query)
     params = urllib.parse.urlencode(
         {"search_query": terms, "max_results": limit, "sortBy": "relevance"}
     )
@@ -75,37 +98,52 @@ def search_arxiv(query: str, limit: int) -> None:
         print("No papers found.")
         return
     for e in entries:
+        title = " ".join(_xml_text(e, f"{ATOM}title").split())
+        if title == "Error":
+            summary = " ".join(_xml_text(e, f"{ATOM}summary").split())
+            raise ValueError(f"arXiv API error: {summary}")
         url = _xml_text(e, f"{ATOM}id")
         authors = [
             name for a in e.findall(f"{ATOM}author") if (name := _xml_text(a, f"{ATOM}name"))
         ]
-        title = " ".join(_xml_text(e, f"{ATOM}title").split())
         abstract = " ".join(_xml_text(e, f"{ATOM}summary").split())
         year = _xml_text(e, f"{ATOM}published")[:4]
         arxiv_id = url.split("/abs/")[-1] if "/abs/" in url else url
         show(title, year, authors, f"arXiv:{arxiv_id}", url, abstract)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("search")
+def _valid_limit(value: str) -> int:
+    parsed = int(value)
+    if not 1 <= parsed <= 100:
+        raise argparse.ArgumentTypeError("limit must be between 1 and 100")
+    return parsed
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(required=True)
+    s = sub.add_parser("search", help="Search papers by query")
     s.add_argument("query")
     s.add_argument("--source", choices=["s2", "arxiv"], default="s2")
-    s.add_argument("--limit", type=int, default=10)
-    args = parser.parse_args()
+    s.add_argument("--limit", type=_valid_limit, default=10)
+    args = parser.parse_args(argv)
+    if not args.query.strip():
+        parser.error("Query must not be empty.")
     try:
         (search_s2 if args.source == "s2" else search_arxiv)(args.query, args.limit)
     except urllib.error.HTTPError as e:
         hint = (
-            " Semantic Scholar may be rate-limiting; retry shortly or use --source arxiv."
-            if args.source == "s2"
+            " Semantic Scholar is rate-limiting; retry shortly or use --source arxiv."
+            if args.source == "s2" and e.code == 429
             else ""
         )
         print(f"Request failed: HTTP {e.code}.{hint}", file=sys.stderr)
         sys.exit(1)
     except (urllib.error.URLError, TimeoutError) as e:
         print(f"Network error while querying papers: {e}", file=sys.stderr)
+        sys.exit(1)
+    except (json.JSONDecodeError, ET.ParseError, ValueError) as e:
+        print(f"Invalid response from {args.source}: {e}", file=sys.stderr)
         sys.exit(1)
 
 

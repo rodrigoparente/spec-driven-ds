@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from core.model import Flow, FlowNode, ProjectGraph, StepItem, Symbol
 
@@ -15,7 +16,7 @@ _CTRL = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 # -- HTML ---------------------------------------------------------------------------
 
 
-def safe_json_for_html(payload: dict) -> str:
+def safe_json_for_html(payload: dict[str, Any]) -> str:
     """Deterministic ASCII JSON that cannot break out of a `<script>` element.
 
     Both escapes stay valid JSON, so the viewer can `JSON.parse` the text unchanged
@@ -44,13 +45,27 @@ def _esc(text: str) -> str:
 
 def _signature(sym: Symbol) -> str:
     star = {"vararg": "*", "kwarg": "**"}
-    parts = [
-        star.get(p.kind, "")
-        + p.name
-        + (f": {p.annotation}" if p.annotation else "")
-        + (f" = {p.default}" if p.default else "")
-        for p in sym.params
-    ]
+    parts: list[str] = []
+    seen_posonly = False
+    seen_kwonly_sep = False
+    for p in sym.params:
+        if p.kind == "posonly":
+            seen_posonly = True
+        elif seen_posonly:
+            parts.append("/")
+            seen_posonly = False
+        if p.kind == "kwonly" and not seen_kwonly_sep:
+            if not any(prev == "*" or prev.startswith("*") for prev in parts):
+                parts.append("*")
+            seen_kwonly_sep = True
+        parts.append(
+            star.get(p.kind, "")
+            + p.name
+            + (f": {p.annotation}" if p.annotation else "")
+            + (f" = {p.default}" if p.default else "")
+        )
+    if seen_posonly:
+        parts.append("/")
     return f"({', '.join(parts)})" + (f" -> {sym.returns}" if sym.returns else "")
 
 

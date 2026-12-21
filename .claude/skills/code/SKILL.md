@@ -1,6 +1,6 @@
 ---
 name: code
-description: "Implements, updates, or fixes code in notebooks/, src/, or tests/ against an approved spec, then verifies it with static checks and tests. Use when building an approved spec, approving and implementing in one turn, or applying bug fixes and tweaks that keep the spec true. Not for trivial one-line fixes (e.g., typos or plot labels)."
+description: "Implements or fixes code in notebooks/, src/, or tests/ against an approved spec, then verifies with Ruff and pytest. Use when building an approved spec or fixing non-trivial bugs. Not for one-line typos or label edits."
 argument-hint: "[NN-name]"
 ---
 
@@ -19,7 +19,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
    - **Setup at the top:** config, seeds (when used), and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`)—no scattered magic numbers or bare relative paths.
    - **Fail fast:** turn the spec's `## Checks` into inline `assert`s or explicit validation.
    - **Figures:** save to `FIGURES / f"{NAME}_<what>.png"` with clear titles and labels (matplotlib: save before `plt.show()`, `dpi=150, bbox_inches="tight"`).
-   - **Notebooks** (`notebooks/py/<NN-name>.py`): start from `assets/skeleton.py` and keep the experiment self-contained top to bottom. Extract to `src/` only when reused across 2+ files or productionizing. List third-party pip packages in cell 1 (`# # %pip install -q ...`).
+   - **Notebooks** (`notebooks/py/<NN-name>.py`): start from `assets/skeleton.py` and keep the experiment self-contained top to bottom. Extract to `src/` only when reused across 2+ files. List third-party pip packages in cell 1 (`# # %pip install -q ...`).
    - **`src/`:** reusable logic in importable modules (e.g., `src/features.py`); runnable scripts and apps (e.g., `src/train.py`, `src/app.py`) stay thin.
 
 3. **Test with high signal, low volume.**
@@ -28,10 +28,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 
 4. **Follow the spec; don't edit it.** If it can't be followed as written, stop and propose the exact edit per `CLAUDE.md` instead of coding around it.
 
-5. **Review the diff.** Run a two-axis **read-only** review keeping findings separated under `Spec` and `Standards & Traps` (do not merge or rerank across axes). For multi-file, non-trivial, or high-stakes changes, spawn two parallel read-only subagents, each with a **fresh context window**; for tiny single-file fixes, apply both axes directly in-context.
-   - **Axis 1 — Spec Compliance:** receives only the spec and the diff (`git diff` plus untracked files). Reports (a) missing or partial requirements, (b) unrequested scope creep, and (c) behavior contradicting the spec, quoting the relevant spec line for each finding.
-   - **Axis 2 — DS Traps & Standards:** receives `CLAUDE.md` (plus loaded `crisp-ml` guardrails if applicable) and the diff. Reports (a) hard violations of documented repo standards (skipping anything Ruff or `check_notebook.py` already enforces), and (b) labelled judgement calls for DS traps (leakage, join fan-out, row-grain drift, silent NaN/row drops, non-idempotent writes, train/serving skew) and structural smells (speculative generality, duplicated logic, mysterious names, data clumps). Documented repo standards override generic smells.
-   - **Traceability:** Reviewers are strictly read-only. Fix bugs or deviations to keep the spec true; if any finding requires changing the spec itself, stop and propose the exact edit in chat per `CLAUDE.md` (never code around or silently edit the spec).
+5. **Review the diff (read-only).** Check findings under two separate axes—**`Spec`** (missing requirements, scope creep, contradictions with the spec) and **`DS Traps & Standards`** (documented repo standards not caught by Ruff/`check_notebook.py`, plus DS traps like leakage, join fan-out, silent NaN/row drops, non-idempotent writes, train/serving skew). For multi-file or high-stakes changes, you may delegate the read-only diff review to parallel subagents with fresh context; for small fixes, apply both axes directly in-context.
 
 6. **Verify after the final code edit (never run entrypoints).** For Python:
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)
