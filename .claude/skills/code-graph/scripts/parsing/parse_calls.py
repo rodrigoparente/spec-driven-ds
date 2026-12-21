@@ -7,6 +7,8 @@ import ast
 from core.ast_utils import format_call_args, if_branches, unparse
 from core.model import CallRef
 
+_BINDABLE = (ast.Call, ast.Name, ast.Attribute, ast.Await)
+
 
 class CallCollector:
     """Collect direct calls inside one body without entering nested function bodies.
@@ -15,10 +17,16 @@ class CallCollector:
     collected; lambda bodies are collected only when passed inline as call arguments.
     """
 
-    def __init__(self, owner_id: str, file_path: str) -> None:
+    def __init__(self, owner_id: str, file_path: str, self_param: str = "") -> None:
         self.owner_id, self.file_path = owner_id, file_path
+        self.self_param = self_param
         self.records: list[CallRef] = []
         self.var_classes: dict[str, ast.expr] = {}  # `x = Cls(...)` bindings
+        self.var_types: dict[str, ast.expr] = {}
+        self.cm_vars: set[str] = set()
+        self.attr_types: dict[str, ast.expr] = {}
+        self.attr_values: dict[str, ast.expr] = {}
+        self._in_class = False
 
     def visit_block(self, stmts: list[ast.stmt], cond: str = "") -> None:
         for stmt in stmts:
@@ -55,7 +63,10 @@ class CallCollector:
         elif isinstance(stmt, ast.ClassDef):
             for e in [*stmt.decorator_list, *stmt.bases, *(kw.value for kw in stmt.keywords)]:
                 self.visit_expr(e, cond)
+            prev = self._in_class
+            self._in_class = True
             self.visit_block(stmt.body, cond)
+            self._in_class = prev
         elif isinstance(stmt, ast.If):
             for test, body, branch_cond in if_branches(stmt, cond):
                 if test is not None:
@@ -66,16 +77,35 @@ class CallCollector:
         else:
             self._visit_compound(stmt, cond)
 
+    def _record_binding(
+        self, target: ast.expr, value: ast.expr | None, annotation: ast.expr | None = None
+    ) -> None:
+        if self._in_class:
+            return
+        if isinstance(target, ast.Name):
+            if annotation is not None:
+                self.var_types[target.id] = annotation
+            if isinstance(value, _BINDABLE):
+                self.var_classes[target.id] = value
+                self.cm_vars.discard(target.id)
+        elif (
+            self.self_param
+            and isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id == self.self_param
+        ):
+            if annotation is not None:
+                self.attr_types[target.attr] = annotation
+            if isinstance(value, _BINDABLE):
+                self.attr_values[target.attr] = value
+
     def _visit_assign(self, stmt: ast.Assign | ast.AnnAssign, cond: str) -> None:
+        targets = [stmt.target] if isinstance(stmt, ast.AnnAssign) else stmt.targets
+        ann = stmt.annotation if isinstance(stmt, ast.AnnAssign) else None
+        if len(targets) == 1:
+            self._record_binding(targets[0], stmt.value, ann)
         if stmt.value is None:
             return
-        targets = [stmt.target] if isinstance(stmt, ast.AnnAssign) else stmt.targets
-        if (
-            len(targets) == 1
-            and isinstance(targets[0], ast.Name)
-            and isinstance(stmt.value, ast.Call)
-        ):
-            self.var_classes[targets[0].id] = stmt.value
         self.visit_expr(stmt.value, cond, ", ".join(unparse(t) for t in targets))
         if isinstance(stmt, ast.Assign):
             for t in targets:
@@ -92,6 +122,13 @@ class CallCollector:
                     self.visit_expr(g, cond)
                 self.visit_block(ch.body, cond)
             elif isinstance(ch, ast.withitem):
+                if (
+                    not self._in_class
+                    and isinstance(ch.optional_vars, ast.Name)
+                    and isinstance(ch.context_expr, _BINDABLE)
+                ):
+                    self.var_classes[ch.optional_vars.id] = ch.context_expr
+                    self.cm_vars.add(ch.optional_vars.id)
                 self.visit_expr(ch.context_expr, cond)
 
     def _visit_lambda(self, node: ast.Lambda, cond: str, *, include_body: bool) -> None:

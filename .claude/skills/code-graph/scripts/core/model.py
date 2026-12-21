@@ -105,6 +105,11 @@ class Symbol:
     decorators: list[str] = field(default_factory=list, metadata=INTERNAL)
     returns_self: bool = field(default=False, metadata=INTERNAL)
     var_classes: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
+    var_types: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
+    cm_vars: set[str] = field(default_factory=set, metadata=INTERNAL)
+    return_annotation: ast.expr | None = field(default=None, metadata=INTERNAL)
+    attr_types: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
+    attr_values: dict[str, ast.expr] = field(default_factory=dict, metadata=INTERNAL)
 
 
 @dataclass
@@ -131,6 +136,9 @@ class ParsedFile:
     tree: ast.Module
     defined_classes: dict[str, str] = field(default_factory=dict)
     var_classes: dict[str, ast.expr] = field(default_factory=dict)
+    var_types: dict[str, ast.expr] = field(default_factory=dict)
+    cm_vars: set[str] = field(default_factory=set)
+    class_attr_types: dict[str, dict[str, ast.expr]] = field(default_factory=dict)
 
 
 @dataclass

@@ -51,6 +51,7 @@ Dependencies point one way: `core` imports nothing from the other packages, `par
 - Unless `--include-tests` is set, `tests/`, `test/`, `test_*.py`, `*_test.py`, and `conftest.py` are skipped, including explicitly named test directories. An explicitly named *file* bypasses `--exclude` and the test filters.
 - Paths that resolve to the same real file (overlapping targets, symlinked files) are deduplicated (keeping the shortest relative path). A `.ipynb` is dropped when its Jupytext pair (`x.py` or `py/x.py` with `# %%` markers) is present.
 - Files that cannot be read or parsed (bad syntax or encoding, invalid JSON) count as `skipped` and are not fatal.
+- `__init__.py` files are always parsed so package re-exports participate in resolution, but empty / symbol-less `__init__.py` files without flows (unless explicitly named) are omitted from the output graph.
 
 ## Resolution (deterministic, never guesses)
 
@@ -58,7 +59,7 @@ Dependencies point one way: `core` imports nothing from the other packages, `par
 
 1. Bare names: enclosing nested-function scopes → file-local functions → imports (including relative imports, flat unique-stem/suffix module resolution for non-relative imports when unambiguous, and one hop of `__init__.py` re-exports) → a project-wide leaf name that is unique.
 2. `self.m()` / `cls.m()` resolve to methods of the enclosing class.
-3. Receivers with a statically known class: `Cls(...).m()`, `x = Cls(...); x.m()`, and fluent chains through methods that `return self` or are annotated `-> Self` / `-> Cls`.
+3. Receivers with a statically known class: `Cls(...).m()`, `x = Cls(...); x.m()`, type-annotated parameters and variables (unwrapping `Optional`, `| None`, `Union`, `Annotated`, forward-reference strings, and generic project classes; multi-type unions stay external), `self.<attr>` instance attributes, factory and classmethod return annotations, `with` context managers, and fluent chains through methods that `return self` or are annotated `-> Self` / `-> Cls`. Lookup walks enclosing scopes to module level, stopping at unannotated parameters that shadow outer bindings.
 4. Dotted import aliases (`import pkg.mod as m; m.f()`).
 5. Functions passed as arguments, such as `pool.submit(fn)`, `Thread(target=fn)`, `loop.run_in_executor(None, fn)`, `df.pipe(fn)`, or `partial(fn, ...)`. These are recorded as extra call sites carrying `via` (the receiving call) and use a **stricter** version of rule 1 (no unique-leaf-name fallback, and a name that is a parameter of the caller never counts), because a bare argument is usually a variable. References that do not resolve are dropped.
 

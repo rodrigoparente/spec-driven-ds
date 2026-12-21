@@ -97,6 +97,7 @@ class _SymbolCollector:
         self.file_path, self.module = file_path, module
         self.symbols: list[Symbol] = []
         self.defined_classes: dict[str, str] = {}  # "Outer.Inner" -> qualified name
+        self.class_attr_types: dict[str, dict[str, ast.expr]] = {}
 
     def walk(
         self, stmts: list[ast.stmt], classes: list[str], scope: list[str], pid: str | None
@@ -105,7 +106,15 @@ class _SymbolCollector:
             if isinstance(stmt, ast.ClassDef):
                 c_chain, s_chain = [*classes, stmt.name], [*scope, stmt.name]
                 if pid is None:
-                    self.defined_classes[".".join(c_chain)] = ".".join([self.module, *s_chain])
+                    cname = ".".join(c_chain)
+                    self.defined_classes[cname] = ".".join([self.module, *s_chain])
+                    attrs = {
+                        s.target.id: s.annotation
+                        for s in stmt.body
+                        if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                    }
+                    if attrs:
+                        self.class_attr_types[cname] = attrs
                 self.walk(stmt.body, c_chain, s_chain, pid)
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._add_func(stmt, classes, scope, pid)
@@ -119,7 +128,12 @@ class _SymbolCollector:
         params = _extract_params(fn.args)
         first = params[0].name if params and params[0].kind in {"posonly", "positional"} else ""
         self_p = first if is_method and first in {"self", "cls"} else ""
-        calls = CallCollector(sym_id, self.file_path)
+        param_types = {
+            a.arg: a.annotation
+            for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]
+            if a.annotation is not None
+        }
+        calls = CallCollector(sym_id, self.file_path, self_p)
         calls.visit_block(fn.body)
         self.symbols.append(
             Symbol(
@@ -140,6 +154,11 @@ class _SymbolCollector:
                 decorators=[decorator_name(d) for d in fn.decorator_list],
                 returns_self=is_method and _returns_self(fn, classes[-1], self_p),
                 var_classes=calls.var_classes,
+                var_types={**param_types, **calls.var_types},
+                cm_vars=calls.cm_vars,
+                return_annotation=fn.returns,
+                attr_types=calls.attr_types,
+                attr_values=calls.attr_values,
             )
         )
         self.walk(fn.body, [], [*scope, fn.name], sym_id)
@@ -193,4 +212,7 @@ def parse_file(item: DiscoveredFile) -> ParsedFile | None:
         tree=tree,
         defined_classes=sc.defined_classes,
         var_classes=mod_calls.var_classes,
+        var_types=mod_calls.var_types,
+        cm_vars=mod_calls.cm_vars,
+        class_attr_types=sc.class_attr_types,
     )

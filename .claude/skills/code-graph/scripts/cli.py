@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from adapters import run_adapters  # noqa: E402
 from core.model import ParsedFile, ProjectGraph  # noqa: E402
-from core.resolve import build_context  # noqa: E402
+from core.resolve import build_context, is_init_file  # noqa: E402
 from parsing.discover import discover_files  # noqa: E402
 from parsing.parse import parse_file  # noqa: E402
 from render import render_html, render_markdown  # noqa: E402
@@ -80,15 +80,26 @@ def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGr
     parsed = [pf for item in discovered if (pf := parse_file(item)) is not None]
     ctx = build_context(parsed, args.max_depth)
     flows = run_adapters(parsed, ctx)
+    referenced = {fl.file for fl in flows} | ctx.referenced_script_files
+    shown_files = [
+        pf
+        for pf in parsed
+        if not (
+            is_init_file(pf.path)
+            and not pf.symbols
+            and pf.path not in referenced
+            and not pf.explicit
+        )
+    ]
     counts = {
-        "files": len(parsed),
+        "files": len(shown_files),
         "flows": len(flows),
         "symbols": len(ctx.symbols),
-        "calls": _count_call_sites(parsed),
+        "calls": _count_call_sites(shown_files),
         "skipped": len(discovered) - len(parsed),
     }
     adapters = sorted({f.adapter for f in flows})
-    graph = ProjectGraph(name, counts, args.max_depth, adapters, parsed, ctx.symbols, flows)
+    graph = ProjectGraph(name, counts, args.max_depth, adapters, shown_files, ctx.symbols, flows)
 
     outputs = {out_dir / f"{name}.html": render_html(graph)}
     if not args.no_md:

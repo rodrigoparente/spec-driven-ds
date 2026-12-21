@@ -60,6 +60,79 @@ def first_paragraph(doc: str | None) -> str:
     return ""
 
 
+_SINGLE_WRAPPERS = frozenset({"Optional", "Final", "ClassVar", "Required", "NotRequired"})
+_FIRST_ARG_WRAPPERS = frozenset({"Annotated"})
+_CM_FIRST_ARG_WRAPPERS = frozenset(
+    {
+        "Iterator",
+        "Generator",
+        "ContextManager",
+        "AbstractContextManager",
+        "AsyncIterator",
+        "AsyncGenerator",
+        "AsyncContextManager",
+    }
+)
+
+
+def _is_none_expr(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Constant) and node.value is None) or (
+        isinstance(node, ast.Name) and node.id == "None"
+    )
+
+
+def _union_branches(node: ast.AST) -> list[ast.AST]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return [*_union_branches(node.left), *_union_branches(node.right)]
+    return [node]
+
+
+def _unwrap_subscript(expr: ast.Subscript, *, unwrap_cm: bool, _depth: int) -> str:
+    wrapper = terminal_name(expr.value)
+    if wrapper in _SINGLE_WRAPPERS:
+        return unwrap_annotation_name(expr.slice, unwrap_cm=unwrap_cm, _depth=_depth + 1)
+    if wrapper in _FIRST_ARG_WRAPPERS or (unwrap_cm and wrapper in _CM_FIRST_ARG_WRAPPERS):
+        first = (
+            expr.slice.elts[0]
+            if isinstance(expr.slice, ast.Tuple) and expr.slice.elts
+            else expr.slice
+        )
+        return unwrap_annotation_name(first, unwrap_cm=False, _depth=_depth + 1)
+    if wrapper == "Union":
+        raw = list(expr.slice.elts) if isinstance(expr.slice, ast.Tuple) else [expr.slice]
+        non_none = [b for item in raw for b in _union_branches(item) if not _is_none_expr(b)]
+        if len(non_none) == 1:
+            return unwrap_annotation_name(non_none[0], unwrap_cm=unwrap_cm, _depth=_depth + 1)
+        return ""
+    if isinstance(expr.value, (ast.Name, ast.Attribute)):
+        return unparse(expr.value)
+    return ""
+
+
+def unwrap_annotation_name(
+    expr: ast.AST | None, *, unwrap_cm: bool = False, _depth: int = 0
+) -> str:
+    """Unwrap a type annotation AST node to a dotted class name, or "" if ambiguous."""
+    if expr is None or _depth > 8:
+        return ""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        try:
+            inner = ast.parse(expr.value, mode="eval").body
+        except SyntaxError:
+            return ""
+        return unwrap_annotation_name(inner, unwrap_cm=unwrap_cm, _depth=_depth + 1)
+    if isinstance(expr, (ast.Name, ast.Attribute)):
+        return unparse(expr)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+        non_none = [b for b in _union_branches(expr) if not _is_none_expr(b)]
+        if len(non_none) == 1:
+            return unwrap_annotation_name(non_none[0], unwrap_cm=unwrap_cm, _depth=_depth + 1)
+        return ""
+    if isinstance(expr, ast.Subscript):
+        return _unwrap_subscript(expr, unwrap_cm=unwrap_cm, _depth=_depth)
+    return ""
+
+
 def if_branches(stmt: ast.If, outer: str) -> Iterator[tuple[ast.expr | None, list[ast.stmt], str]]:
     """Yield `(test, body, condition)` for each branch of an if/elif/else chain.
 
