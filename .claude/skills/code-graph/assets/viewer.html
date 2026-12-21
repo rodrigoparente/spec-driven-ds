@@ -120,7 +120,10 @@ svg#module-map.grabbing{cursor:grabbing}
 .card-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .step-row{display:flex;gap:14px;padding:15px 14px;border-bottom:1px solid var(--border-subtle);border-radius:6px;scroll-margin-top:16px}
 .stage-divider{margin:32px 0 10px;padding:10px 16px;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;scroll-margin-top:16px}
-.nav-sub{display:flex;flex-direction:column;gap:1px;margin:2px 0 8px 14px;padding-left:8px;border-left:1px solid var(--border)}
+#subnav{flex:0 0 250px;background:var(--bg);border-right:1px solid var(--border);height:100vh;overflow-y:auto;overscroll-behavior:contain;padding:16px 8px 28px}
+.sub-head{padding:0 8px 12px;margin-bottom:8px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.sub-title{font-weight:700;font-size:13.5px;overflow-wrap:anywhere}
+.nav-sub{display:flex;flex-direction:column;gap:1px}
 .nav-sub-item{border:0;background:transparent;border-radius:5px;padding:4px 8px;font-size:12.5px;cursor:pointer;text-align:left;color:var(--text-secondary);display:flex;gap:8px;align-items:baseline}
 .nav-sub-item:hover{background:var(--surface-hover);color:var(--text)}
 .nav-sub-item[aria-current="page"]{color:var(--accent);font-weight:600;background:var(--accent-bg)}
@@ -185,6 +188,7 @@ body{overflow:auto}
 .mob-bar{display:flex}
 #sidebar{display:none;flex:none;width:100%;max-width:100%;height:auto;border-right:0}
 #sidebar.open{display:flex}
+#subnav{flex:none;width:100%;height:auto;max-height:40vh;border-right:0;border-bottom:1px solid var(--border)}
 .resizer{display:none}
 #content{height:auto}
 #content.overview-mode{height:76vh}
@@ -208,6 +212,7 @@ body{overflow:auto}
     <div class="sb-nav" id="sb-nav"></div>
   </nav>
   <div class="resizer" id="resizer" title="Drag to resize menu"></div>
+  <aside id="subnav" class="hidden" aria-label="Entrypoint steps"></aside>
   <main id="content"><div id="main"></div></main>
 </div>
 <script id="code-graph-data" type="application/json">__CODE_GRAPH_JSON__</script>
@@ -317,6 +322,7 @@ function render() {
   m.replaceChildren();
   c.classList.toggle("overview-mode", !st.q && !v);
   nav();
+  renderSub(v);
   if (st.q) searchPage(m);
   else if (v && v.task) taskPage(m, NODE[v.task].f, NODE[v.task].n);
   else if (v) filePage(m, FILE[v.file], v);
@@ -346,11 +352,10 @@ function nav() {
   };
   sec("Overview", [item("Project Map", "", () => go("overview"), on && !curView(), h("span", "nav-txt", "◆"))]);
   const v = on ? curView() : null;
-  FAMILIES.forEach(([label, kinds]) => sec(label, FILES.filter((f) => ENTRY[f.path] && kinds.includes(ENTRY[f.path][0].kind)).flatMap((f) => {
+  FAMILIES.forEach(([label, kinds]) => sec(label, FILES.filter((f) => ENTRY[f.path] && kinds.includes(ENTRY[f.path][0].kind)).map((f) => {
     const fl = ENTRY[f.path], cur = Boolean(v && v.file === f.path);
-    const it = item(fl.length === 1 && fl[0].kind === "dag" ? fl[0].title : short(f.path), fl.reduce((s, x) => s + x.nodes.length, 0), () => go("module", f.path),
-      cur && !v.task, h("span", "mod-dot k-" + fl[0].kind), f.path);
-    return cur ? [it, subMenu(fl, v)] : [it];
+    return item(fl.length === 1 && fl[0].kind === "dag" ? fl[0].title : short(f.path), fl.reduce((s, x) => s + x.nodes.length, 0), () => go("module", f.path),
+      cur, h("span", "mod-dot k-" + fl[0].kind), f.path);
   })));
   sec("Modules", FILES.filter((f) => !ENTRY[f.path]).map((f) => item(short(f.path), f.symbol_ids.length, () => go("module", f.path),
     Boolean(v && v.file === f.path), h("span", "mod-dot " + TINT[f.path]), f.path)));
@@ -359,10 +364,11 @@ function nav() {
 function subMenu(fl, v) {
   const box = h("div", "nav-sub"), add = (label, num, id) => {
     const b = btn("nav-sub-item", null, () => (id ? go("task", id) : go("module", fl[0].file)));
-    if (id && v.task === id) b.setAttribute("aria-current", "page");
+    if (id ? v.task === id : !v.task) b.setAttribute("aria-current", "page");
     b.append(h("span", "nav-num", num), h("span", "nav-txt", label));
     box.append(b);
   };
+  add("Overview", "", null);
   if (fl.length > 1) {  // several entrypoints in one file (e.g. API handlers): one item each
     fl.forEach((f) => { const b = btn("nav-sub-item", null, () => (f.nodes.length === 1 ? go("task", f.nodes[0].id) : go("flow", f.id))); b.append(h("span", "nav-txt", flowName(f))); if (f.nodes.length === 1 && v.task === f.nodes[0].id) b.setAttribute("aria-current", "page"); box.append(b); });
     return box;
@@ -375,6 +381,16 @@ function subMenu(fl, v) {
     add(byId[id].label, i + 1, id);
   });
   return box;
+}
+
+function renderSub(v) {
+  const s = $("subnav"), fl = v && !st.q ? ENTRY[v.file] : null;
+  s.replaceChildren();
+  s.classList.toggle("hidden", !fl);
+  if (!fl) return;
+  const head = h("div", "sub-head"), one = fl.length === 1 ? fl[0] : null;
+  head.append(h("span", "badge kind k-" + fl[0].kind, KIND[fl[0].kind] || fl[0].kind), h("div", "sub-title", one && one.kind === "dag" ? one.title : short(v.file)));
+  s.append(head, subMenu(fl, v));
 }
 
 /* ---------- project map ---------- */
