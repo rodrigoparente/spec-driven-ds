@@ -100,7 +100,7 @@ Skills live in `.claude/skills/` (auto-loaded via Claude Code's `Skill` tool or 
 
 | Stage | Skill | Deliverable | Owner |
 |---|---|---|---|
-| **Brainstorm** *(open-ended)* | `brainstorm` | Multi-turn specialist copilot that stress-tests problems with domain expertise, metrics, data checks, a compact coverage map, and one hard question at a time—standalone or optional pre-spec | Collaborative |
+| **Brainstorm** *(open-ended)* | `brainstorm` | Multi-turn specialist copilot that stress-tests problems with domain expertise, metrics, data checks, a compact coverage map and decision ledger, consultative defaults, and one hard question at a time—standalone or optional pre-spec | Collaborative |
 | **1. Spec** | `spec` | Auditable `specs/<NN-name>.md` with 4 sections—Goal & Scope, Data & Contracts, Approach (intent per step + `Why not`), Checks (`draft`, approved explicitly by user) | Collaborative |
 | **2. Code** | `code` | Traceable, auditable `notebooks/py/<NN-name>.py` ↔ `.ipynb`, `src/`, `tests/`, plus a plain-language *how* walkthrough and `## Checks` handoff | Agent |
 | **3. Run** | *User executes* | Full runs in `notebooks/`, `src/`, `models/`, `data/` | **User** |
