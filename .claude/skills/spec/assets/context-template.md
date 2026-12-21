@@ -3,7 +3,7 @@
 <!-- Project overview: someone reading only this file should understand what the project is,
 how it is built, and where it stands, without implementation details.
 Rules: ~1–2 pages; rewrite in place, never append history. Keep Summary, Goal, and Architecture;
-include Data, Key Decisions, Work So Far, and Roadmap as they apply. Never include per-spec
+include Data, Glossary, Key Decisions, Work So Far, and Roadmap as they apply. Never include per-spec
 hyperparameters or code. Prefer tables and mermaid diagrams where they read faster than prose.
 Delete this comment once filled in. -->
 
@@ -31,8 +31,15 @@ flowchart LR
 
 **Stack:** main libraries · **External:** services/databases and required credentials by name (see `.env.example`)
 
+## Glossary
+Optional: project-specific domain terms where ambiguity causes silent bugs (omit if none). Pick one canonical term and list synonyms under `_Avoid_`.
+
+**Term**:
+One- or two-sentence definition of what it is, bolding other **Glossary** terms it references.
+_Avoid_: Synonym 1, synonym 2
+
 ## Key Decisions
-Project-wide choices every spec follows (e.g., target definition, holdout period, primary metric, runtime target).
+Project-wide choices every spec follows (e.g., target definition, holdout period, primary metric, runtime target). Record only choices that are **hard to reverse**, **surprising without context**, and the **result of a real trade-off** (skip obvious defaults).
 
 | Decision | Why |
 |---|---|

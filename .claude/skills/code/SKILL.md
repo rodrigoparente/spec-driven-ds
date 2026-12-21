@@ -24,11 +24,14 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 
 3. **Test with high signal, low volume.**
    - **Notebooks:** inline `assert`s plus `check_notebook.py` (no unit tests for notebook experiments).
-   - **`src/`:** focused tests in `tests/test_<name>.py` for the checks that name them, plus a regression test for non-trivial bug fixes. Use tiny hand-checked fixtures with independently worked-out expected values.
+   - **`src/`:** focused tests in `tests/test_<name>.py` for the checks that name them, plus a regression test for non-trivial bug fixes. Test external behavior and contracts at the highest public seam rather than private helpers, using tiny hand-checked fixtures with independently worked-out expected values.
 
 4. **Follow the spec; don't edit it.** If it can't be followed as written, stop and propose the exact edit per `CLAUDE.md` instead of coding around it.
 
-5. **Review the diff.** Compare your diff against the spec and common DS/MLE traps (e.g., leakage, join fan-out, row-grain drift, silent NaN/row drops, non-idempotent writes, train/serving skew). For multi-file or high-stakes changes, optionally run one read-only subagent reading only the spec and the diff.
+5. **Review the diff.** Run a two-axis **read-only** review keeping findings separated under `Spec` and `Standards & Traps` (do not merge or rerank across axes). For multi-file, non-trivial, or high-stakes changes, spawn two parallel read-only subagents, each with a **fresh context window**; for tiny single-file fixes, apply both axes directly in-context.
+   - **Axis 1 — Spec Compliance:** receives only the spec and the diff (`git diff` plus untracked files). Reports (a) missing or partial requirements, (b) unrequested scope creep, and (c) behavior contradicting the spec, quoting the relevant spec line for each finding.
+   - **Axis 2 — DS/MLE Traps & Standards:** receives `CLAUDE.md` (plus loaded `crisp-ml` guardrails if applicable) and the diff. Reports (a) hard violations of documented repo standards (skipping anything Ruff or `check_notebook.py` already enforces), and (b) labelled judgement calls for DS/MLE traps (leakage, join fan-out, row-grain drift, silent NaN/row drops, non-idempotent writes, train/serving skew) and structural smells (speculative generality, duplicated logic, mysterious names, data clumps). Documented repo standards override generic smells.
+   - **Traceability:** Reviewers are strictly read-only. Fix bugs or deviations to keep the spec true; if any finding requires changing the spec itself, stop and propose the exact edit in chat per `CLAUDE.md` (never code around or silently edit the spec).
 
 6. **Verify after the final code edit (never run entrypoints).** For Python:
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)

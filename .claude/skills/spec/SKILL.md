@@ -10,20 +10,21 @@ Turn a chosen direction into a short, verifiable intent and design agreement in 
 
 ## Process
 
-1. **Inspect context.** Read `specs/context.md` (especially `Key Decisions` and `Roadmap`), existing `specs/`, and relevant outputs (e.g., `nb_summary.py`, `data/` logs), and do light `data/` checks.
+1. **Inspect context.** Read `specs/context.md` (especially `Glossary`, `Key Decisions`, and `Roadmap`), existing `specs/`, and relevant outputs (e.g., `nb_summary.py`, `data/` logs), and do light `data/` checks. Use the `Glossary`'s canonical domain vocabulary throughout the spec.
    - If drafting from `## Roadmap`, check that upstream outputs and contracts still match; if earlier findings left this spec's design open or provisional, stop and suggest a focused `brainstorm` first.
    - Draft one spec at a time; for a new spec, pick the next free `NN` (`Builds on:` lists upstream `<NN-name>` specs for follow-ups, new phases, or moving notebook work into `src/`).
    - If a prior `approved` spec looks finished, ask whether to close it out.
    - For ML work, consult `crisp-ml` (1–2 matching phases) to inform contracts, invariants, and `## Checks`.
 
-2. **Close small gaps.** If 1–2 concrete details are missing (e.g., scope boundary, success bar, key parameters), ask before drafting.
+2. **Close small gaps.** When coming directly from a settled `brainstorm`, synthesize directly without re-interviewing settled choices. If 1–2 genuine gaps remain (e.g., scope boundary, success bar, key parameters), ask before drafting.
 
 3. **Draft from `assets/spec-template.md`.** Keep its 4 sections and ordered numbered `## Approach`:
    - Write each decision **in the section it affects**, with a short "— because …" when the reason isn't obvious (including layout exceptions).
    - Give every numbered step in `## Approach` a decision-linked `*(intent: …)*` naming the concrete question or purpose it serves (never vague filler like *"inspect distributions"*), plus *how* it works and key parameters.
    - Add a compact **`Why not:`** list (2–4 one-line bullets) capturing the main tempting alternatives deliberately skipped and why.
    - Mark unresolved points inline as `[OPEN: …]` and agent-chosen defaults or assumptions as `*(proposed)*`—label arbitrary defaults honestly instead of inventing confident rationales.
-   - In `## Checks`, list every deliverable plus the top 3–5 risks (e.g., leakage, join fan-out, silent row drops), each with where it lives and how it is verified.
+   - Keep specs anchored on contracts, schemas, invariants, and intent—avoid premature internal function signatures or boilerplate code snippets that go stale (inline only compact, decision-rich schemas or shapes when prose is less precise).
+   - In `## Checks`, list every deliverable plus the top 3–5 risks (e.g., leakage, join fan-out, silent row drops), each with where it lives and how it is verified. For `src/` modules, prefer testing external behavior and contracts at the highest existing public seam (e.g., module or pipeline entrypoint) rather than brittle internal helpers.
    - Replace vague placeholders (e.g., `"TBD"`, `"handle edge cases"`, `"tune model"`) with concrete choices or `[OPEN]` items.
 
 4. **Self-check.** Confirm every step in `## Approach` earns its place (no arbitrary or unmotivated steps), goal/contracts/approach/checks agree with no contradictions, and every success criterion has a check.
