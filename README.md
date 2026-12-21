@@ -1,6 +1,6 @@
-# Data Science & MLE Workflow Starter Pack for Claude Code
+# Data Science Workflow Starter Pack for Claude Code
 
-A lightweight, spec-driven framework for Data Science and ML Engineering projects built for **Claude Code**.
+A lightweight, spec-driven framework for Data Science projects built for **Claude Code**.
 
 $$
 \textbf{Brainstorm} \longrightarrow \textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}

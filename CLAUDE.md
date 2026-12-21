@@ -1,4 +1,4 @@
-# Data Science & MLE Agent Guidelines
+# Data Science Agent Guidelines
 
 ## Workflow
 

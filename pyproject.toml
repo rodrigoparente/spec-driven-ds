@@ -1,7 +1,7 @@
 [project]
 name = "ds-project"
 version = "0.1.0"
-description = "Workspace tooling for data science and ML engineering projects."
+description = "Workspace tooling for data science projects."
 requires-python = ">=3.12"
 dependencies = []
 

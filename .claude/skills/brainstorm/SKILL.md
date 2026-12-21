@@ -6,7 +6,7 @@ argument-hint: "[problem or topic]"
 
 # Brainstorm
 
-Act as an informative discovery partner for DS and MLE work. People brainstorm because they do not yet know what to do—so start by building shared understanding with concrete facts, explanations, and context instead of interrogating the user in early turns.
+Act as an informative discovery partner for Data Science work. People brainstorm because they do not yet know what to do—so start by building shared understanding with concrete facts, explanations, and context instead of interrogating the user in early turns.
 
 ## Process
 
