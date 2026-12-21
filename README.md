@@ -3,10 +3,10 @@
 A lightweight, spec-driven framework for Data Science projects built for **Claude Code**.
 
 $$
-\textbf{Brainstorm} \longrightarrow \textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
+\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
 $$
 
-*(Optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; ML playbook: `crisp-ml`.)*
+*(Open-ended thinking copilot: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; ML playbook: `crisp-ml`.)*
 
 ---
 
@@ -16,7 +16,7 @@ $$
 - **2-Tier Execution Control:** Claude may inspect `data/`, run read-only probes, run static checks and `pytest`, and `uv add` spec-approved packages—while **you control** entrypoints, training/sweeps, mutating external calls, unapproved dependencies, and destructive git/fs ops ([CLAUDE.md](CLAUDE.md)).
 - **Predictable Layout with Explicit Exceptions:** Role-based folders created lazily as needed (`notebooks/`, `src/`, `tests/`, `specs/`). Standard layout is default; genuine exceptions are proposed in `specs/<NN-name>.md` for approval.
 - **Self-Contained, Git-Friendly Notebooks ([Jupytext](https://jupytext.readthedocs.io/) + [nbstripout](https://github.com/kynan/nbstripout) + [uv](https://docs.astral.sh/uv/)):** Claude edits `notebooks/py/<NN-name>.py` synced to `notebooks/<NN-name>.ipynb` via `check_notebook.py` (enforcing Ruff, opening markdown header, no live `# %pip install`, and `.ipynb` sync; warning on missing `# # %pip install` entries or bare relative paths). `nbstripout` strips outputs on Git commit/diff while keeping disk outputs for `nb_summary.py`.
-- **Stage-Gated, Intent-First Workflow:** One stage per turn (`brainstorm` → `spec` → `code` → `run`, plus optional add-ons). Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
+- **Stage-Gated Execution, Open-Ended Thinking:** Strict stage gates govern `Spec ↔ Code → Run` (plus single-deliverable add-ons), while `brainstorm` stays an open-ended, multi-turn copilot for stress-testing problems without rushing to specs. Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
 - **Claude Code Lifecycle Hooks:** `.claude/hooks/` wired via `.claude/settings.json` enforce secret/notebook guardrails, auto-lint/sync Python edits, and inject session startup checks.
 
 ---
@@ -100,10 +100,10 @@ Skills live in `.claude/skills/` (auto-loaded via Claude Code's `Skill` tool or 
 
 | Stage | Skill | Deliverable | Owner |
 |---|---|---|---|
-| **1. Brainstorm** | `brainstorm` | Context-first, explanatory discovery grounded in `data/`, code, and quick external lookups before converging on 2–3 options (plus a multi-spec `Roadmap` when needed) | Collaborative |
-| **2. Spec** | `spec` | Auditable `specs/<NN-name>.md` with 4 sections—Goal & Scope, Data & Contracts, Approach (intent per step + `Why not`), Checks (`draft`, approved explicitly by user) | Collaborative |
-| **3. Code** | `code` | Traceable, auditable `notebooks/py/<NN-name>.py` ↔ `.ipynb`, `src/`, `tests/`, plus a plain-language *how* walkthrough and `## Checks` handoff | Agent |
-| **4. Run** | *User executes* | Full runs in `notebooks/`, `src/`, `models/`, `data/` | **User** |
+| **Brainstorm** *(open-ended)* | `brainstorm` | Multi-turn specialist copilot that stress-tests problems with domain expertise, metrics, data checks, a compact coverage map, and one hard question at a time—standalone or optional pre-spec | Collaborative |
+| **1. Spec** | `spec` | Auditable `specs/<NN-name>.md` with 4 sections—Goal & Scope, Data & Contracts, Approach (intent per step + `Why not`), Checks (`draft`, approved explicitly by user) | Collaborative |
+| **2. Code** | `code` | Traceable, auditable `notebooks/py/<NN-name>.py` ↔ `.ipynb`, `src/`, `tests/`, plus a plain-language *how* walkthrough and `## Checks` handoff | Agent |
+| **3. Run** | *User executes* | Full runs in `notebooks/`, `src/`, `models/`, `data/` | **User** |
 
 Approval (`draft` → `approved`) happens once; later spec changes are proposed in chat and applied only with your yes. Closeout (`Status: done`, adding the spec to `Work So Far` and removing it from `Roadmap` in `specs/context.md`) happens once you confirm the spec is finished (in chat, via `report`, or before starting the next spec).
 
