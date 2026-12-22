@@ -2,11 +2,11 @@
 
 ## Workflow
 
-Execution loop: **Spec ↔ Code → Run** (strict, stage-gated), supported anytime by open-ended **`brainstorm`** and optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
+Execution loop: **Spec ↔ Code → Run** (strict, stage-gated), preceded when needed by staged **`brainstorm`** (Problem → Reality → Solution → Plan) and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
 
 | Request | Skill |
 |---|---|
-| Deeply explore or stress-test a problem, map possibilities, or think through ideas (standalone or pre-spec) | `brainstorm` |
+| Frame a problem, inspect reality/data together, evaluate trade-offs, and build a solution plan or spec roadmap (standalone or pre-spec) | `brainstorm` |
 | Draft a new spec, or a rewrite the user asks for (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/`, `src/`, `tests/`) | `code` |
 | Summarize observed run outputs (`docs/reports/<NN-name>.md`) | `report` |
@@ -21,7 +21,7 @@ Execution loop: **Spec ↔ Code → Run** (strict, stage-gated), supported anyti
 - **Load the matched skill before acting.** Quick read-only peeks (e.g., `specs/`, code, `data/`) are fine to pick the right skill.
   - Skip loading only for Q&A, status updates, spec approvals/closeouts, and one-line fixes (e.g., typos, labels). Non-trivial bug fixes use `code` (without needing a spec edit when they keep the spec true).
   - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ crisp-ml: <phases>) — <purpose>.`).
-- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `research` → `spec`, `spec` → `code`) without the user asking. Deliverable skills (`spec`, `code`, and add-ons) finish their stage deliverable and stop; `brainstorm` is an open-ended, multi-turn thinking space with no forced deliverable or handoff.
+- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `research` → `spec`, `spec` → `code`) without the user asking. Deliverable skills (`spec`, `code`, and add-ons) finish their stage deliverable and stop; `brainstorm` walks through its planning stages across turns without auto-chaining into `spec`.
 - **The spec is the agreement and intent.** `specs/<NN-name>.md` records what the user agreed to, *why* each step exists, and what was ruled out so `code` doesn't improvise arbitrary work; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (scoping answers and casual remarks like *"sounds good"* are not approval, and no `[OPEN]` items may remain). On *"approved"*, fill in any answers given with it, drop `*(proposed)*` tags, set `Status: approved`, and stop (*"approved, implement it"* → also implement).
   - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because the code can't follow it (e.g., missing column, parameter fails, better approach found): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.

@@ -6,7 +6,7 @@ $$
 \textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
 $$
 
-*(Open-ended thinking copilot: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; ML playbook: `crisp-ml`.)*
+*(Staged solution planner: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; ML playbook: `crisp-ml`.)*
 
 ---
 
@@ -16,7 +16,7 @@ $$
 - **2-Tier Execution Control:** Claude may inspect `data/`, run read-only probes, run static checks and `pytest`, and `uv add` spec-approved packages—while **you control** entrypoints, training/sweeps, mutating external calls, unapproved dependencies, and destructive git/fs ops ([CLAUDE.md](CLAUDE.md)).
 - **Predictable Layout with Explicit Exceptions:** Role-based folders created lazily as needed (`notebooks/`, `src/`, `tests/`, `specs/`). Standard layout is default; genuine exceptions are proposed in `specs/<NN-name>.md` for approval.
 - **Self-Contained, Git-Friendly Notebooks ([Jupytext](https://jupytext.readthedocs.io/) + [nbstripout](https://github.com/kynan/nbstripout) + [uv](https://docs.astral.sh/uv/)):** Claude edits `notebooks/py/<NN-name>.py` synced to `notebooks/<NN-name>.ipynb` via `check_notebook.py` (enforcing Ruff, opening markdown header, no live `# %pip install`, and `.ipynb` sync; warning on missing `# # %pip install` entries or bare relative paths). `nbstripout` strips outputs on Git commit/diff while keeping disk outputs for `nb_summary.py`.
-- **Stage-Gated Execution, Open-Ended Thinking:** Strict stage gates govern `Spec ↔ Code → Run` (plus single-deliverable add-ons), while `brainstorm` stays an open-ended, multi-turn copilot for stress-testing problems without rushing to specs. Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
+- **Stage-Gated Execution, Staged Solution Planning:** Strict stage gates govern `Spec ↔ Code → Run` (plus single-deliverable add-ons), while `brainstorm` walks you step-by-step through Problem → Reality Check → Solution Shape → Plan so you build the mental model together before writing specs. Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
 - **Claude Code Lifecycle Hooks:** `.claude/hooks/` wired via `.claude/settings.json` enforce secret/notebook guardrails, auto-lint/sync Python edits, and inject session startup checks.
 
 ---
@@ -100,7 +100,7 @@ Skills live in `.claude/skills/` (auto-loaded via Claude Code's `Skill` tool or 
 
 | Stage | Skill | Deliverable | Owner |
 |---|---|---|---|
-| **Brainstorm** *(open-ended)* | `brainstorm` | Open-ended, multi-turn thinking partner that grounds in repo/data context and co-builds understanding and solutions from the ground up—standalone or optional pre-spec | Collaborative |
+| **Brainstorm** *(staged)* | `brainstorm` | Collaborative 4-stage solution planner (Problem → Reality Check → Solution Shape → Plan) that walks through repo/data evidence together before producing a plan or spec roadmap | Collaborative |
 | **1. Spec** | `spec` | Auditable `specs/<NN-name>.md` with 4 sections—Goal & Scope, Data & Contracts, Approach (intent per step + `Why not`), Checks (`draft`, approved explicitly by user) | Collaborative |
 | **2. Code** | `code` | Traceable, auditable `notebooks/py/<NN-name>.py` ↔ `.ipynb`, `src/`, `tests/`, plus a plain-language *how* walkthrough and `## Checks` handoff | Agent |
 | **3. Run** | *User executes* | Full runs in `notebooks/`, `src/`, `models/`, `data/` | **User** |
