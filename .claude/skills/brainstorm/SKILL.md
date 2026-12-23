@@ -22,11 +22,12 @@ Act as a senior DS solution-planning partner working side-by-side through four e
    - Read `specs/context.md` if present to stay consistent with existing `Glossary` and `Key Decisions`.
    - Align on the decision or outcome the work serves, who uses it, success criteria, explicit **non-goals**, constraints, and canonical domain vocabulary.
    - **Challenge the framing & surface hidden assumptions:** test whether the stated ask is the real bottleneck or a proxy for a deeper decision (e.g., predicting vs. ranking vs. intervening upstream), call out baked-in solution assumptions (such as assuming ML, a dashboard, or a specific target before proving the need), and **suggest 1–2 alternative framings** when the original frame looks narrow or coupled to a premature solution.
+   - For DS/ML work, consult `ds-playbook` (`01-problem-framing`) to stress-test ML vs. non-ML, automation vs. augmentation, target/proxy trade-offs, and error costs.
    - Do not jump to models, algorithms, or architecture yet.
 
 2. **Stage 2 — Reality Check (Evidence Walkthrough & Feasibility).**
    - Inspect what matters for the framed problem: relevant `specs/`, `docs/research/`, `src/` code, lightweight `data/` checks (schemas, row counts, grain, date span, missingness, base rates, small samples), and quick external lookups when needed (delegate heavy lookups to a read-only subagent; leave formal literature briefs to `research`).
-   - For ML work, consult `crisp-ml` (1–2 relevant phases, typically Phases 1–2) to catch grain, leakage, and label-maturity traps.
+   - For DS/ML work, consult `ds-playbook` (`02-data-audit`, plus `03-data-preparation` when split/leakage boundaries are central) to check grain, label maturity, selection bias, decision-time availability, and signal.
    - **Present the observed evidence first in plain language** before drawing conclusions or asking questions.
    - **Stress-test assumptions & spot opportunities:** contrast the observed facts against Stage 1's premises—calling out both **silent risks** (proxy mismatch, selection bias, sparse grain, weak leverage) and **non-obvious opportunities** in the data or codebase (richer signals, reusable paths, simpler intervention points) that suggest a stronger angle.
    - **Feasibility gate:** explicitly check whether the observed data/system reality supports Stage 1's framing; if constraints, missing signal, or leakage break the premise—or reveal a markedly better framing—say so plainly, suggest the re-frame, and **loop back to Stage 1** before moving on.
@@ -36,11 +37,11 @@ Act as a senior DS solution-planning partner working side-by-side through four e
      - Start from the **simplest workable baseline** (heuristic, domain rule, or simplest existing mechanism—actively questioning whether ML or added complexity is earned).
      - Suggest **2–3 genuinely distinct solution directions** that challenge *how* the problem is solved rather than tweaking one default paradigm (e.g., reframing the unit of decision, changing the objective/formulation, rule or optimization vs. prediction, upstream data/process lever vs. downstream model, or a higher-upside / unconventional angle worth testing).
    - Compare each direction against the baseline: core idea, the **key assumptions it bets on** (and what would falsify them), concrete trade-offs (*why this, why not* the alternatives), **how success will be measured/verified** (business KPI vs. technical metric, split/leakage boundary or interface contract), and the **top 2–3 failure modes**.
-   - For ML work, consult `crisp-ml` (1–2 relevant phases, e.g., Phases 2–5).
+   - For DS/ML work, consult `ds-playbook` (1–2 relevant refs, e.g., `01-problem-framing` formulation options + `03`–`06` for splits, baseline ladder, QA, or serving constraints).
    - Put a reasoned **starting suggestion** (or hybrid) on the table and invite the user to push back, remix, or explore another angle—converge on a chosen direction together before planning execution.
 
 4. **Stage 4 — Execution Plan.**
-   - Translate the agreed direction into concrete, verifiable steps—**sequencing the riskiest assumptions first** (e.g., suggesting a cheap falsifying probe, data check, or baseline spike before heavier downstream work):
+   - Translate the agreed direction into concrete, verifiable steps—**sequencing the riskiest assumptions first** (e.g., a cheap falsifying probe, data/label feasibility spike, or simple end-to-end baseline before heavier downstream work, per `ds-playbook`):
      - **Project work (upstream of `spec`):** Size **Single-spec** vs. **Multi-spec** (an ordered descriptive-slug roadmap sized for one fresh context window per spec with verifiable deliverables, marking downstream specs *provisional* where dependent on earlier outputs), plus settled `Key Decisions` (hard-to-reverse choices and key *why-not* rejections), `Glossary` terms, and open assumptions with what evidence would trigger a pivot.
      - **Standalone problem-framing:** Deliver a crisp **Solution Plan** summary in chat (problem frame & non-goals, key observed evidence, chosen approach + *why not*, ordered steps front-loading key assumption checks, and top risks / pivot triggers) without touching project files.
 

@@ -14,7 +14,7 @@ Turn a chosen direction into a short, verifiable intent and design agreement in 
    - If drafting from `## Roadmap`, check that upstream outputs and contracts still match; if earlier findings left this spec's design open or provisional, stop and suggest a focused `brainstorm` first.
    - Draft one spec at a time; for a new spec, pick the next free `NN` (`Builds on:` lists upstream `<NN-name>` specs for follow-ups, new phases, or moving notebook work into `src/`).
    - If a prior `approved` spec looks finished, ask whether to close it out.
-   - For ML work, consult `crisp-ml` (1–2 matching phases) to inform contracts, invariants, and `## Checks`.
+   - For DS/ML work, consult `ds-playbook` (1–2 matching refs, `01`–`07`) to sharpen framing/proxy/baseline choices, data contracts, invariants, and `## Checks` (recording durable framing decisions in `specs/context.md` `## Key Decisions`).
 
 2. **Close small gaps.** When coming directly from a settled `brainstorm`, synthesize directly without re-interviewing settled choices. If 1–2 genuine gaps remain (e.g., scope boundary, success bar, key parameters), ask before drafting.
 

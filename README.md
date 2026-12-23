@@ -6,7 +6,7 @@ $$
 \textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
 $$
 
-*(Staged solution planner: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; ML playbook: `crisp-ml`.)*
+*(Staged solution planner: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; DS playbook: `ds-playbook`.)*
 
 ---
 
@@ -116,9 +116,9 @@ Approval (`draft` → `approved`) happens once; later spec changes are proposed 
 | `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` (+ `soffice`/`pdftoppm` for previews) |
 | `code-graph` | Read-only static map of Airflow DAGs, notebooks, CLI/API handlers & scripts down to helper calls | `docs/code-graph/<name>.html` & `.md` | — |
 
-### CRISP-ML(Q) Playbook
+### DS & ML Playbook
 
-`crisp-ml` (`.claude/skills/crisp-ml/`, `user-invocable: false`) is a companion ML methodology skill consulted *inside* `brainstorm`, `spec`, `code`, or `report` (never standalone). It loads only the 1–2 phase references relevant to the task—`01-business-data`, `02-data-preparation`, `03-model-engineering`, `04-ml-qa`, `05-deployment`, `06-monitoring`—to sharpen framing, traps, and `## Checks`.
+`ds-playbook` (`.claude/skills/ds-playbook/`, `user-invocable: false`) is a companion DS/ML methodology skill consulted *inside* `brainstorm`, `spec`, `code`, or `report` (never standalone). It loads only the 1–2 phase references relevant to the task—`01-problem-framing`, `02-data-audit`, `03-data-preparation`, `04-modeling`, `05-evaluation-triage`, `06-deployment`, `07-monitoring`—to sharpen framing, data audits, traps, `## Checks`, and error triage.
 
 ---
 
@@ -135,8 +135,12 @@ The workflow's stage gates, human-first checks, and intent/rationale rules are g
   - Lev Tankelevitch et al. (CHI 2024), [*The Metacognitive Demands and Opportunities of Generative AI*](https://doi.org/10.1145/3613904.3642902) ([arXiv:2312.10893](https://arxiv.org/abs/2312.10893)) — highlights the metacognitive load of deciding what to ask, when to trust, and when to stop.
   - Hao-Ping Lee et al. (CHI 2025), [*The Impact of Generative AI on Critical Thinking: Self-Reported Reductions in Cognitive Effort and Confidence Effects From a Survey of Knowledge Workers*](https://doi.org/10.1145/3706598.3713778) — shows why flagging uncertainty and keeping human task ownership matter more than confident AI prose.
   - Judy Hanwen Shen & Alex Tamkin (Anthropic, 2026), [*How AI Impacts Skill Formation*](https://arxiv.org/abs/2601.20245) — contrasts passive delegation (lower comprehension) with active cognitive engagement (preserved understanding).
-- **Risk-based ML quality assurance:**
-  - Stefan Studer et al. (2021), [*Towards CRISP-ML(Q): A Machine Learning Process Model with Quality Assurance Methodology*](https://doi.org/10.3390/make3020020) ([arXiv:2003.05155](https://arxiv.org/abs/2003.05155)) — underpins the `crisp-ml` companion playbook and `## Checks`.
+- **DS/ML framing, lifecycle & quality assurance:**
+  - Google Developers, [*Introduction to Machine Learning Problem Framing*](https://developers.google.com/machine-learning/problem-framing) & Martin Zinkevich, [*Rules of Machine Learning*](https://developers.google.com/machine-learning/guides/rules-of-ml) — motivate the ML-vs-non-ML gate, proxy labels, metric/objective separation, simple end-to-end baselines, and feedback-loop discipline.
+  - Google PAIR, [*People + AI Guidebook: User Needs + Defining Success*](https://pair.withgoogle.com/guidebook/chapters#user-needs-and-defining-success) — informs automation vs. augmentation and human-centered FP/FN error-cost framing.
+  - UK Design Council, [*Double Diamond*](https://www.designcouncil.org.uk/our-resources/the-double-diamond/) — aligns diverge/converge discovery and solution framing with `brainstorm` and `ds-playbook`.
+  - Stefan Studer et al. (2021), [*Towards CRISP-ML(Q): A Machine Learning Process Model with Quality Assurance Methodology*](https://doi.org/10.3390/make3020020) ([arXiv:2003.05155](https://arxiv.org/abs/2003.05155)) — underpins risk-based QA gates and `## Checks`.
+  - Chip Huyen (2022), [*Designing Machine Learning Systems*](https://huyenchip.com/books/) — informs data-centric iteration, slice/error analysis, and backward-iteration triage.
 
 </details>
 

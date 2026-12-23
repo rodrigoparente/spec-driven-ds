@@ -13,7 +13,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 1. **Check the gate and load context.**
    - New work needs an approved spec (apply a just-given approval per `CLAUDE.md` first).
    - Read `specs/context.md` (if present), the spec, target files, and prior outputs (e.g., `nb_summary.py`, `data/` logs).
-   - For ML work, consult `crisp-ml` (1–2 relevant phases) for implementation guardrails and diff review.
+   - For DS/ML work, consult `ds-playbook` (1–2 matching refs, `02`–`07`) for phase-specific implementation guardrails and diff review.
 
 2. **Implement simply and in scope.** Write flat, direct code that does what the spec says and nothing more—every transform, metric, or figure must trace to an explicit intent in the spec (never silently add "nice-to-have" charts or unrequested analyses; propose them in chat instead). No speculative abstractions, extra config layers, or unrequested flags. Handle errors only at I/O or API boundaries; never swallow them (e.g., `except Exception: pass`).
    - **Setup at the top:** config, seeds (when used), and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`)—no scattered magic numbers or bare relative paths.
@@ -32,7 +32,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 
 4. **Follow the spec; don't edit it.** If it can't be followed as written, stop and propose the exact edit per `CLAUDE.md` instead of coding around it.
 
-5. **Review the diff (read-only).** Check findings under two separate axes—**`Spec`** (missing requirements, scope creep, contradictions with the spec) and **`DS Traps & Standards`** (documented repo standards not caught by Ruff/`check_notebook.py`, human-unreadable single-line output dumps, pre-baked conclusions about unrun code, plus DS traps like leakage, join fan-out, silent NaN/row drops, non-idempotent writes, train/serving skew). For multi-file or high-stakes changes, you may delegate the read-only diff review to parallel subagents with fresh context; for small fixes, apply both axes directly in-context.
+5. **Review the diff (read-only).** Check findings under two separate axes—**`Spec`** (missing requirements, scope creep, contradictions with the spec) and **`DS Traps & Standards`** (the consulted `ds-playbook` phase failure modes, documented repo standards not caught by Ruff/`check_notebook.py`, human-unreadable single-line output dumps, and pre-baked conclusions about unrun code). For multi-file or high-stakes changes, you may delegate the read-only diff review to parallel subagents with fresh context; for small fixes, apply both axes directly in-context.
 
 6. **Verify after the final code edit (never run entrypoints).** For Python:
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)

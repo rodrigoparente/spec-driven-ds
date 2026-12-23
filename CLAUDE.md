@@ -14,13 +14,13 @@ Execution loop: **Spec ↔ Code → Run** (strict, stage-gated), preceded when n
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
 | Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html` & `.md`) | `code-graph` |
 
-**ML playbook:** `crisp-ml` (`.claude/skills/crisp-ml/SKILL.md`, `user-invocable: false`) — optional CRISP-ML(Q) companion consulted *inside* `brainstorm`, `spec`, `code`, or `report` for ML work. Load only the 1–2 relevant phase references; never run standalone, replace a workflow skill, add its own handoff, or override an approved spec.
+**DS playbook:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) — companion DS/ML methodology playbook (problem framing, data audit/prep, modeling, QA & error triage, deployment, monitoring) consulted *inside* `brainstorm`, `spec`, `code`, or `report` for analytical/ML work. Load only the 1–2 relevant phase references; never run standalone, replace a workflow skill, add its own handoff, or override an approved spec.
 
 ### Core Rules
 
 - **Load the matched skill before acting.** Quick read-only peeks (e.g., `specs/`, code, `data/`) are fine to pick the right skill.
   - Skip loading only for Q&A, status updates, spec approvals/closeouts, and one-line fixes (e.g., typos, labels). Non-trivial bug fixes use `code` (without needing a spec edit when they keep the spec true).
-  - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ crisp-ml: <phases>) — <purpose>.`).
+  - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ ds-playbook: <phases>) — <purpose>.`).
 - **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `research` → `spec`, `spec` → `code`) without the user asking. Deliverable skills (`spec`, `code`, and add-ons) finish their stage deliverable and stop; `brainstorm` walks through its planning stages across turns without auto-chaining into `spec`.
 - **The spec is the agreement and intent.** `specs/<NN-name>.md` records what the user agreed to, *why* each step exists, and what was ruled out so `code` doesn't improvise arbitrary work; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (scoping answers and casual remarks like *"sounds good"* are not approval, and no `[OPEN]` items may remain). On *"approved"*, fill in any answers given with it, drop `*(proposed)*` tags, set `Status: approved`, and stop (*"approved, implement it"* → also implement).

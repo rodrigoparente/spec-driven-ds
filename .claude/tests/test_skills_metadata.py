@@ -45,3 +45,38 @@ def test_settings_json_no_multiedit_and_has_permissions() -> None:
     assert isinstance(settings["permissions"].get("deny"), list)
     assert len(settings["permissions"]["deny"]) > 0
     assert not re.search(r"MultiEdit", raw)
+
+
+def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:
+    playbook_dir = SKILLS_DIR / "ds-playbook"
+    playbook_skill = playbook_dir / "SKILL.md"
+    assert playbook_skill.is_file()
+    assert not (SKILLS_DIR / "crisp-ml").exists()
+
+    skill_txt = playbook_skill.read_text(encoding="utf-8")
+    fm = _parse_frontmatter(skill_txt)
+    assert fm.get("user-invocable") == "false"
+
+    expected_refs = [
+        "01-problem-framing.md",
+        "02-data-audit.md",
+        "03-data-preparation.md",
+        "04-modeling.md",
+        "05-evaluation-triage.md",
+        "06-deployment.md",
+        "07-monitoring.md",
+    ]
+    refs_dir = playbook_dir / "references"
+    actual_refs = sorted(p.name for p in refs_dir.glob("*.md"))
+    assert actual_refs == expected_refs
+    for ref_name in expected_refs:
+        assert ref_name in skill_txt, f"{ref_name} missing from ds-playbook/SKILL.md"
+
+    files_to_check = [
+        REPO_ROOT / "CLAUDE.md",
+        REPO_ROOT / "README.md",
+        *sorted(SKILLS_DIR.glob("*/SKILL.md")),
+        *sorted(refs_dir.glob("*.md")),
+    ]
+    for path in files_to_check:
+        assert "crisp-ml" not in path.read_text(encoding="utf-8"), f"Stale crisp-ml ref in {path}"
