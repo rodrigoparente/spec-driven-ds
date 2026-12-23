@@ -154,27 +154,33 @@ def _join_streams(*streams: str) -> str:
     return "\n".join(parts)
 
 
+def _run_ruff_subcmd(
+    cmd: tuple[str, ...], root: Path, timeout: int = 30
+) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            cwd=root,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def run_ruff(root: Path, target: str, ruff_exe: str | None = None) -> tuple[bool, list[str]]:
     """Run ruff check --fix and format. Return `(fatal_format_error, errors)`."""
     exe = ruff_exe or find_project_tool(root, "ruff")
     if exe is None:
         return False, ["ruff is not installed (run `uv sync`)."]
-    chk = subprocess.run(
-        (exe, "check", "--fix", "--unfixable", "F401", "--quiet", target),
-        capture_output=True,
-        text=True,
-        cwd=root,
-        check=False,
-        timeout=60,
-    )
-    fmt = subprocess.run(
-        (exe, "format", "--quiet", target),
-        capture_output=True,
-        text=True,
-        cwd=root,
-        check=False,
-        timeout=60,
-    )
+    chk = _run_ruff_subcmd((exe, "check", "--fix", "--unfixable", "F401", "--quiet", target), root)
+    if chk is None:
+        return True, ["ruff check timed out after 30s."]
+    fmt = _run_ruff_subcmd((exe, "format", "--quiet", target), root)
+    if fmt is None:
+        return True, ["ruff format timed out after 30s."]
     if fmt.returncode != 0:
         out = _join_streams(fmt.stderr, fmt.stdout, chk.stdout, chk.stderr)
         return True, [f"ruff format:\n{out}"]

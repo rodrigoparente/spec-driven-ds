@@ -109,7 +109,12 @@ def _same_name_chain(suffix: str, mods: list[str], ctx: ProjectContext) -> tuple
     ordered = sorted(set(mods), key=lambda m: (len(m), m))
     for a, b in zip(ordered, ordered[1:], strict=False):
         pf = ctx.files_by_module.get(a)
-        if b != f"{a}.{suffix}" or pf is None or not is_init_file(pf.path) or pf.path == "__init__.py":
+        if (
+            b != f"{a}.{suffix}"
+            or pf is None
+            or not is_init_file(pf.path)
+            or pf.path == "__init__.py"
+        ):
             return None
     while ordered[0] == f"{suffix}.{suffix}" or ordered[0].endswith(f".{suffix}.{suffix}"):
         parent = ordered[0].removesuffix(f".{suffix}")
@@ -119,7 +124,9 @@ def _same_name_chain(suffix: str, mods: list[str], ctx: ProjectContext) -> tuple
     return tuple(ordered)
 
 
-def _build_module_suffixes(files: list[ParsedFile], ctx: ProjectContext) -> dict[str, tuple[str, ...]]:
+def _build_module_suffixes(
+    files: list[ParsedFile], ctx: ProjectContext
+) -> dict[str, tuple[str, ...]]:
     suffix_buckets: dict[str, list[str]] = {}
     for pf in files:
         parts = pf.module.split(".")

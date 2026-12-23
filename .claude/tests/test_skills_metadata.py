@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -22,9 +21,21 @@ def _parse_frontmatter(text: str) -> dict[str, str]:
     return out
 
 
+CORE_SKILLS = {
+    "brainstorm",
+    "code",
+    "code-graph",
+    "ds-playbook",
+    "presentation",
+    "report",
+    "research",
+    "spec",
+}
+
+
 def test_all_skills_frontmatter_and_description_length() -> None:
     skill_files = sorted(SKILLS_DIR.glob("*/SKILL.md"))
-    assert len(skill_files) == 8
+    assert CORE_SKILLS.issubset({p.parent.name for p in skill_files})
     for path in skill_files:
         txt = path.read_text(encoding="utf-8")
         fm = _parse_frontmatter(txt)
@@ -42,9 +53,9 @@ def test_settings_json_no_multiedit_and_has_permissions() -> None:
     raw = json.dumps(settings)
     assert "MultiEdit" not in raw
     assert "permissions" in settings
-    assert isinstance(settings["permissions"].get("deny"), list)
-    assert len(settings["permissions"]["deny"]) > 0
-    assert not re.search(r"MultiEdit", raw)
+    deny = settings["permissions"].get("deny")
+    assert isinstance(deny, list)
+    assert {"Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Write(~/.ssh/**)"}.issubset(set(deny))
 
 
 def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:

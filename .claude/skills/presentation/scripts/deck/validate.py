@@ -9,17 +9,29 @@ from typing import Any
 from .geometry import (
     ALLOWED_COMBOS,
     BODY_BOTTOM,
-    CALLOUT_RIGHT_W,
+    CALLOUT_CONTENT_W,
+    COMBO_CODE_COMPANION_W,
+    COMBO_IMAGE_COMPANION_W,
     EVIDENCE_KEYS,
+    GRID_TEXT_H_PAD,
     LIMITS,
     MIN_LIMITS,
+    NUMBERED_W,
     SECTION_NUM_RE,
-    SPLIT_LEFT_W,
+    SPLIT_BODY_Y,
+    SPLIT_RIGHT_W,
+    SPLIT_TITLE_W,
+    STATEMENT_FIT_W,
+    TAKEAWAY_EVIDENCE,
+    TAKEAWAY_TYPES,
+    TEXT_PLAIN_W,
     VALID_TYPES,
     WIDTH,
+    callout_header_metrics,
     code_lines,
     code_usable_width,
     compare_geom,
+    content_header_metrics,
     fit_bullet_list_paras,
     fit_compare_col_paras,
     fit_indexed_rows,
@@ -35,6 +47,7 @@ from .geometry import (
     normalize_footnotes,
     normalize_text_blocks,
     resolve_image,
+    resolve_kicker,
     statement_parts,
     stats_band_h,
     table_band_h,
@@ -131,7 +144,7 @@ def _check_grid_and_table_overflow(
                 str(card["title"]),
                 str(card.get("text", "")),
                 cw - 0.08,
-                ch - 0.12,
+                ch - GRID_TEXT_H_PAD,
                 ctx,
                 16.5 if cols <= 2 else 15.0,
                 14.0 if (rows == 1 or cols <= 2) else 12.5,
@@ -139,13 +152,15 @@ def _check_grid_and_table_overflow(
             )
             if not ok:
                 out.append(f"WARNING {name}: grid card {idx} text overflows card height")
-    if "table" in d and d["table"] and len(d["table"][0]) <= 6:
+    if "table" in d and d["table"]:
         rows = d["table"]
-        cw = table_col_widths(rows, max(len(r) for r in rows), WIDTH)
-        tbl_avail = body_h * 0.58 if ("bullets" in d or "text" in d) else body_h
-        _, _, _, ok = fit_table_layout(rows, cw, tbl_avail)
-        if not ok:
-            out.append(f"WARNING {name}: table rows overflow available height")
+        cols = max((len(r) for r in rows), default=0)
+        if 0 < cols <= 6:
+            cw = table_col_widths(rows, cols, WIDTH)
+            tbl_avail = body_h * 0.58 if ("bullets" in d or "text" in d) else body_h
+            _, _, _, ok = fit_table_layout(rows, cw, tbl_avail)
+            if not ok:
+                out.append(f"WARNING {name}: table rows overflow available height")
 
 
 def _check_column_overflow(
@@ -188,21 +203,21 @@ def _check_column_overflow(
 
 
 def _companion_geom(
-    d: dict[str, Any], ctx: SlideContext, body_h: float, fn_delta: float
+    d: dict[str, Any], ctx: SlideContext, body_h: float
 ) -> tuple[float, float, float, float]:
     if "image" in d:
-        return 4.45, body_h, 15.5, 12.0
+        return COMBO_IMAGE_COMPANION_W, body_h, 15.5, 12.0
     if "code" in d:
-        return WIDTH - 7.28, body_h, 15.0, 12.0
+        return COMBO_CODE_COMPANION_W, body_h, 15.0, 12.0
     if "stats" in d:
         s_h = stats_band_h(d["stats"], WIDTH, body_h, ctx)
-        return WIDTH - 0.20, max(0.80, body_h - s_h - 0.34), 15.0, 10.0
+        return WIDTH, max(0.80, body_h - s_h - 0.34), 15.0, 10.0
     if "table" in d and d["table"]:
         tbl_h = table_band_h(d["table"], WIDTH, body_h * 0.58)
-        return WIDTH - 0.20, max(0.80, body_h - tbl_h - 0.24), 14.5, 9.0
-    if d.get("type", "content") in {"summary", "tldr", "conclusion"}:
-        return WIDTH - 4.20, BODY_BOTTOM - 1.05 - fn_delta, 16.5, 13.0
-    return WIDTH - 0.20, body_h - 0.12, 17.5, 14.0
+        return WIDTH, max(0.80, body_h - tbl_h - 0.24), 14.5, 9.0
+    if d.get("type", "content") in TAKEAWAY_TYPES:
+        return SPLIT_RIGHT_W, body_h, 16.5, 13.0
+    return WIDTH, body_h, 17.5, 14.0
 
 
 def _check_text_fit(
@@ -227,26 +242,25 @@ def _check_text_and_callout_overflow(
     d: dict[str, Any],
     ctx: SlideContext,
     body_h: float,
-    fn_delta: float,
     out: list[str],
 ) -> None:
     if isinstance(callout := d.get("callout"), dict):
         if (c_text := callout.get("text")) and not _check_text_fit(
-            c_text, CALLOUT_RIGHT_W, body_h, ctx, max_sz=15.5
+            c_text, CALLOUT_CONTENT_W, body_h, ctx, max_sz=15.5
         ):
             out.append(f"WARNING {name}: callout text overflows available height")
         if c_bullets := callout.get("bullets", []):
             _, ok = fit_bullet_list_paras(
-                c_bullets, CALLOUT_RIGHT_W, body_h, ctx, max_sz=15.5, space=12.0
+                c_bullets, CALLOUT_CONTENT_W, body_h, ctx, max_sz=15.5, space=12.0
             )
             if not ok:
                 out.append(f"WARNING {name}: callout bullets overflow available height")
     if "text" in d:
-        w, h, max_sz, _ = _companion_geom(d, ctx, body_h, fn_delta)
-        is_plain = d.get("type", "content") not in {"summary", "tldr", "conclusion"} and not any(
+        w, h, max_sz, _ = _companion_geom(d, ctx, body_h)
+        is_plain = d.get("type", "content") not in TAKEAWAY_TYPES and not any(
             k in d for k in ("image", "code", "stats", "table")
         )
-        t_w = WIDTH - 0.40 if is_plain else w
+        t_w = TEXT_PLAIN_W if is_plain else w
         t_h = body_h if is_plain else h
         t_max = None if is_plain else max_sz
         if not _check_text_fit(d["text"], t_w, t_h, ctx, max_sz=t_max):
@@ -258,26 +272,24 @@ def _check_evidence_overflow(
     d: dict[str, Any],
     ctx: SlideContext,
     body_h: float,
-    fn_delta: float,
     out: list[str],
 ) -> None:
     if "statement" in d:
-        _, _, ok = fit_statement_paras(d["statement"], WIDTH - 0.90, body_h, ctx)
+        _, _, ok = fit_statement_paras(d["statement"], STATEMENT_FIT_W, body_h, ctx)
         if not ok:
             out.append(f"WARNING {name}: statement text overflows available height")
-    _check_text_and_callout_overflow(name, d, ctx, body_h, fn_delta, out)
+    _check_text_and_callout_overflow(name, d, ctx, body_h, out)
     if "bullets" in d:
-        w, h, max_sz, sp = _companion_geom(d, ctx, body_h, fn_delta)
+        w, h, max_sz, sp = _companion_geom(d, ctx, body_h)
         _, ok = fit_bullet_list_paras(
             d["bullets"], w, h, ctx, max_sz=max_sz, space=sp, lead=str(d.get("lead", ""))
         )
         if not ok:
             out.append(f"WARNING {name}: bullets overflow available height")
     if "numbered" in d:
-        is_split = d.get("type", "content") in {"summary", "tldr", "conclusion"}
-        max_w = (WIDTH - 4.20) if is_split else (WIDTH - 0.80)
-        avail = (BODY_BOTTOM - 1.05 - fn_delta) if is_split else body_h
-        _, _, _, ok = fit_indexed_rows(d["numbered"], max_w, avail, ctx)
+        is_split = d.get("type", "content") in TAKEAWAY_TYPES
+        max_w = SPLIT_RIGHT_W if is_split else NUMBERED_W
+        _, _, _, ok = fit_indexed_rows(d["numbered"], max_w, body_h)
         if not ok:
             out.append(f"WARNING {name}: numbered items overflow available height")
     _check_grid_and_table_overflow(name, d, ctx, body_h, out)
@@ -323,10 +335,15 @@ def _check_footnote(name: str, d: dict[str, Any], ctx: SlideContext, out: list[s
     if not normalize_footnotes(raw):
         return 0.0
     slide_type = d.get("type", "content")
-    if slide_type in {"section", "thanks"}:
+    if slide_type in {"agenda", "section", "thanks"}:
         out.append(f"WARNING {name}: footnote is not rendered on {slide_type} slides")
         return 0.0
-    fn_w = CALLOUT_RIGHT_W if "callout" in d else WIDTH
+    if slide_type in TAKEAWAY_TYPES:
+        fn_w = SPLIT_RIGHT_W
+    elif "callout" in d and isinstance(d["callout"], dict):
+        fn_w = CALLOUT_CONTENT_W
+    else:
+        fn_w = WIDTH
     _, _, _, body_bottom, ok = footnote_layout(raw, fn_w, ctx)
     if not ok:
         out.append(f"WARNING {name}: footnote overflows available height (keep to 1-3 short lines)")
@@ -347,24 +364,25 @@ def _check_slide_meta(
     title = str(d.get("title", ""))
     if len(title) > 80:
         out.append(f"WARNING {name}: title is long")
-    title_w = (
-        CALLOUT_RIGHT_W
-        if "callout" in d
-        else (SPLIT_LEFT_W if slide_type in {"summary", "tldr", "conclusion"} else WIDTH)
-    )
-    if slide_type in {"content", "agenda", "summary", "tldr", "conclusion"} and title:
+    is_split = slide_type in TAKEAWAY_TYPES
+    is_callout = not is_split and "callout" in d and isinstance(d["callout"], dict)
+    title_w = CALLOUT_CONTENT_W if is_callout else (SPLIT_TITLE_W if is_split else WIDTH)
+    if slide_type in {"content", "agenda", *TAKEAWAY_TYPES} and title:
+        max_lines = 3 if is_split else 2
         _, lines, _ = fit_wrapped_size(
             title,
             title_w,
-            max_h=0.98,
-            max_sz=26.0,
-            min_sz=19.0,
+            max_h=2.0 if is_split else 0.98,
+            max_sz=28.0 if is_split else 26.0,
+            min_sz=20.0 if is_split else 19.0,
             bold=True,
             serif=theme.heading_serif,
-            max_lines=2,
+            max_lines=max_lines,
         )
-        if lines > 2:
-            out.append(f"WARNING {name}: title wraps to {lines} lines (keep to 1-2 lines)")
+        if lines > max_lines:
+            out.append(
+                f"WARNING {name}: title wraps to {lines} lines (keep to 1-{max_lines} lines)"
+            )
     if len(d.get("bullets", [])) > 7:
         out.append(f"WARNING {name}: more than 7 bullets")
 
@@ -384,7 +402,6 @@ def _check_layout_limits(
     base: Path | None,
     ctx: SlideContext,
     body_h: float,
-    fn_delta: float,
     out: list[str],
 ) -> None:
     slide_type = d.get("type", "content")
@@ -412,9 +429,51 @@ def _check_layout_limits(
     _check_callout_and_compare(name, d, out)
     _check_required_fields(name, d, out)
     _check_table_shape(name, d, out)
-    _check_evidence_overflow(name, d, ctx, body_h, fn_delta, out)
+    _check_evidence_overflow(name, d, ctx, body_h, out)
     if base is not None:
         _check_image_paths(name, d, base, out)
+
+
+def _check_slide_evidence(
+    name: str, d: dict[str, Any], slide_type: str, has_sections: bool, out: list[str]
+) -> None:
+    if slide_type == "agenda" and not has_sections and not d.get("items"):
+        out.append(f"WARNING {name}: agenda slide has no section slides or items to list")
+    all_evidence = set(EVIDENCE_KEYS) | {"callout"}
+    kinds = {k for k in all_evidence if k in d}
+    if slide_type in TAKEAWAY_TYPES:
+        if not kinds:
+            out.append(f"WARNING {name}: {slide_type} slide has no evidence")
+        elif len(kinds) > 1 or not kinds.issubset(TAKEAWAY_EVIDENCE):
+            out.append(
+                f"WARNING {name}: {slide_type} slide supports only one of bullets, numbered, "
+                f"or text (got {sorted(kinds)})"
+            )
+    elif slide_type in {"agenda", "section", "thanks"}:
+        if kinds:
+            out.append(f"WARNING {name}: {slide_type} slide ignores evidence keys {sorted(kinds)}")
+    elif slide_type == "content":
+        if not kinds:
+            out.append(f"WARNING {name}: {slide_type} slide has no evidence")
+        elif len(kinds) > 1 and kinds not in ALLOWED_COMBOS:
+            out.append(f"WARNING {name}: more than one kind of evidence {sorted(kinds)}")
+        if "callout" in d and isinstance(d["callout"], dict) and str(d.get("subtitle", "")).strip():
+            out.append(f"WARNING {name}: callout slide does not render subtitle")
+
+
+def _slide_body_h(
+    d: dict[str, Any], slide_type: str, kicker: str, ctx: SlideContext, fn_delta: float
+) -> float:
+    body_bottom = BODY_BOTTOM - fn_delta
+    if slide_type in TAKEAWAY_TYPES:
+        return max(1.0, body_bottom - SPLIT_BODY_Y)
+    if "callout" in d and isinstance(d["callout"], dict):
+        _, _, top_y = callout_header_metrics(kicker, str(d.get("title", "")), ctx)
+        return max(1.0, body_bottom - top_y)
+    _, _, _, _, top_y = content_header_metrics(
+        kicker, str(d.get("title", "")), str(d.get("subtitle", "")), ctx
+    )
+    return max(1.0, body_bottom - top_y)
 
 
 def check(spec: dict[str, Any], base: Path | None = None, *, emit: bool = False) -> list[str]:
@@ -434,23 +493,22 @@ def check(spec: dict[str, Any], base: Path | None = None, *, emit: bool = False)
     theme = resolve_theme(spec)
     slides = spec.get("slides", [])
     has_sections = any(d.get("type") == "section" for d in slides)
-    all_evidence = set(EVIDENCE_KEYS) | {"callout"}
+    section_count = 0
+    current_section = ""
 
     for n, d in enumerate(slides, 2):
         slide_type = d.get("type", "content")
+        if slide_type == "section":
+            section_count += 1
+            current_section = str(d.get("title", ""))
         name = f"slide {n} ({d.get('title') or slide_type})"
         _check_slide_meta(name, d, theme, require_notes, out)
-        if slide_type == "agenda" and not has_sections and not d.get("items"):
-            out.append(f"WARNING {name}: agenda slide has no section slides or items to list")
-        kinds = {k for k in all_evidence if k in d}
-        if slide_type in {"content", "summary", "tldr", "conclusion"} and not kinds:
-            out.append(f"WARNING {name}: {slide_type} slide has no evidence")
-        elif len(kinds) > 1 and kinds not in ALLOWED_COMBOS:
-            out.append(f"WARNING {name}: more than one kind of evidence {sorted(kinds)}")
+        _check_slide_evidence(name, d, slide_type, has_sections, out)
         ctx = slide_ctx(theme, d.get("emphasis", "default"))
         fn_delta = _check_footnote(name, d, ctx, out)
-        body_h = max(1.0, (4.65 if d.get("subtitle") else 5.05) - fn_delta)
-        _check_layout_limits(name, d, base, ctx, body_h, fn_delta, out)
+        kicker = resolve_kicker(d, slide_type, section_count, current_section)
+        body_h = _slide_body_h(d, slide_type, kicker, ctx, fn_delta)
+        _check_layout_limits(name, d, base, ctx, body_h, out)
 
     if emit:
         for msg in out:

@@ -236,7 +236,7 @@ const TINT = Object.fromEntries(FILES.map((f, i) => [f.path, "mod-t" + (i % 6)])
 const KIND = { dag: "DAG", notebook: "Notebook", api: "API", cli: "CLI", script: "Script" };
 const FAMILIES = [["DAGs", ["dag"]], ["Notebooks", ["notebook"]], ["APIs / CLIs", ["api", "cli"]], ["Scripts", ["script"]]];
 const st = { ext: false, all: false, q: "", pin: null, cur: { t: "overview", id: "" } };
-let fitMap = null;
+let fitMap = null, clearPin = null;
 const $ = (id) => document.getElementById(id);
 const base = (p) => p.split("/").pop();
 const short = (p) => p.split("/").slice(-2).join("/");
@@ -319,6 +319,7 @@ function curView() {
 }
 function render() {
   fitMap = null;
+  clearPin = null;
   const c = $("content"), m = $("main"), v = curView();
   m.replaceChildren();
   c.classList.toggle("overview-mode", !st.q && !v);
@@ -383,7 +384,7 @@ function subMenu(fl, v) {
   const staged = f.kind === "dag" && (f.nodes.some((n) => n.group) || Math.max(...Object.values(o.depth)) + 1 < f.nodes.length);
   let last = "";
   o.ids.forEach((id, i) => {
-    const node = NODE[id];
+    const node = NODE[id].n;
     if (staged && stage(node) !== last) { last = stage(node); box.append(h("div", "nav-stage", last)); }
     add(node.label, i + 1, id);
   });
@@ -416,7 +417,7 @@ function fileEdges() {
   FLOWS.forEach((f) => f.nodes.forEach((n) => {
     if (n.target_file) add(f.file, n.target_file, base(n.target_file));
     if (n.target_symbol_id) { const t = SYMS[n.target_symbol_id]; if (t) add(f.file, t.file, t.name); }
-    else (n.steps || []).forEach((s) => { const t = SYMS[s.target_symbol_id]; if (t) add(f.file, t.file, t.name); });
+    (n.steps || []).forEach((s) => { const t = SYMS[s.target_symbol_id]; if (t) add(f.file, t.file, t.name); });
   }));
   return Array.from(E.values());
 }
@@ -541,6 +542,7 @@ function overview(m) {
   m.append(wrap);
   const pz = panZoom(svg, wrap, vp, mw, mh);
   fitMap = pz.fit;
+  clearPin = () => pin(null);
   zoomBox.append(btn("btn", "+", () => pz.mid(1.25)), btn("btn", "−", () => pz.mid(0.8)), btn("btn", "⤢", pz.fit));
   svg.addEventListener("click", () => { if (!pz.moved()) pin(null); });
   svg.addEventListener("dblclick", (ev) => { if (ev.target === svg) pz.fit(); });
@@ -648,10 +650,10 @@ function order(f) {
 function relRow(parent, label, ids, onClick) {
   if (!ids.length) return;
   const r = h("div", "rel-row");
-  r.append(h("span", "rel-lbl", label), ...ids.map((id) => chip(NODE[id].label, "", () => onClick(id))));
+  r.append(h("span", "rel-lbl", label), ...ids.map((id) => chip(NODE[id].n.label, "", () => onClick(id))));
   parent.append(r);
 }
-function stepRow(f, n, num, o, rows, byId, single, hideMeta) {
+function stepRow(f, n, num, o, rows, single, hideMeta) {
   const row = h("div", "step-row"), main = h("div", "step-main"), steps = stepsOf(n), tree = steps.length ? calls(steps) : null, meta = nodeMeta(n);
   rows[n.id] = row;
   if (!single) main.append(h("div", "step-title", n.label));
@@ -714,7 +716,7 @@ function flowSection(f, multi, anchors) {
     anchors[f.id] = d;
   } else anchors[f.id] = sec;
   const single = f.nodes.length === 1 && f.kind !== "dag";
-  o.ids.forEach((id, i) => sec.append(stepRow(f, byId[id], i + 1, o, rows, byId, single, single && multi)));
+  o.ids.forEach((id, i) => sec.append(stepRow(f, byId[id], i + 1, o, rows, single, single && multi)));
   return sec;
 }
 
@@ -863,7 +865,7 @@ document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
   if (e.key === "Escape") {
-    if (st.q) { st.q = ""; $("search").value = ""; render(); } else if (st.pin) { pin(null); }
+    if (st.q) { st.q = ""; $("search").value = ""; render(); } else if (st.pin && clearPin) { clearPin(); }
     if (typing) e.target.blur();
   }
 });

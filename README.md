@@ -152,3 +152,5 @@ The workflow's stage gates, human-first checks, and intent/rationale rules are g
 - **`pre_tool.py` (`PreToolUse`):** Blocks direct read/grep/edit/write access to `.env*` (except `.env.example`/`.env.template`), `~/.ssh/**`, and raw `notebooks/**/*.ipynb` (including symlinks).
 - **`post_edit.py` (`PostToolUse`):** Runs `check_notebook.py` on `notebooks/py/**/*.py` (surfacing both errors and warnings) and `ruff check --fix --unfixable F401` + `ruff format` on all other `.py` edits, feeding issues back immediately.
 - **`session_start.py` (`SessionStart`, read-only):** Warns if workspace tooling (`ruff`, `jupytext`, `pytest`, `nbstripout`) or the `nbstripout` Git filter is missing, notes `specs/context.md` when present, and lists any open specs (`draft` / `approved`) in `specs/`.
+
+Verify starter-pack hooks, tools, and skills anytime with `uv run --no-sync pytest .claude/tests`.

@@ -51,7 +51,7 @@ docs/           figures/ (plus optional reports/, presentations/, research/, cod
 **Run freely:**
 - Lightweight `data/` inspection (e.g., schemas, sizes, counts, distributions, small samples — never dump large datasets).
 - Read-only probes (local Python checks, light web/API lookups, read-only git/shell commands).
-- Static checks and helpers: `uv run --no-sync ruff`, `.claude/tools/` (`check_notebook.py`, `nb_summary.py`), skill scripts, and `soffice`/`pdftoppm` for slide previews.
+- Static checks and helpers: `uv run --no-sync ruff`, `.claude/tools/` (`check_notebook.py`, `nb_summary.py`), skill scripts, and `soffice`/`pdftoppm` for slide previews (including `mktemp -d` preview dir cleanup).
 - Focused tests: `uv run --no-sync pytest` on small synthetic fixtures.
 - `uv add <pkg>` for packages already approved in the spec (hand off the command if blocked; never hand-edit `pyproject.toml`). Note: `uv add` re-syncs default groups, so re-run `uv sync --group docs` afterward if `docs` tools are installed.
 

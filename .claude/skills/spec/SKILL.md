@@ -14,7 +14,7 @@ Turn a chosen direction into a short, verifiable intent and design agreement in 
    - If drafting from `## Roadmap`, check that upstream outputs and contracts still match; if earlier findings left this spec's design open or provisional, stop and suggest a focused `brainstorm` first.
    - Draft one spec at a time; for a new spec, pick the next free `NN` (`Builds on:` lists upstream `<NN-name>` specs for follow-ups, new phases, or moving notebook work into `src/`).
    - If a prior `approved` spec looks finished, ask whether to close it out.
-   - For DS/ML work, consult `ds-playbook` (1–2 matching refs, `01`–`07`) to sharpen framing/proxy/baseline choices, data contracts, invariants, and `## Checks` (recording durable framing decisions in `specs/context.md` `## Key Decisions`).
+   - For DS/ML work, consult `.claude/skills/ds-playbook/references/` (`01`–`07`; index in `.claude/skills/ds-playbook/SKILL.md`) to sharpen framing/proxy/baseline choices, data contracts, invariants, and `## Checks` (note any new durable framing decisions to propose for `specs/context.md` `## Key Decisions`).
 
 2. **Close small gaps.** When coming directly from a settled `brainstorm`, synthesize directly without re-interviewing settled choices. If 1–2 genuine gaps remain (e.g., scope boundary, success bar, key parameters), ask before drafting.
 
@@ -31,4 +31,4 @@ Turn a chosen direction into a short, verifiable intent and design agreement in 
 
 ## Handoff
 
-Save as `Status: draft`. Share a short summary, the `[OPEN]` and `*(proposed)*` items, and the path. If `specs/context.md` doesn't exist yet, offer to create it from `assets/context-template.md` (write only if confirmed). Stop and wait for explicit approval.
+Save as `Status: draft`. Share a short summary, the `[OPEN]` and `*(proposed)*` items, and the path. If `specs/context.md` needs creation (from `assets/context-template.md`) or updates (e.g., new `## Key Decisions`), propose those changes in chat and apply only after confirmation. Stop and wait for explicit approval.

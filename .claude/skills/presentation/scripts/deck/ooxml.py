@@ -18,7 +18,9 @@ from .geometry import (
     FOOTER_LINE_Y,
     LEFT,
     WIDTH,
+    H,
     W,
+    content_header_metrics,
     footnote_layout,
 )
 from .metrics import (
@@ -227,6 +229,9 @@ def rounded_box(
     )
     sh.adjustments[0] = radius
     sh.shadow.inherit = False
+    style_el = sh._element.find(qn("p:style"))
+    if style_el is not None:
+        sh._element.remove(style_el)
     sh.fill.solid()
     sh.fill.fore_color.rgb = to_rgb(fill)
     if border is not None:
@@ -363,7 +368,15 @@ def set_cell_borders(
 
 
 def _add_slide_number(
-    slide: Any, x: float, y: float, w: float, h: float, color: Color, font: str, lang: str
+    slide: Any,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    color: Color,
+    font: str,
+    lang: str,
+    slide_num: int = 1,
 ) -> None:
     tb = textbox(
         slide,
@@ -383,7 +396,7 @@ def _add_slide_number(
     r, g, b = color
     etree.SubElement(sf, qn("a:srgbClr"), val=f"{r:02X}{g:02X}{b:02X}")
     etree.SubElement(rPr, qn("a:latin"), typeface=font)
-    etree.SubElement(fld, qn("a:t")).text = "1"
+    etree.SubElement(fld, qn("a:t")).text = str(slide_num)
 
 
 def new_slide(prs: Presentation, bg: Color) -> Any:
@@ -428,6 +441,7 @@ def add_footer(
         ctx.pal.muted,
         ctx.theme.body_font,
         ctx.lang,
+        slide_num=slide_num,
     )
 
 
@@ -445,22 +459,11 @@ def add_content_header(
     theme, pal = ctx.theme, ctx.pal
     if ctx.is_accent:
         hairline(slide, 0.0, 0.0, W, 0.06, pal.accent)
+    t_sz, t_h, sub_sz, sub_h, body_top_y = content_header_metrics(kicker, title, subtitle, ctx)
     y = 0.42
     if kicker:
         add_kicker(slide, LEFT, y, WIDTH, kicker, pal.accent_dark, theme.body_font)
         y += 0.30
-    t_sz, _, t_h = fit_wrapped_size(
-        title,
-        WIDTH,
-        max_h=0.92,
-        max_sz=26.0,
-        min_sz=19.0,
-        bold=True,
-        serif=theme.heading_serif,
-        line_spacing=1.12,
-        rich=False,
-        max_lines=2,
-    )
     textbox(
         slide,
         LEFT,
@@ -479,12 +482,26 @@ def add_content_header(
     )
     y += t_h + 0.10
     if subtitle:
-        sub_h = add_subtitle(
-            slide, LEFT, y, WIDTH, max_h=0.58, text=subtitle, ctx=ctx, max_sz=14.0, min_sz=11.0
+        textbox(
+            slide,
+            LEFT,
+            y,
+            WIDTH,
+            sub_h + 0.06,
+            subtitle,
+            style=TextStyle(
+                size=sub_sz,
+                color=pal.muted,
+                font=theme.body_font,
+                line_spacing=1.30,
+                rich=True,
+                bold_color=pal.ink,
+                code_color=pal.accent_dark,
+            ),
         )
         y += sub_h + 0.14
     hairline(slide, LEFT, y, WIDTH, 0.015, pal.border)
-    return y + 0.24
+    return body_top_y
 
 
 def format_meta(spec: dict[str, Any]) -> str:
@@ -493,8 +510,6 @@ def format_meta(spec: dict[str, Any]) -> str:
 
 
 def make_prs() -> Presentation:
-    from pptx.util import Inches as _In
-
     prs = Presentation()
-    prs.slide_width, prs.slide_height = _In(W), _In(7.5)
+    prs.slide_width, prs.slide_height = Inches(W), Inches(H)
     return prs

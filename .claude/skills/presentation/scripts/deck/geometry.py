@@ -17,6 +17,7 @@ from .metrics import (
     fit_single_line,
     fit_wrapped_size,
     measure_line_in,
+    tokenize_inline,
 )
 from .themes import SlideContext
 
@@ -30,10 +31,26 @@ FOOTNOTE_BOTTOM = FOOTER_LINE_Y - 0.11  # 6.79"
 FOOTNOTE_BODY_GAP = 0.16
 FOOTNOTE_MAX_H = 0.62
 CALLOUT_PANEL_W = 5.95
-CALLOUT_RIGHT_W = W - CALLOUT_PANEL_W - LEFT
+CALLOUT_RIGHT_X = CALLOUT_PANEL_W + 0.45
+CALLOUT_CONTENT_W = W - CALLOUT_RIGHT_X - LEFT
 SPLIT_LEFT_W = 3.45
+SPLIT_PANEL_W = SPLIT_LEFT_W + 0.80
+SPLIT_TITLE_W = SPLIT_LEFT_W - 0.30
+SPLIT_RIGHT_X = SPLIT_PANEL_W + 0.55
+SPLIT_RIGHT_W = W - SPLIT_RIGHT_X - LEFT
+SPLIT_BODY_Y = 1.05
+STATEMENT_FIT_W = WIDTH - 0.70 - 0.55
+NUMBERED_W = WIDTH - 0.40
+TEXT_PLAIN_W = WIDTH - 0.40
+COMBO_IMAGE_COMPANION_W = 4.45
+COMBO_CODE_W = 6.95
+COMBO_CODE_GAP = 0.33
+COMBO_CODE_COMPANION_W = WIDTH - COMBO_CODE_W - COMBO_CODE_GAP
+GRID_TEXT_H_PAD = 0.16
 
 VALID_TYPES = frozenset({"summary", "tldr", "agenda", "section", "content", "conclusion", "thanks"})
+TAKEAWAY_TYPES = frozenset({"summary", "tldr", "conclusion"})
+TAKEAWAY_EVIDENCE = frozenset({"bullets", "numbered", "text"})
 TITLES = {
     "summary": "Summary",
     "tldr": "TL;DR",
@@ -81,6 +98,63 @@ EVIDENCE_KEYS = (
     "images",
     "code",
 )
+
+
+def content_header_metrics(
+    kicker: str, title: str, subtitle: str, ctx: SlideContext
+) -> tuple[float, float, float, float, float]:
+    """Return `(title_sz, title_h, sub_sz, sub_h, body_top_y)` for a content slide header."""
+    y = 0.42
+    if kicker:
+        y += 0.30
+    t_sz, _, t_h = fit_wrapped_size(
+        title,
+        WIDTH,
+        max_h=0.92,
+        max_sz=26.0,
+        min_sz=19.0,
+        bold=True,
+        serif=ctx.theme.heading_serif,
+        line_spacing=1.12,
+        rich=False,
+        max_lines=2,
+    )
+    y += t_h + 0.10
+    sub_sz, sub_h = 0.0, 0.0
+    if subtitle:
+        sub_sz, _, sub_h = fit_wrapped_size(
+            subtitle,
+            WIDTH,
+            max_h=0.58,
+            max_sz=14.0,
+            min_sz=11.0,
+            line_spacing=1.30,
+            rich=True,
+        )
+        y += sub_h + 0.14
+    return t_sz, t_h, sub_sz, sub_h, y + 0.24
+
+
+def callout_header_metrics(
+    kicker: str, title: str, ctx: SlideContext
+) -> tuple[float, float, float]:
+    """Return `(title_sz, title_h, body_top_y)` for a split callout slide's right pane."""
+    y = 0.72
+    if kicker:
+        y += 0.30
+    t_sz, t_h = 0.0, 0.0
+    if title:
+        t_sz, _, t_h = fit_wrapped_size(
+            title,
+            CALLOUT_CONTENT_W,
+            max_h=1.10,
+            max_sz=26.0,
+            min_sz=19.0,
+            bold=True,
+            serif=ctx.theme.heading_serif,
+        )
+        y += t_h + 0.24
+    return t_sz, t_h, y
 
 
 def resolve_kicker(d: dict[str, Any], kind: str, section_count: int, current_section: str) -> str:
@@ -219,7 +293,7 @@ def fit_bullet_list_paras(
 
 
 def fit_indexed_rows(
-    items: list[Any], w: float, h: float, ctx: SlideContext
+    items: list[Any], w: float, h: float
 ) -> tuple[float, float, list[float], bool]:
     n = max(1, len(items))
     gap = 0.22
@@ -528,7 +602,12 @@ def stats_band_h(items: list[dict[str, Any]], w: float, h: float, ctx: SlideCont
     max_h = 0.0
     for it in items:
         v_sz = fit_single_line(
-            str(it.get("value", "")), cw, 40.0 if n <= 3 else 34.0, 22.0, bold=True, serif=False
+            str(it.get("value", "")),
+            cw,
+            40.0 if n <= 3 else 34.0,
+            22.0,
+            bold=True,
+            serif=ctx.theme.heading_serif,
         )
         lbl_h = (
             count_wrapped_lines(str(it.get("label", "")), cw, 13.0, rich=True)
@@ -551,13 +630,7 @@ def grid_geom(n: int, w: float, h: float) -> tuple[int, int, float, float, float
 
 
 def plain_text(value: Any) -> str:
-    return "".join(seg for seg, _, _ in _plain_tokens(str(value)))
-
-
-def _plain_tokens(value: str) -> list[tuple[str, bool, bool]]:
-    from .metrics import tokenize_inline
-
-    return tokenize_inline(value, rich=True)
+    return "".join(seg for seg, _, _ in tokenize_inline(str(value), rich=True))
 
 
 def is_numeric_col(rows: list[list[Any]], c: int) -> bool:

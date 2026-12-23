@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import io
 import json
 import subprocess
@@ -18,6 +17,7 @@ sys.path.insert(0, str(REPO_ROOT / ".claude" / "tools"))
 import check_notebook  # noqa: E402
 import common  # noqa: E402
 import nb_summary  # noqa: E402
+import post_edit  # noqa: E402
 import pre_tool  # noqa: E402
 import session_start  # noqa: E402
 
@@ -82,8 +82,22 @@ def test_pre_tool_blocks_ssh_and_grep_globs(tmp_path: Path) -> None:
     grep_nb_dir = common.HookContext(root=tmp_path, file_path="notebooks")
     assert pre_tool.denial_reason(grep_nb_dir) != ""
 
+    grep_nb_sub = common.HookContext(root=tmp_path, file_path="notebooks/sub")
+    assert pre_tool.denial_reason(grep_nb_sub) != ""
+
     grep_nb_py = common.HookContext(root=tmp_path, file_path="notebooks/py")
     assert pre_tool.denial_reason(grep_nb_py) == ""
+
+    grep_nb_py_sub = common.HookContext(root=tmp_path, file_path="notebooks/py/sub")
+    assert pre_tool.denial_reason(grep_nb_py_sub) == ""
+
+    grep_compound_env = common.HookContext(
+        root=tmp_path, raw_tool_input={"glob": "{.env,.env.example}"}
+    )
+    assert pre_tool.denial_reason(grep_compound_env) != ""
+
+    grep_env_tpl = common.HookContext(root=tmp_path, raw_tool_input={"glob": "**/.env.template"})
+    assert pre_tool.denial_reason(grep_env_tpl) == ""
 
 
 def test_parse_payload_fails_closed_on_malformed_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,6 +129,17 @@ def test_emit_post_tool_feedback_keeps_warnings_with_errors(
     assert "WARN_MSG" in stderr
 
 
+def test_post_edit_warns_when_ruff_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "src" / "app.py"
+    target.parent.mkdir()
+    target.write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(post_edit, "find_project_tool", lambda root, tool: None)
+    ctx = common.HookContext(root=tmp_path, file_path="src/app.py")
+    err, warn = post_edit.check_edited_file(ctx)
+    assert err == ""
+    assert "ruff is not installed" in warn
+
+
 # --- session_start.py ---
 def test_session_start_spec_status() -> None:
     assert session_start._spec_status("- Status: draft\n## Goal") == "draft"
@@ -139,18 +164,58 @@ def test_check_notebook_pep701_multiline_fstring() -> None:
 
 
 def test_check_notebook_catches_makedirs_and_ignores_dataframe_prefix() -> None:
-    code = (
+    src = (
+        "# %% [markdown]\n"
+        "# # Demo\n"
+        "# %%\n"
         "import os\n"
         'os.makedirs("models", exist_ok=True)\n'
         'a = "./dataframe.csv"\n'
         'b = "../datasets/x.csv"\n'
         'c = "data/raw.csv"\n'
     )
-    warnings = check_notebook.relative_path_problems(ast.parse(code))
+    errors, warnings = check_notebook.problems_in(
+        src, path=str(REPO_ROOT / "notebooks/py/01.py"), root=REPO_ROOT
+    )
+    assert errors == []
     assert any("models" in w for w in warnings)
     assert any("data/raw.csv" in w for w in warnings)
     assert not any("dataframe" in w for w in warnings)
     assert not any("datasets" in w for w in warnings)
+
+
+def test_check_notebook_revalidates_and_resyncs_after_sync_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nb_py = tmp_path / "notebooks" / "py" / "01-demo.py"
+    nb_py.parent.mkdir(parents=True)
+    nb_py.write_text("# %% [markdown]\n# # Demo\n# %%\nx = 1\n", encoding="utf-8")
+
+    sync_calls = 0
+
+    def fake_run_ruff(
+        root: Path, target: str, ruff_exe: str | None = None
+    ) -> tuple[bool, list[str]]:
+        if sync_calls == 1:
+            Path(target).write_text(
+                "# %% [markdown]\n# # Demo\n# %%\nx = 2  # formatted\n", encoding="utf-8"
+            )
+        return (False, [])
+
+    def fake_sync(nb_path: Path, root: Path) -> list[str]:
+        nonlocal sync_calls
+        sync_calls += 1
+        if sync_calls == 1:
+            nb_path.write_text("# %% [markdown]\n# # Demo\n# %%\nx=2\n", encoding="utf-8")
+        return []
+
+    monkeypatch.setattr(check_notebook, "run_ruff", fake_run_ruff)
+    monkeypatch.setattr(check_notebook, "_sync_ipynb", fake_sync)
+    errors, warnings = check_notebook.check_one_notebook(str(nb_py), root=tmp_path)
+    assert errors == []
+    assert warnings == []
+    assert sync_calls == 2
+    assert "# formatted" in nb_py.read_text(encoding="utf-8")
 
 
 def test_check_notebook_missing_installs_scoped_to_cell_one_no_dup() -> None:

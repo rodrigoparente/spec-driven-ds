@@ -32,6 +32,34 @@ def test_discover_shortest_rel_path_and_jupytext_no_space(tmp_path: Path) -> Non
     assert "a.ipynb" not in rels
 
 
+def test_discover_nested_jupytext_pair_and_blocked_symlinks(tmp_path: Path) -> None:
+    nested_py = tmp_path / "notebooks" / "py" / "sub" / "01-eda.py"
+    nested_py.parent.mkdir(parents=True)
+    nested_py.write_text("# %%\nx = 1\n", encoding="utf-8")
+    nested_nb = tmp_path / "notebooks" / "sub" / "01-eda.ipynb"
+    nested_nb.parent.mkdir(parents=True)
+    nested_nb.write_text('{"cells": []}', encoding="utf-8")
+
+    found = discover_files([], tmp_path, tmp_path, [], include_tests=False, no_notebooks=False)
+    rels = [f.rel_path for f in found]
+    assert "notebooks/py/sub/01-eda.py" in rels
+    assert "notebooks/sub/01-eda.ipynb" not in rels
+
+    secret = tmp_path / ".env"
+    secret.write_text("SECRET=1\n", encoding="utf-8")
+    env_link = tmp_path / "leaked.py"
+    env_link.symlink_to(secret)
+    assert is_blocked(env_link, tmp_path, tmp_path) is True
+
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir()
+    claude_file = claude_dir / "hook.py"
+    claude_file.write_text("x = 1\n", encoding="utf-8")
+    claude_link = tmp_path / "hook_link.py"
+    claude_link.symlink_to(claude_file)
+    assert is_blocked(claude_link, tmp_path, tmp_path) is True
+
+
 def test_discover_is_blocked_symlink_to_ssh(tmp_path: Path) -> None:
     ssh_dir = Path.home() / ".ssh"
     link = tmp_path / "ssh_link"
@@ -129,7 +157,22 @@ def test_end_to_end_pipeline_and_no_notebooks(tmp_path: Path) -> None:
     graph = run_pipeline(args, cwd=tmp_path)
     assert (out_dir / "demo.html").is_file()
     assert (out_dir / "demo.md").is_file()
+    assert graph.counts["skipped"] == 0
     assert all(f.kind != "notebook" for f in graph.flows)
+
+
+def test_viewer_html_node_unwrapping_and_escape_pin_contract() -> None:
+    import re
+
+    viewer = (REPO_ROOT / ".claude" / "skills" / "code-graph" / "assets" / "viewer.html").read_text(
+        encoding="utf-8"
+    )
+    assert viewer.count("__CODE_GRAPH_JSON__") == 1
+    assert "const node = NODE[id].n;" in viewer
+    assert "NODE[id].n.label" in viewer
+    assert not re.search(r"NODE\[[^\]]+\]\.(?![fn]\b)", viewer)
+    assert "pin(null);" not in viewer.split("/* ---------- chrome ---------- */", 1)[1]
+    assert "clearPin()" in viewer
 
 
 def _parse_project(tmp_path: Path, files: dict[str, str]):
@@ -187,40 +230,38 @@ def test_resolve_same_name_package_and_module(tmp_path: Path) -> None:
         tmp_path / "reexport",
         {
             "src/foo/__init__.py": (
-                "from .foo import run\n"
-                "from .utils import helper\n"
-                "def init_fn():\n"
-                "    return 0\n"
+                "from .foo import run\nfrom .utils import helper\ndef init_fn():\n    return 0\n"
             ),
-            "src/foo/foo.py": (
-                "def run():\n"
-                "    return 1\n"
-                "def only_in_mod():\n"
-                "    return 3\n"
-            ),
+            "src/foo/foo.py": ("def run():\n    return 1\ndef only_in_mod():\n    return 3\n"),
             "src/foo/utils.py": "def helper():\n    return 2\n",
             "dags/use_from.py": "from foo import run, helper, init_fn\nrun()\nhelper()\ninit_fn()\n",
             "dags/use_mod.py": "import foo\nfoo.helper()\nfoo.init_fn()\nfoo.only_in_mod()\n",
         },
     )
-    assert resolve_callee("run", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.foo.run"
-    ]
-    assert resolve_callee("helper", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.utils.helper"
-    ]
-    assert resolve_callee("init_fn", "dags/use_from.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.init_fn"
-    ]
-    assert resolve_callee("foo.helper", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.utils.helper"
-    ]
-    assert resolve_callee("foo.init_fn", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.init_fn"
-    ]
-    assert resolve_callee("foo.only_in_mod", "dags/use_mod.py", ctx2) == ctx2.symbols_by_qualname[
-        "src.foo.foo.only_in_mod"
-    ]
+    assert (
+        resolve_callee("run", "dags/use_from.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.foo.run"]
+    )
+    assert (
+        resolve_callee("helper", "dags/use_from.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.utils.helper"]
+    )
+    assert (
+        resolve_callee("init_fn", "dags/use_from.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.init_fn"]
+    )
+    assert (
+        resolve_callee("foo.helper", "dags/use_mod.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.utils.helper"]
+    )
+    assert (
+        resolve_callee("foo.init_fn", "dags/use_mod.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.init_fn"]
+    )
+    assert (
+        resolve_callee("foo.only_in_mod", "dags/use_mod.py", ctx2)
+        == ctx2.symbols_by_qualname["src.foo.foo.only_in_mod"]
+    )
 
 
 def test_resolve_same_name_root_and_namespace_package(tmp_path: Path) -> None:

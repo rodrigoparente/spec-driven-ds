@@ -75,7 +75,7 @@ def check_edited_file(ctx: HookContext) -> tuple[str, str]:
 
     ruff_exe = find_project_tool(ctx.root, "ruff")
     if ruff_exe is None:
-        return ("", "")
+        return ("", f"Skipped ruff lint/sync for {rel}: ruff is not installed (run `uv sync`).")
 
     if rel.startswith("notebooks/py/"):
         return _check_notebook(ctx, rel, target, ruff_exe)

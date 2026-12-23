@@ -36,16 +36,21 @@ def _has_dot_component(path: Path, base: Path) -> bool:
 
 
 def is_blocked(path: Path, cwd: Path, root: Path) -> bool:
-    """Never read `~/.ssh` (even via symlink) or anything under a dot-directory."""
+    """Never read `~/.ssh` (even via symlink) or anything under `.env*` / dot-directories."""
     try:
+        resolved = path.resolve()
         ssh_dir = (Path.home() / ".ssh").resolve()
-        if path.resolve().is_relative_to(ssh_dir):
+        if resolved.is_relative_to(ssh_dir):
             return True
     except RuntimeError:
         return True
-    dir_parts = path.parts if path.is_dir() else path.parts[:-1]
-    if any(p in BLOCKED_DOT_DIRS or _is_env_file(p) for p in dir_parts):
-        return True
+    for candidate in (path, resolved):
+        is_dir = candidate.is_dir()
+        dir_parts = candidate.parts if is_dir else candidate.parts[:-1]
+        if any(p in BLOCKED_DOT_DIRS or _is_env_file(p) for p in dir_parts):
+            return True
+        if not is_dir and _is_env_file(candidate.name):
+            return True
     return _has_dot_component(path, cwd) or _has_dot_component(path, root)
 
 
@@ -128,8 +133,12 @@ def _drop_jupytext_pairs(files: list[DiscoveredFile]) -> list[DiscoveredFile]:
 
     def is_pair(f: DiscoveredFile) -> bool:
         p = PurePosixPath(f.rel_path)
-        return (
-            str(p.with_suffix(".py")) in paired or str(p.parent / "py" / f"{p.stem}.py") in paired
+        if str(p.with_suffix(".py")) in paired or str(p.parent / "py" / f"{p.stem}.py") in paired:
+            return True
+        # Also match `notebooks/<sub...>/<name>.ipynb` <-> `notebooks/py/<sub...>/<name>.py`.
+        return any(
+            str(PurePosixPath(*p.parts[:i], "py", *p.parts[i:]).with_suffix(".py")) in paired
+            for i in range(1, len(p.parts))
         )
 
     return [f for f in files if not (f.ext == ".ipynb" and is_pair(f))]

@@ -16,14 +16,23 @@ from .chrome import (
     add_title_slide,
 )
 from .geometry import (
+    CALLOUT_CONTENT_W,
     CALLOUT_PANEL_W,
-    CALLOUT_RIGHT_W,
+    CALLOUT_RIGHT_X,
+    COMBO_CODE_COMPANION_W,
+    COMBO_CODE_GAP,
+    COMBO_CODE_W,
+    COMBO_IMAGE_COMPANION_W,
+    GRID_TEXT_H_PAD,
     LEFT,
+    SPLIT_BODY_Y,
+    TAKEAWAY_TYPES,
     TITLES,
     WIDTH,
     H,
     W,
     build_labeled_block_paras,
+    callout_header_metrics,
     code_header_h,
     code_lines,
     compare_geom,
@@ -47,7 +56,7 @@ from .geometry import (
     table_band_h,
     table_col_widths,
 )
-from .metrics import CODE_FONT, fit_single_line, fit_wrapped_size, measure_line_in
+from .metrics import CODE_FONT, fit_single_line, measure_line_in
 from .ooxml import (
     CENTER,
     LEFT_,
@@ -55,6 +64,7 @@ from .ooxml import (
     RIGHT_,
     TOP_ANCHOR,
     TextStyle,
+    _add_runs,
     add_content_header,
     add_footer,
     add_footnote,
@@ -77,7 +87,6 @@ from .themes import (
     CODE_FG,
     CODE_NUM,
     CODE_TONES,
-    WHITE,
     SlideContext,
     resolve_theme,
     slide_ctx,
@@ -104,7 +113,7 @@ def bullets_list(
 def render_indexed_rows(
     slide: Any, items: list[Any], x: float, y: float, w: float, h: float, ctx: SlideContext
 ) -> None:
-    sz, row_gap, heights, _ = fit_indexed_rows(items, w, h, ctx)
+    sz, row_gap, heights, _ = fit_indexed_rows(items, w, h)
     cur_y = y
     for i, (item, rh) in enumerate(zip(items, heights, strict=False), 1):
         textbox(
@@ -194,7 +203,9 @@ def stats(
     for i, it in enumerate(items):
         cx = x + i * (cw + gap)
         val = str(it.get("value", ""))
-        v_sz = fit_single_line(val, cw, 40.0 if n <= 3 else 34.0, 22.0, bold=True, serif=False)
+        v_sz = fit_single_line(
+            val, cw, 40.0 if n <= 3 else 34.0, 22.0, bold=True, serif=ctx.theme.heading_serif
+        )
         hairline(slide, cx, y, cw, 0.025, ctx.pal.border_strong)
         textbox(
             slide,
@@ -358,7 +369,7 @@ def compare(
                 cx + pad,
                 y + t_h + 0.06,
                 cw - 2 * pad,
-                0.30,
+                max(0.30, hdr_off - t_h - 0.28),
                 sub,
                 style=TextStyle(
                     size=12.0,
@@ -453,13 +464,13 @@ def grid(
             str(card.get("title", "")),
             str(card.get("text", "")),
             cw - 0.08,
-            ch - 0.16,
+            ch - GRID_TEXT_H_PAD,
             ctx,
             16.5 if cols <= 2 else 15.0,
             14.0 if (rows == 1 or cols <= 2) else 12.5,
             tag=str(card.get("tag", "")),
         )
-        add_paragraphs_box(slide, cx + 0.04, cy + 0.14, cw - 0.08, ch - 0.16, paras)
+        add_paragraphs_box(slide, cx + 0.04, cy + 0.14, cw - 0.08, ch - GRID_TEXT_H_PAD, paras)
     for r in range(1, rows):
         hy = y + r * ch + (r - 0.5) * gy
         hairline(slide, x, hy, w, 0.012, ctx.pal.border)
@@ -506,7 +517,6 @@ def table(
             tf.word_wrap = True
             p = tf.paragraphs[0]
             p.alignment = RIGHT_ if (num_cols[c_idx] and not is_hdr) else LEFT_
-            from .ooxml import _add_runs
 
             _add_runs(
                 p,
@@ -522,15 +532,13 @@ def table(
 
 
 def _fit_picture(slide: Any, img_path: Path, x: float, y: float, w: float, h: float) -> Any:
-    from pptx.util import Inches as _In
-
-    pic = slide.shapes.add_picture(str(img_path), _In(x), _In(y))
+    pic = slide.shapes.add_picture(str(img_path), Inches(x), Inches(y))
     iw, ih = pic.width, pic.height
-    scale = min(_In(w) / iw, _In(h) / ih)
+    scale = min(Inches(w) / iw, Inches(h) / ih)
     pic.width = int(iw * scale)
     pic.height = int(ih * scale)
-    pic.left = _In(x) + (int(_In(w)) - pic.width) // 2
-    pic.top = _In(y) + (int(_In(h)) - pic.height) // 2
+    pic.left = Inches(x) + (int(Inches(w)) - pic.width) // 2
+    pic.top = Inches(y) + (int(Inches(h)) - pic.height) // 2
     return pic
 
 
@@ -726,13 +734,33 @@ def _render_combo(
     ctx: SlideContext,
 ) -> None:
     if "image" in d:
-        img_w = w - 4.75
+        img_w = w - COMBO_IMAGE_COMPANION_W - 0.30
         single_image(slide, d["image"], base, x, y, img_w, h, ctx)
-        _render_companion(slide, d, x + img_w + 0.30, y, 4.45, h, ctx, max_sz=15.5, sp=12.0)
+        _render_companion(
+            slide,
+            d,
+            x + img_w + 0.30,
+            y,
+            COMBO_IMAGE_COMPANION_W,
+            h,
+            ctx,
+            max_sz=15.5,
+            sp=12.0,
+        )
     elif "code" in d:
-        cw = 6.95
+        cw = COMBO_CODE_W
         code(slide, d["code"], x, y, cw, h, ctx)
-        _render_companion(slide, d, x + cw + 0.33, y, w - cw - 0.33, h, ctx, max_sz=15.0, sp=12.0)
+        _render_companion(
+            slide,
+            d,
+            x + cw + COMBO_CODE_GAP,
+            y,
+            COMBO_CODE_COMPANION_W,
+            h,
+            ctx,
+            max_sz=15.0,
+            sp=12.0,
+        )
     elif "stats" in d:
         sh = stats_band_h(d["stats"], w, h, ctx)
         stats(slide, d["stats"], x, y, w, sh, ctx)
@@ -750,7 +778,6 @@ def _render_combo(
 def _render_callout_slide(
     prs: Any,
     d: dict[str, Any],
-    base: Path,
     slide_num: int,
     kicker: str,
     deck_title: str,
@@ -800,17 +827,15 @@ def _render_callout_slide(
                 code_color=pal.accent_dark,
             ),
         )
-    rx = CALLOUT_PANEL_W + 0.45
-    rw = CALLOUT_RIGHT_W - 0.45
+    rx = CALLOUT_RIGHT_X
+    rw = CALLOUT_CONTENT_W
     y = 0.72
     if kicker:
         add_kicker(s, rx, y, rw, kicker, pal.accent_dark, theme.body_font)
         y += 0.30
     title = str(d.get("title", ""))
+    t_sz, t_h, top_y = callout_header_metrics(kicker, title, ctx)
     if title:
-        t_sz, _, t_h = fit_wrapped_size(
-            title, rw, max_h=1.10, max_sz=26.0, min_sz=19.0, bold=True, serif=theme.heading_serif
-        )
         textbox(
             s,
             rx,
@@ -822,7 +847,7 @@ def _render_callout_slide(
                 size=t_sz, color=pal.ink, bold=True, font=theme.heading_font, rich=False
             ),
         )
-        y += t_h + 0.24
+    y = top_y
     body_bottom = add_footnote(s, d.get("footnote"), rx, rw, ctx)
     bh = max(1.0, body_bottom - y)
     if callout.get("bullets"):
@@ -868,22 +893,19 @@ def _add_content_slide(
     ctx: SlideContext,
 ) -> Any:
     kind = d.get("type", "content")
-    if "callout" in d and isinstance(d["callout"], dict):
-        return _render_callout_slide(prs, d, base, slide_num, kicker, deck_title, ctx)
-
-    if kind in {"summary", "tldr", "conclusion"}:
+    if kind in TAKEAWAY_TYPES:
         d_local = {**d, "title": d.get("title") or TITLES[kind]}
         s, rx, rw = add_split_takeaways_shell(prs, d_local, kicker, ctx)
         body_bottom = add_footnote(s, d.get("footnote"), rx, rw, ctx)
-        bh = max(1.0, body_bottom - 1.05)
+        bh = max(1.0, body_bottom - SPLIT_BODY_Y)
         if "numbered" in d:
-            render_indexed_rows(s, d["numbered"], rx, 1.05, rw, bh, ctx)
+            render_indexed_rows(s, d["numbered"], rx, SPLIT_BODY_Y, rw, bh, ctx)
         elif "bullets" in d:
             bullets_list(
                 s,
                 d["bullets"],
                 rx,
-                1.05,
+                SPLIT_BODY_Y,
                 rw,
                 bh,
                 ctx,
@@ -892,9 +914,12 @@ def _add_content_slide(
                 lead=str(d.get("lead", "")),
             )
         elif "text" in d:
-            text_blocks(s, d["text"], rx, 1.05, rw, bh, ctx, max_sz=16.5)
+            text_blocks(s, d["text"], rx, SPLIT_BODY_Y, rw, bh, ctx, max_sz=16.5)
         add_footer(s, slide_num, str(d.get("source", "")), deck_title, ctx)
         return s
+
+    if "callout" in d and isinstance(d["callout"], dict):
+        return _render_callout_slide(prs, d, slide_num, kicker, deck_title, ctx)
 
     s = new_slide(prs, ctx.pal.bg)
     top_y = add_content_header(s, kicker, str(d.get("title", "")), str(d.get("subtitle", "")), ctx)
@@ -952,4 +977,4 @@ def build_presentation(spec: dict[str, Any], base: Path) -> Any:
     return prs
 
 
-__all__ = ["WHITE", "build_presentation"]
+__all__ = ["build_presentation"]

@@ -3,6 +3,8 @@
   "permissions": {
     "deny": [
       "Read(~/.ssh/**)",
+      "Edit(~/.ssh/**)",
+      "Write(~/.ssh/**)",
       "Read(.env)",
       "Read(**/.env)",
       "Edit(.env)",

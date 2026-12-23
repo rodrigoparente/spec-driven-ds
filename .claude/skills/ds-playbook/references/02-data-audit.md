@@ -14,4 +14,4 @@ Verify that observed data matches the decision grain, carries real decision-time
 - Label maturity window excludes censored/incomplete outcomes (`assert max_event_ts <= cutoff - label_window`)
 - All candidate features strictly precede decision timestamp (`assert max_feature_ts <= decision_ts`)
 - Target prevalence, missingness, and cohort coverage audited (`user run`: compact summary table)
-- Feasibility verdict explicit: proceed, reframe (Phase 1), or collect better data
+- Feasibility verdict explicit: proceed, reframe (Phase 1), or collect better data (`user run` / `brainstorm` Stage 2 verdict)

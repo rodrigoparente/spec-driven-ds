@@ -101,4 +101,6 @@ To add an adapter, implement `name`, `matches(parsed)`, and `extract(parsed, ctx
 
 ```bash
 uv run --no-sync ruff check .claude/skills/code-graph/scripts
+uv run --no-sync ruff format --check .claude/skills/code-graph/scripts .claude/tests/test_code_graph.py
+uv run --no-sync pytest .claude/tests/test_code_graph.py
 ```

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ if _HERE not in sys.path:
 from common import HookContext, emit_pre_tool_decision, parse_payload  # noqa: E402
 
 ALLOWED_ENV_TEMPLATES = {".env.example", ".env.template"}
+_ALLOWED_ENV_GLOB_RE = re.compile(r"^(?:\*\*/)?\.env\.(?:example|template)$")
 
 
 def _is_secret_env(name: str) -> bool:
@@ -27,8 +29,8 @@ def _has_secret_env_part(path: Path) -> str | None:
 
 
 def _is_blocked_glob(glob_pattern: str) -> str | None:
-    low = glob_pattern.lower()
-    if ".env" in low and not any(t in low for t in ALLOWED_ENV_TEMPLATES):
+    low = glob_pattern.lower().strip()
+    if ".env" in low and not _ALLOWED_ENV_GLOB_RE.match(low):
         return f"Blocked glob pattern targeting secret files: {glob_pattern} (per CLAUDE.md)."
     if ".ipynb" in low:
         return (
@@ -38,14 +40,20 @@ def _is_blocked_glob(glob_pattern: str) -> str | None:
     return None
 
 
-def _is_blocked_notebook_path(rel: str) -> bool:
+def _is_blocked_notebook_path(rel: str, *, is_dir: bool = False) -> bool:
     rel_low = rel.lower().rstrip("/")
     if not rel_low:
         return False
     if rel_low.startswith("notebooks/") and rel_low.endswith(".ipynb"):
         return True
-    # Block directory-wide Grep directly over notebooks/ (allow notebooks/py/).
-    return rel_low == "notebooks"
+    if rel_low == "notebooks":
+        return True
+    # Block non-`py` subdirectories under `notebooks/` (allow `notebooks/py` and `notebooks/py/...`).
+    if rel_low.startswith("notebooks/") and not (
+        rel_low == "notebooks/py" or rel_low.startswith("notebooks/py/")
+    ):
+        return is_dir or Path(rel_low).suffix == ""
+    return False
 
 
 def denial_reason(ctx: HookContext) -> str:
@@ -72,8 +80,9 @@ def denial_reason(ctx: HookContext) -> str:
     if abs_p.is_relative_to(ssh_dir):
         return "Blocked access to ~/.ssh (per CLAUDE.md)."
 
+    is_dir = raw_p.is_dir() or abs_p.is_dir()
     for rel in (ctx.rel_path(), ctx.raw_rel_path()):
-        if _is_blocked_notebook_path(rel):
+        if _is_blocked_notebook_path(rel, is_dir=is_dir):
             return (
                 f"Blocked direct access to {rel}. Edit notebooks/py/<NN-name>.py "
                 "or inspect outputs via `uv run --no-sync python .claude/tools/nb_summary.py`."

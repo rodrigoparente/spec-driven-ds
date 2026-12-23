@@ -62,6 +62,42 @@ def test_deck_validate_catches_invalid_types_missing_keys_and_empty_image(tmp_pa
     assert not any("no presenter notes" in w for w in warnings)
 
 
+def test_deck_validate_rejects_unsupported_slide_combinations(tmp_path: Path) -> None:
+    spec = {
+        "title": "Test",
+        "notes": False,
+        "slides": [
+            {
+                "type": "summary",
+                "stats": [{"value": "10", "label": "x"}, {"value": "20", "label": "y"}],
+            },
+            {
+                "type": "conclusion",
+                "bullets": ["a"],
+                "stats": [{"value": "1", "label": "x"}, {"value": "2", "label": "y"}],
+            },
+            {"type": "agenda", "items": ["Intro"], "bullets": ["extra"], "footnote": "ignored"},
+            {
+                "type": "content",
+                "title": "Callout",
+                "subtitle": "Ignored",
+                "callout": {"value": "42", "text": "ok"},
+            },
+            {"type": "content", "title": "Empty table row", "table": [[]]},
+        ],
+    }
+    warnings = check(spec, tmp_path)
+    assert any(
+        "summary slide supports only one of bullets, numbered, or text" in w for w in warnings
+    )
+    assert any(
+        "conclusion slide supports only one of bullets, numbered, or text" in w for w in warnings
+    )
+    assert any("agenda slide ignores evidence keys ['bullets']" in w for w in warnings)
+    assert any("footnote is not rendered on agenda slides" in w for w in warnings)
+    assert any("callout slide does not render subtitle" in w for w in warnings)
+
+
 def test_deck_cli_check_and_help() -> None:
     help_res = subprocess.run(
         [sys.executable, str(DECK_SCRIPTS / "deck.py"), "--help"],
@@ -125,7 +161,7 @@ def test_papers_cli_validation_and_arxiv_query() -> None:
     assert res_help.returncode == 0
 
     res_bad_limit = subprocess.run(
-        [sys.executable, str(PAPERS), "search", "attention", "--limit", "500"],
+        [sys.executable, str(PAPERS), "attention", "--limit", "500"],
         capture_output=True,
         text=True,
         check=False,
@@ -133,7 +169,7 @@ def test_papers_cli_validation_and_arxiv_query() -> None:
     assert res_bad_limit.returncode != 0
 
     res_empty = subprocess.run(
-        [sys.executable, str(PAPERS), "search", "   "],
+        [sys.executable, str(PAPERS), "   "],
         capture_output=True,
         text=True,
         check=False,

@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from .geometry import LEFT, SPLIT_LEFT_W, TITLES, WIDTH, H, W
+from .geometry import (
+    LEFT,
+    SPLIT_PANEL_W,
+    SPLIT_RIGHT_W,
+    SPLIT_RIGHT_X,
+    SPLIT_TITLE_W,
+    TITLES,
+    WIDTH,
+    H,
+    W,
+)
 from .metrics import count_wrapped_lines, fit_wrapped_size
 from .ooxml import (
     TextStyle,
@@ -486,14 +496,14 @@ def add_split_takeaways_shell(
     s = new_slide(prs, pal.bg)
     if ctx.is_accent:
         hairline(s, 0.0, 0.0, W, 0.06, pal.accent)
-    add_left_tint_panel(s, SPLIT_LEFT_W + 0.80, H, pal.tint, pal.border)
+    add_left_tint_panel(s, SPLIT_PANEL_W, H, pal.tint, pal.border)
     lx = LEFT
     if kicker:
-        add_kicker(s, lx, 1.85, SPLIT_LEFT_W - 0.30, kicker, pal.accent_dark, theme.body_font)
+        add_kicker(s, lx, 1.85, SPLIT_TITLE_W, kicker, pal.accent_dark, theme.body_font)
     title = str(d.get("title", ""))
     t_sz, _, t_h = fit_wrapped_size(
         title,
-        SPLIT_LEFT_W - 0.30,
+        SPLIT_TITLE_W,
         max_h=2.0,
         max_sz=28.0,
         min_sz=20.0,
@@ -507,7 +517,7 @@ def add_split_takeaways_shell(
         s,
         lx,
         2.20,
-        SPLIT_LEFT_W - 0.30,
+        SPLIT_TITLE_W,
         t_h + 0.08,
         title,
         style=TextStyle(
@@ -524,7 +534,7 @@ def add_split_takeaways_shell(
             s,
             lx,
             2.20 + t_h + 0.20,
-            SPLIT_LEFT_W - 0.30,
+            SPLIT_TITLE_W,
             max_h=1.50,
             text=sub,
             ctx=ctx,
@@ -532,6 +542,4 @@ def add_split_takeaways_shell(
             min_sz=11.0,
             line_spacing=1.32,
         )
-    rx = SPLIT_LEFT_W + 0.80 + 0.55
-    rw = W - rx - LEFT
-    return s, rx, rw
+    return s, SPLIT_RIGHT_X, SPLIT_RIGHT_W

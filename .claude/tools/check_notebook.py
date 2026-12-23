@@ -230,7 +230,7 @@ def install_cell_problems(
     if any(LIVE_PIP_RE.match(ln) for ln in raw_lines_before_first_cell):
         return (
             [
-                "Use double-hash `# # %pip install -q <packages>` in cell 1 so Jupytext keeps it "
+                "Use double-hash `# # %pip install -q <packages>` in the first code cell so Jupytext keeps it "
                 "commented inside `.ipynb` (single `#` runs live on every execution)."
             ],
             [],
@@ -239,7 +239,7 @@ def install_cell_problems(
         if kind == "code" and any(LIVE_PIP_RE.match(ln) for ln in lines):
             return (
                 [
-                    "Use double-hash `# # %pip install -q <packages>` in cell 1 so Jupytext keeps it "
+                    "Use double-hash `# # %pip install -q <packages>` in the first code cell so Jupytext keeps it "
                     "commented inside `.ipynb` (single `#` runs live on every execution)."
                 ],
                 [],
@@ -345,15 +345,6 @@ def _analyze_ast(tree: ast.AST | None, path: str, root: Path) -> tuple[list[str]
     return external_roots, rel_warnings
 
 
-def relative_path_problems(tree: ast.AST | None) -> list[str]:
-    """Flag bare project-relative paths that break when Jupyter executes from notebooks/."""
-    if tree is None:
-        return []
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    hits = [hit for n in ast.walk(tree) if (hit := _rel_path_hit(n, parents.get(n)))]
-    return [msg for _, msg in sorted(hits, key=lambda item: item[0])]
-
-
 def problems_in(
     text: str, path: str = ".", root: Path | None = None
 ) -> tuple[list[str], list[str]]:
@@ -400,6 +391,27 @@ def _sync_ipynb(nb_path: Path, root: Path) -> list[str]:
     return []
 
 
+def _revalidate_after_sync(
+    nb_path: Path, root: Path, after_sync: str
+) -> tuple[list[str], list[str]]:
+    post_fatal, post_ruff = run_ruff(root, str(nb_path))
+    if post_fatal:
+        return (post_ruff, [])
+    try:
+        formatted_text = nb_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return ([f"Failed to read {nb_path} after ruff: {exc}"], [])
+    post_errs, post_warns = problems_in(formatted_text, str(nb_path), root=root)
+    all_errs = post_ruff + post_errs
+    if all_errs:
+        return (all_errs, post_warns)
+    if formatted_text != after_sync:
+        resync_errs = _sync_ipynb(nb_path, root)
+        if resync_errs:
+            return (resync_errs, post_warns)
+    return ([], post_warns)
+
+
 def check_one_notebook(path: str, root: Path | None = None) -> tuple[list[str], list[str]]:
     """Format, lint, validate, and sync a single notebook .py file. Return `(errors, warnings)`."""
     proj_root = root or ROOT
@@ -430,9 +442,7 @@ def check_one_notebook(path: str, root: Path | None = None) -> tuple[list[str], 
     except (OSError, UnicodeDecodeError):
         after_sync = before_sync
     if after_sync != before_sync:
-        _, post_ruff = run_ruff(proj_root, str(nb_path))
-        post_errs, post_warns = problems_in(after_sync, str(nb_path), root=proj_root)
-        return (post_ruff + post_errs, post_warns)
+        return _revalidate_after_sync(nb_path, proj_root, after_sync)
     return ([], warnings)
 
 

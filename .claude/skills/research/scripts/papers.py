@@ -2,7 +2,7 @@
 """Search papers on Semantic Scholar (default) or arXiv. Standard library only.
 
 Usage:
-  uv run --no-sync python .claude/skills/research/scripts/papers.py search "query" \
+  uv run --no-sync python .claude/skills/research/scripts/papers.py "query" \
     [--source s2|arxiv] [--limit 10]
 """
 
@@ -121,11 +121,9 @@ def _valid_limit(value: str) -> int:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(required=True)
-    s = sub.add_parser("search", help="Search papers by query")
-    s.add_argument("query")
-    s.add_argument("--source", choices=["s2", "arxiv"], default="s2")
-    s.add_argument("--limit", type=_valid_limit, default=10)
+    parser.add_argument("query", help="Search query string")
+    parser.add_argument("--source", choices=["s2", "arxiv"], default="s2")
+    parser.add_argument("--limit", type=_valid_limit, default=10)
     args = parser.parse_args(argv)
     if not args.query.strip():
         parser.error("Query must not be empty.")

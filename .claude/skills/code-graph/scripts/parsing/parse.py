@@ -78,16 +78,6 @@ def _returns_self(fn: _FnDef, self_p: str) -> bool:
     return False
 
 
-def _child_stmts(stmt: ast.stmt) -> list[ast.stmt]:
-    out: list[ast.stmt] = []
-    for ch in ast.iter_child_nodes(stmt):
-        if isinstance(ch, ast.stmt):
-            out.append(ch)
-        elif isinstance(ch, (ast.excepthandler, ast.match_case)):
-            out.extend(ch.body)
-    return out
-
-
 class _SymbolCollector:
     """Collect top-level functions, class methods, and parent-scoped nested functions."""
 

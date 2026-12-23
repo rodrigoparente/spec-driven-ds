@@ -18,8 +18,8 @@ Frame the decision, verify whether ML is warranted, and translate the ideal outc
 | Causal / uplift / experimentation | Prediction ≠ intervention; specify treatment assignment, confounding, and randomization or counterfactual assumptions. |
 | LLM / RAG / GenAI | Justify over deterministic or small-model baselines; pin golden eval sets, grounded rubrics, abstention, and latency/token budgets. |
 
-## Spec Checks
+## Framing Gates (Spec & Context)
 - Non-ML or heuristic baseline explicitly defined before ML modeling (`specs/<NN-name>.md` Goal & Scope)
 - Target or proxy label definition and known proxy biases documented (`specs/<NN-name>.md` Data & Contracts)
 - FP/FN cost asymmetry tied to primary eval metric and guardrail metrics (`specs/<NN-name>.md` Goal & Scope)
-- Durable framing decisions (target, holdout, primary metric) recorded in `specs/context.md` `## Key Decisions`
+- Durable framing decisions (target, holdout, primary metric) proposed for `specs/context.md` `## Key Decisions` (applied only after user confirmation)

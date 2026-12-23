@@ -59,7 +59,6 @@ class SlideContext:
     lang: str = "en-US"
 
 
-WHITE: Color = (255, 255, 255)
 BLACK: Color = (0, 0, 0)
 
 CODE_BG: Color = hex_to_color("0F172A")

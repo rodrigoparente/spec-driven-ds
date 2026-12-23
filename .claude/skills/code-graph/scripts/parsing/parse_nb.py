@@ -18,9 +18,6 @@ _NON_PY_CELL_MAGICS = frozenset(
 _PERCENT_RE = re.compile(r"^\s*#\s*(?:%%|COMMAND ----------)(.*)$")
 _MD_HEAD_RE = re.compile(r"^\s*#+\s*(.+?)\s*$")
 _COMMENT_PREFIX_RE = re.compile(r"^\s*# ?")
-_FSTRING_START = getattr(tokenize, "FSTRING_START", None)
-_FSTRING_END = getattr(tokenize, "FSTRING_END", None)
-_FSTRING_MIDDLE = getattr(tokenize, "FSTRING_MIDDLE", None)
 
 
 def _multiline_string_lines(source: str) -> set[int]:
@@ -31,14 +28,14 @@ def _multiline_string_lines(source: str) -> set[int]:
         for tok in tokenize.generate_tokens(io.StringIO(source).readline):
             if tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
                 interior.update(range(tok.start[0] + 1, tok.end[0] + 1))
-            elif _FSTRING_START is not None and tok.type == _FSTRING_START:
+            elif tok.type == tokenize.FSTRING_START:
                 fstring_starts.append(tok.start[0])
-            elif _FSTRING_MIDDLE is not None and tok.type == _FSTRING_MIDDLE:
+            elif tok.type == tokenize.FSTRING_MIDDLE:
                 if fstring_starts and tok.end[0] > fstring_starts[-1]:
                     interior.update(
                         range(max(tok.start[0], fstring_starts[-1] + 1), tok.end[0] + 1)
                     )
-            elif _FSTRING_END is not None and tok.type == _FSTRING_END and fstring_starts:
+            elif tok.type == tokenize.FSTRING_END and fstring_starts:
                 start = fstring_starts.pop()
                 if tok.end[0] > start:
                     interior.update(range(start + 1, tok.end[0] + 1))

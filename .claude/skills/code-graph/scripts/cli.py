@@ -72,7 +72,7 @@ def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGr
     """Analyze the project and write `<name>.html` (and `<name>.md`)."""
     cwd = cwd or Path.cwd()
     root = cwd / args.root  # an absolute --root replaces cwd
-    name = args.name if args.name is not None else default_name(args.root)
+    name = args.name if args.name is not None else default_name(str(root))
     if not _NAME_RE.match(name):
         raise ValueError(f"Invalid --name '{name}'; must match ^[a-z0-9._-]+$")
     if args.max_depth < 1:
@@ -83,6 +83,7 @@ def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGr
         args.paths, root, cwd, args.exclude, args.include_tests, args.no_notebooks
     )
     parsed = [pf for item in discovered if (pf := parse_file(item)) is not None]
+    skipped = len(discovered) - len(parsed)
     if args.no_notebooks:
         parsed = [pf for pf in parsed if pf.kind != "percent"]
     ctx = build_context(parsed, args.max_depth)
@@ -103,7 +104,7 @@ def run_pipeline(args: argparse.Namespace, cwd: Path | None = None) -> ProjectGr
         "flows": len(flows),
         "symbols": len(ctx.symbols),
         "calls": _count_call_sites(shown_files),
-        "skipped": len(discovered) - len(parsed),
+        "skipped": skipped,
     }
     adapters = sorted({f.adapter for f in flows})
     graph = ProjectGraph(name, counts, args.max_depth, adapters, shown_files, ctx.symbols, flows)

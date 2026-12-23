@@ -13,9 +13,10 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
 1. **Check the gate and load context.**
    - New work needs an approved spec (apply a just-given approval per `CLAUDE.md` first).
    - Read `specs/context.md` (if present), the spec, target files, and prior outputs (e.g., `nb_summary.py`, `data/` logs).
-   - For DS/ML work, consult `ds-playbook` (1–2 matching refs, `02`–`07`) for phase-specific implementation guardrails and diff review.
+   - For DS/ML work, consult `.claude/skills/ds-playbook/references/` (`02`–`07`; index in `.claude/skills/ds-playbook/SKILL.md`) for phase-specific implementation guardrails and diff review.
 
 2. **Implement simply and in scope.** Write flat, direct code that does what the spec says and nothing more—every transform, metric, or figure must trace to an explicit intent in the spec (never silently add "nice-to-have" charts or unrequested analyses; propose them in chat instead). No speculative abstractions, extra config layers, or unrequested flags. Handle errors only at I/O or API boundaries; never swallow them (e.g., `except Exception: pass`).
+   - **Packages:** install any new `Packages:` already approved in the spec via `uv add <pkg>` before running tests (hand off the command if blocked, and re-run `uv sync --group docs` afterward if `docs` tools are installed, per `CLAUDE.md`).
    - **Setup at the top:** config, seeds (when used), and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`)—no scattered magic numbers or bare relative paths.
    - **Fail fast:** turn the spec's `## Checks` into inline `assert`s or explicit validation.
    - **Figures:** save to `FIGURES / f"{NAME}_<what>.png"` with descriptive titles, axis labels/units, legends, and reference/baseline lines when helpful so the takeaway reads at a glance (matplotlib: save before `plt.show()`, `dpi=150, bbox_inches="tight"`).
@@ -23,7 +24,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, simple, verifiable code
      - **Forward-looking narrative:** open each section with a short markdown cell drawn from the spec's `*(intent: …)*`: state the question or purpose, why the step exists, and what signal or check to look for in the output. Never write pre-baked findings or conclusions about unrun outputs (conclusions belong after execution, e.g., in `report`).
      - **Focused cells:** one logical step, question, or diagnostic per code cell instead of monolithic cells that dump multiple unrelated outputs together.
      - **Scannable outputs:** prefer `display(df)` (with clear column names, sensible rounding, and bounded slices) over `print(df)` or cramped single-line `print(...)` metric dumps; keep any printed output short, labeled, and grouped with units/raw counts.
-     - **Structure:** extract to `src/` only when reused across 2+ files. List third-party pip packages in cell 1 (`# # %pip install -q ...`).
+     - **Structure:** extract to `src/` only when reused across 2+ files. List third-party pip packages in the first code cell (`# # %pip install -q ...`).
    - **`src/`:** reusable logic in importable modules (e.g., `src/features.py`); runnable scripts and apps (e.g., `src/train.py`, `src/app.py`) stay thin. Format human-facing CLI/run outputs as grouped labeled blocks or compact aligned tables with rounded numbers and units/raw counts—never cramming metrics onto a single line.
 
 3. **Test with high signal, low volume.**

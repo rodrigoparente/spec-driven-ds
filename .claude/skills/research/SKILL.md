@@ -23,8 +23,8 @@ Write a cited, explanatory document in `docs/research/<NN-name>.md` (in the user
    - For heavy source fetching/reading—especially `deep` mode (or when researching alongside other work)—delegate the search/reading pass (or parallel topic slices) to a subagent started with a **fresh context window** (in the background when appropriate) so raw pages and full papers do not pollute the main session.
    - `quick`: ~4–6 strong web sources from 2–3 parallel searches.
    - `deep`: everything in `quick`, plus academic papers (ML/science) or primary engineering sources (e.g., specs, RFCs, benchmarks, postmortems):
-     - `uv run --no-sync python .claude/skills/research/scripts/papers.py search "query" --limit 10` (Semantic Scholar)
-     - `uv run --no-sync python .claude/skills/research/scripts/papers.py search "query" --source arxiv` (arXiv)
+     - `uv run --no-sync python .claude/skills/research/scripts/papers.py "query" --limit 10` (Semantic Scholar)
+     - `uv run --no-sync python .claude/skills/research/scripts/papers.py "query" --source arxiv` (arXiv)
 
      Read full texts where available (for arXiv try `https://arxiv.org/html/<id>`, falling back to `/abs/<id>` and marking `(abstract only)` if only the abstract was read). Aim for ~15–25 cross-checked sources as warranted.
 

@@ -20,15 +20,6 @@ Skip for pure software or infrastructure chores. Never run standalone, replace a
 | `references/06-deployment.md` | Inference contracts, versioned bundles, parity checks, boundary validation & safe fallbacks, shadow/idempotent runs | `brainstorm` (3), `spec`, `code` |
 | `references/07-monitoring.md` | Input/score/ground-truth & proxy drift, scoring logs, halt-on-corrupt-feed, retrain QA gates, feedback loops | `brainstorm` (3), `spec`, `code` |
 
-## Workflow Skill Integration
-
-| Skill | What it pulls from `ds-playbook` |
-|---|---|
-| `brainstorm` *(Double Diamond rhythm)* | Stage 1 (`01`): stress-test ML vs. non-ML, proxy labels, and error costs. Stage 2 (`02`, + `03` if split/leakage-heavy): audit grain, maturity, bias, and signal—loop back to Stage 1 if reality breaks the premise. Stage 3 (`01` + `03`–`06`): diverge across formulations vs. non-ML baseline. Stage 4: sequence the riskiest assumption first. |
-| `spec` | Matching 1–2 refs (`01`–`07`) to sharpen `Goal & Scope` / `Data & Contracts`, turn phase traps into `Approach` invariants and `## Checks`, and pin durable choices in `specs/context.md` `## Key Decisions`. |
-| `code` | Matching 1–2 refs (`02`–`07`) for phase-specific implementation guardrails and Step 5's `DS Traps & Standards` diff review. |
-| `report` | `05` (+ `01`) to verify holdout, slice, calibration, and causal caveats and use the backward-iteration triage table to ground `Next Steps`. |
-
 ## Cross-Phase Principles
 
 - **Earn ML & earn complexity:** Test non-ML, heuristic, or analytics levers first; when ML is warranted, ship a naive/heuristic benchmark and a simple end-to-end model before complex architectures or ensembles.
