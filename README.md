@@ -1,124 +1,89 @@
 # Data Science Workflow Starter Pack for Claude Code
 
-A lightweight, spec-driven framework for Data Science projects built for **Claude Code**.
+A spec-driven workflow starter pack for Data Science projects built for **Claude Code**.
 
 $$
 \textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
 $$
 
-*(Staged solution planner: `brainstorm`; optional add-on skills: `research`, `report`, `presentation`, and `code-graph`; DS playbook: `ds-playbook`.)*
+*(Optional pre-spec planner: `brainstorm`; add-on skills: `research`, `report`, `presentation`, `code-graph`; companion playbook: `ds-playbook`.)*
 
 ---
 
-## Key Design Choices
+## Quick Start
 
-- **3-Layer Control Architecture:** Separates mechanical guardrails (`.claude/hooks/`, `.claude/tools/`), a single contract ([CLAUDE.md](CLAUDE.md)), and focused skills (`.claude/skills/`).
-- **2-Tier Execution Control:** Claude may inspect `data/`, run read-only probes, run static checks and `pytest`, and `uv add` spec-approved packages—while **you control** entrypoints, training/sweeps, mutating external calls, unapproved dependencies, and destructive git/fs ops ([CLAUDE.md](CLAUDE.md)).
-- **Predictable Layout with Explicit Exceptions:** Role-based folders created lazily as needed (`notebooks/`, `src/`, `tests/`, `specs/`). Standard layout is default; genuine exceptions are proposed in `specs/<NN-name>.md` for approval.
-- **Self-Contained, Git-Friendly Notebooks ([Jupytext](https://jupytext.readthedocs.io/) + [nbstripout](https://github.com/kynan/nbstripout) + [uv](https://docs.astral.sh/uv/)):** Claude edits `notebooks/py/<NN-name>.py` synced to `notebooks/<NN-name>.ipynb` via `check_notebook.py` (enforcing Ruff, opening markdown header, no live `# %pip install`, and `.ipynb` sync; warning on missing `# # %pip install` entries or bare relative paths). `nbstripout` strips outputs on Git commit/diff while keeping disk outputs for `nb_summary.py`.
-- **Stage-Gated Execution, Staged Solution Planning:** Strict stage gates govern `Spec ↔ Code → Run` (plus single-deliverable add-ons), while `brainstorm` walks you step-by-step through Problem → Reality Check → Solution Shape → Plan so you build the mental model together before writing specs. Specs record decision-linked *intent* and *why-not* choices; `code` walks `## Checks` (✅ verified, ⏳ needs your run, ❌ not done, ⚠️ blocked); `report` asks for your raw read first; `specs/context.md` tracks the project overview.
-- **Claude Code Lifecycle Hooks:** `.claude/hooks/` wired via `.claude/settings.json` enforce secret/notebook guardrails, auto-lint/sync Python edits, and inject session startup checks.
+**Prerequisites:** Linux, macOS, or WSL with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) and `python3` (plus optional `soffice` + `pdftoppm` for `presentation` previews).
 
----
+Click **Use this template → Create a new repository**, then initialize your workspace:
 
-## Starting a New Project from This Template
+```bash
+git clone <your-new-repo-url> my-ds-project && cd my-ds-project
+uv sync                                                # JupyterLab, Jupytext, nbstripout, Ruff, Pytest
+uv run nbstripout --install --attributes .gitattributes
+rm -rf .claude/tests                                   # optional: remove starter-pack tests
+uv run jupyter lab
+```
 
-**Prerequisites:** Linux, macOS, or WSL with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) (plus `python3` for lifecycle hooks). Optional: `soffice` (LibreOffice) and `pdftoppm` (Poppler) for `presentation` slide previews/PDF export.
-
-- **macOS / Linux / WSL:** `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`)
-
-1. Click **Use this template → Create a new repository** on GitHub, then clone your new repo:
-
-   ```bash
-   git clone <your-new-repo-url> my-ds-project
-   cd my-ds-project
-   ```
-
-2. Install base workspace tooling (JupyterLab, Jupytext, nbstripout, Ruff, Pytest):
-
-   ```bash
-   uv sync
-   ```
-
-   Optional — include `--group docs` for `python-pptx` and `pypandoc-binary` (reports/decks). *Note: `uv add <pkg>` re-syncs default deps, so re-run this afterward if needed:*
-
-   ```bash
-   uv sync --group docs
-   ```
-
-3. Activate the `nbstripout` Git filter:
-
-   ```bash
-   uv run nbstripout --install --attributes .gitattributes
-   ```
-
-4. Launch JupyterLab to run notebooks interactively:
-
-   ```bash
-   uv run jupyter lab
-   ```
+Optional: run `uv sync --group docs` if you plan to export `.docx` reports or `.pptx` decks (re-run after `uv add <pkg>`).
 
 <details>
-<summary>Prefer a local-only start without creating a GitHub repo first?</summary>
+<summary>Prefer a local-only start without GitHub Templates?</summary>
 
 ```bash
 git clone https://github.com/rodrigoparente/spec-driven-ds.git my-ds-project
 cd my-ds-project
-rm -rf .git
+rm -rf .git .claude/tests
 git init
 ```
 
 </details>
 
-Open the repository in **Claude Code** and ask in plain language (or invoke `/brainstorm`, `/spec`, `/code`, `/report`, `/research`, `/presentation`, `/code-graph` directly):
+Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 - *"Let's brainstorm how to approach dataset X / problem Y"*
 - *"Write a spec to explore the data in table X"*
-- *"Let's build a baseline model and evaluate it"*
-- *"Design an idempotent pipeline in `src/` for daily scoring"*
+- *"Build a baseline model against the approved spec and evaluate it"*
+
+---
+
+## How It Works
+
+- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest) → **Run** (you execute notebooks, training, and entrypoints). Full rules live in [CLAUDE.md](CLAUDE.md).
+- **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
+- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `.ipynb` files, auto-lint/sync Python edits, and surface missing tools or open specs on session start.
+
+---
+
+## Skills
+
+Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
+
+| Skill | Role | Deliverable |
+|---|---|---|
+| `brainstorm` | Collaborative 4-stage planner (Problem → Reality → Solution → Plan) | Chat plan or `specs/context.md` roadmap |
+| `spec` | Drafts verifiable intent, contracts, and `## Checks` (`draft` → `approved`) | `specs/<NN-name>.md` |
+| `code` | Implements approved specs cleanly + verifies with Ruff & Pytest | `notebooks/`, `src/`, `tests/` |
+| `research` | Web + arXiv/Semantic Scholar technical brief (`quick` or `deep`) | `docs/research/<NN-name>.md` |
+| `report` | Human-first memo from executed runs (optional `.docx` via `--group docs`) | `docs/reports/<NN-name>.md` |
+| `presentation` | Editable `.pptx` slide deck (`--group docs`; `auto` or `guided`) | `docs/presentations/<name>.pptx` |
+| `code-graph` | Static AST map of DAGs, notebooks, CLI/API handlers, and scripts | `docs/code-graph/<name>.html` & `.md` |
+
+Companion `ds-playbook` (`.claude/skills/ds-playbook/`, `user-invocable: false`) is consulted *inside* `brainstorm`, `spec`, `code`, or `report` for relevant DS/ML phases (`01`–`07`).
 
 ---
 
 ## Repository Layout
 
+Folders are created lazily as needed (layout exceptions go in `specs/<NN-name>.md`):
+
 ```text
 specs/          <NN-name>.md (draft | approved | done) & context.md (project overview)
-notebooks/      self-contained experiments (notebooks/py/<NN-name>.py ↔ notebooks/<NN-name>.ipynb)
-src/            reusable Python code & thin runnable scripts/apps (features, training, scoring, APIs)
+notebooks/      experiments (notebooks/py/<NN-name>.py ↔ notebooks/<NN-name>.ipynb)
+src/            reusable Python modules and thin runnable scripts/apps
 tests/          focused contract, smoke & regression tests (test_<name>.py)
-models/         saved model weights & artifacts, e.g., .joblib/.pt/.onnx (git-ignored)
-data/           local datasets, run logs, & outputs (git-ignored)
+models/         saved weights & artifacts (git-ignored)
+data/           local datasets, run logs & outputs (git-ignored)
 docs/           figures/ (plus optional reports/, presentations/, research/, code-graph/)
 ```
-
----
-
-## Workflow & Skills
-
-Skills live in `.claude/skills/` (auto-loaded via Claude Code's `Skill` tool or invoked directly as `/<skill>`); full rules and handoff boundaries are in [CLAUDE.md](CLAUDE.md).
-
-### Core Workflow
-
-| Stage | Skill | Deliverable | Owner |
-|---|---|---|---|
-| **Brainstorm** *(staged)* | `brainstorm` | Collaborative 4-stage solution planner (Problem → Reality Check → Solution Shape → Plan) that walks through repo/data evidence together before producing a plan or spec roadmap | Collaborative |
-| **1. Spec** | `spec` | Auditable `specs/<NN-name>.md` with 4 sections—Goal & Scope, Data & Contracts, Approach (intent per step + `Why not`), Checks (`draft`, approved explicitly by user) | Collaborative |
-| **2. Code** | `code` | Traceable, auditable `notebooks/py/<NN-name>.py` ↔ `.ipynb`, `src/`, `tests/`, plus a plain-language *how* walkthrough and `## Checks` handoff | Agent |
-| **3. Run** | *User executes* | Full runs in `notebooks/`, `src/`, `models/`, `data/` | **User** |
-
-Approval (`draft` → `approved`) happens once; later spec changes are proposed in chat and applied only with your yes. Closeout (`Status: done`, adding the spec to `Work So Far` and removing it from `Roadmap` in `specs/context.md`) happens once you confirm the spec is finished (in chat, via `report`, or before starting the next spec).
-
-### Optional Add-On Skills
-
-| Skill | Purpose | Deliverable | Dependency Group |
-|---|---|---|---|
-| `research` | Literature, method, or tool deep-dive brief | `docs/research/<NN-name>.md` | — |
-| `report` | Human-first explanatory memo (~1–2 pages) from executed runs (`.docx` on request) | `docs/reports/<NN-name>.md` | `--group docs` (`.docx` only) |
-| `presentation` | Editable `.pptx` slide deck with presenter or study notes | `docs/presentations/<name>.pptx` (`json/<name>.json`) | `--group docs` (+ `soffice`/`pdftoppm` for previews) |
-| `code-graph` | Read-only static map of Airflow DAGs, notebooks, CLI/API handlers & scripts down to helper calls | `docs/code-graph/<name>.html` & `.md` | — |
-
-### DS & ML Playbook
-
-`ds-playbook` (`.claude/skills/ds-playbook/`, `user-invocable: false`) is a companion DS/ML methodology skill consulted *inside* `brainstorm`, `spec`, `code`, or `report` (never standalone). It loads only the 1–2 phase references relevant to the task—`01-problem-framing`, `02-data-audit`, `03-data-preparation`, `04-modeling`, `05-evaluation-triage`, `06-deployment`, `07-monitoring`—to sharpen framing, data audits, traps, `## Checks`, and error triage.
 
 ---
 
@@ -146,11 +111,4 @@ The workflow's stage gates, human-first checks, and intent/rationale rules are g
 
 ---
 
-## Lifecycle Hooks & Permissions
-
-- **`permissions.deny` (`.claude/settings.json`):** Declaratively blocks direct `Read`/`Edit`/`Write` on `.env` and `~/.ssh/**`.
-- **`pre_tool.py` (`PreToolUse`):** Blocks direct read/grep/edit/write access to `.env*` (except `.env.example`/`.env.template`), `~/.ssh/**`, and raw `notebooks/**/*.ipynb` (including symlinks).
-- **`post_edit.py` (`PostToolUse`):** Runs `check_notebook.py` on `notebooks/py/**/*.py` (surfacing both errors and warnings) and `ruff check --fix --unfixable F401` + `ruff format` on all other `.py` edits, feeding issues back immediately.
-- **`session_start.py` (`SessionStart`, read-only):** Warns if workspace tooling (`ruff`, `jupytext`, `pytest`, `nbstripout`) or the `nbstripout` Git filter is missing, notes `specs/context.md` when present, and lists any open specs (`draft` / `approved`) in `specs/`.
-
-Verify starter-pack hooks, tools, and skills anytime with `uv run --no-sync pytest .claude/tests`.
+*Maintaining this template? Run `uv run --no-sync pytest .claude/tests` and `uv run --no-sync ruff check . && uv run --no-sync ruff format --check .`.*
