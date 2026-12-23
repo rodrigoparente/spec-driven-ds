@@ -55,7 +55,8 @@ def test_settings_json_no_multiedit_and_has_permissions() -> None:
     assert "permissions" in settings
     deny = settings["permissions"].get("deny")
     assert isinstance(deny, list)
-    assert {"Read(~/.ssh/**)", "Edit(~/.ssh/**)", "Write(~/.ssh/**)"}.issubset(set(deny))
+    assert {"Read(~/.ssh/**)", "Edit(~/.ssh/**)"}.issubset(set(deny))
+    assert not any(rule.startswith("Write(") for rule in deny)
 
 
 def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:
