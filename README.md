@@ -3,10 +3,10 @@
 A spec-driven workflow starter pack for Data Science projects built for **Claude Code**.
 
 $$
-\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run}
+\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run} \longrightarrow \textbf{Diagnose / Report}
 $$
 
-*(Optional pre-spec planner: `brainstorm`; add-on skills: `research`, `report`, `presentation`, `code-graph`; companion playbook: `ds-playbook`.)*
+*(Optional pre-spec planner: `brainstorm`; add-on skills: `research`, `presentation`, `code-graph`; companion playbook: `ds-playbook`; read-only DS subagents: `data-detective`, `ds-reviewer`.)*
 
 ---
 
@@ -47,9 +47,9 @@ Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 
 ## How It Works
 
-- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest) → **Run** (you execute notebooks, training, and entrypoints). Full rules live in [CLAUDE.md](CLAUDE.md).
+- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest) → **Run** (you execute notebooks, training, and entrypoints) → `diagnose` (inspect outputs + saved PNGs, triage anomalies/failures) → `report` (verified memo & closeout). Full rules live in [CLAUDE.md](CLAUDE.md).
 - **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `.ipynb` files, auto-lint/sync Python edits, and surface missing tools or open specs on session start.
+- **Built-in guardrails & DS subagents:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `.ipynb` files, auto-lint/sync Python edits (plus AST DS checks and spec warnings), and surface missing tools or open/executed specs on session start. Two read-only specialist subagents live in `.claude/agents/` (`data-detective` for forensic data audits, `ds-reviewer` for adversarial DS diff/spec/report review).
 
 ---
 
@@ -62,12 +62,13 @@ Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
 | `brainstorm` | Collaborative 4-stage planner (Problem → Reality → Solution → Plan) | Chat plan or `specs/context.md` roadmap |
 | `spec` | Drafts verifiable intent, contracts, and `## Checks` (`draft` → `approved`) | `specs/<NN-name>.md` |
 | `code` | Implements approved specs cleanly + verifies with Ruff & Pytest | `notebooks/`, `src/`, `tests/` |
+| `diagnose` | Inspects executed outputs & saved PNGs, triages anomalies/failures, optional post-run notebook annotation | Chat triage (or markdown-only `notebooks/py/`) |
 | `research` | Web + arXiv/Semantic Scholar technical brief (`quick` or `deep`) | `docs/research/<NN-name>.md` |
 | `report` | Human-first memo from executed runs (optional `.docx` via `--group docs`) | `docs/reports/<NN-name>.md` |
 | `presentation` | Editable `.pptx` slide deck (`--group docs`; `auto` or `guided`) | `docs/presentations/<name>.pptx` |
 | `code-graph` | Static AST map of DAGs, notebooks, CLI/API handlers, and scripts | `docs/code-graph/<name>.html` & `.md` |
 
-Companion `ds-playbook` (`.claude/skills/ds-playbook/`, `user-invocable: false`) is consulted *inside* `brainstorm`, `spec`, `code`, or `report` for relevant DS/ML phases (`01`–`07`).
+Companion `ds-playbook` (`.claude/skills/ds-playbook/`, `user-invocable: false`) is consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` for relevant DS/ML phases (`01`–`08`).
 
 ---
 

@@ -1,37 +1,37 @@
 # <NN-name>
 
 Spec: specs/<NN-name>.md · Code: notebooks/py/<NN-name>.py (or src/) · Date: YYYY-MM-DD
-<!-- Scannable technical memo (~1–2 pages; adapt or omit sections below to fit the initiative). -->
+<!-- Scannable decision-first DS memo (~1–2 pages; adapt or omit sections to fit the initiative). -->
 
 ## TL;DR
-<!-- 1-sentence verdict / main answer, followed by 2–3 tight bullets: -->
-- **Headline result:** ...
+<!-- Decision verdict: Deploy | Shadow / Parallel Only | Iterate | Do Not Deploy -->
+- **Decision:** ...
+- **Headline result:** ... (raw counts, exact denominator, and paired uncertainty)
 - **Main caveat:** ...
-- **Next step:** ...
+- **Prerequisite / Next step:** ...
 
-## Setup & Context
-<!-- Compact bullets or mini-table for data, split, and key parameters, plus 1–2 sentences explaining *why* critical choices/assumptions were made. -->
+## Setup, Quarantine & Evaluation Ruler
+<!-- Compact summary of data grain, eligible set, discovery/val/holdout hygiene (flag if holdout is retrospective), comparator ladder, primary metric + exact denominator, and tie-break rule. -->
 
-## Results & Findings
-<!-- Lead with 1–2 sentences comparing outcomes directly against the spec's Success criteria and Checks. -->
+## Results & Decomposition
+<!-- Lead with 1–2 sentences comparing outcomes directly against the spec's Hypotheses, Evaluation Ruler, and Checks. -->
 
-| Item / Step | Outcome / Finding | Notes |
-|---|---|---|
-| ... | ... | ... |
+| Comparator | Primary metric (raw / denom) | Uncertainty / CI | Secondary / Guardrail | Notes |
+|---|---|---|---|---|
+| ... | ... | ... | ... | ... |
 
-<!-- Embed saved figures if applicable: ![Caption](../figures/<NN-name>_<what>.png) -->
-<!-- Follow each table or figure with 1–3 sentences on the non-obvious mechanism and *why* it matters (tables/charts carry the numbers—don't repeat them in prose or narrate every row). -->
+<!-- Embed inspected figures: ![Caption](../figures/<NN-name>_<what>.png) -->
+<!-- Follow tables/figures with 1–3 sentences on mechanism (paired win/loss/tie, slice or outlier concentration, and deterministic first-ID case example—never narrate every row). -->
 
-## Analysis & Trade-offs
-<!-- Short connected paragraphs (2–4 sentences each, with descriptive ### subheadings if multiple topics): *how* the data or model produced the pattern, *why* it matters, *why* competing explanations or choices were ruled out (why not), and honest flags on uncertainty or limits on causal claims. -->
-
-## Caveats & Limitations
-<!-- Constraints, edge cases, and assumptions that limit downstream decisions (given equal weight to wins): -->
+## Behavioral Checks, Caveats & Epistemic Limits
+<!-- Equal weight to failures/limits as to wins: monotonicity, invariance, lag/cold-start stress tests, exposure/selection bias, causal limits on SHAP/ablations, and retrospective holdout caveats. -->
 - **...:** ...
 
-## Next Steps
-<!-- Prioritized numbered list (optional 1-sentence framing line if needed). -->
-1. ...
+## Open Validations & Next Steps
+<!-- Split actions clearly by owner (Product vs. Data Engineering vs. DS / Online A/B prerequisites). -->
+1. **Product:** ...
+2. **Data Engineering:** ...
+3. **DS / Online Validation:** ...
 
 ## Reproduce
 Exact command(s) to reproduce the observed run (e.g., notebook or entrypoint command).

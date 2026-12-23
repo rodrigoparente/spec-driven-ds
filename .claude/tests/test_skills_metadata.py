@@ -25,12 +25,15 @@ CORE_SKILLS = {
     "brainstorm",
     "code",
     "code-graph",
+    "diagnose",
     "ds-playbook",
     "presentation",
     "report",
     "research",
     "spec",
 }
+
+AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
 
 
 def test_all_skills_frontmatter_and_description_length() -> None:
@@ -77,6 +80,7 @@ def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:
         "05-evaluation-triage.md",
         "06-deployment.md",
         "07-monitoring.md",
+        "08-experimentation.md",
     ]
     refs_dir = playbook_dir / "references"
     actual_refs = sorted(p.name for p in refs_dir.glob("*.md"))
@@ -89,6 +93,26 @@ def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:
         REPO_ROOT / "README.md",
         *sorted(SKILLS_DIR.glob("*/SKILL.md")),
         *sorted(refs_dir.glob("*.md")),
+        *sorted(AGENTS_DIR.glob("*.md")),
     ]
     for path in files_to_check:
-        assert "crisp-ml" not in path.read_text(encoding="utf-8"), f"Stale crisp-ml ref in {path}"
+        text = path.read_text(encoding="utf-8")
+        assert "crisp-ml" not in text, f"Stale crisp-ml ref in {path}"
+        assert ".agents/" not in text and ".cursor/" not in text, f"Dead agent dir in {path}"
+
+
+def test_agents_frontmatter_and_readonly_boundaries() -> None:
+    agent_files = sorted(AGENTS_DIR.glob("*.md"))
+    assert {p.stem for p in agent_files} >= {"data-detective", "ds-reviewer"}
+    for path in agent_files:
+        txt = path.read_text(encoding="utf-8")
+        fm = _parse_frontmatter(txt)
+        assert fm.get("name") == path.stem
+        desc = fm.get("description", "")
+        assert 10 < len(desc) <= 250, f"{path} description is {len(desc)} chars (>250)"
+        assert ".agents/" not in txt and ".cursor/" not in txt, f"Dead agent dir in {path}"
+        tools = {t.strip() for t in fm.get("tools", "").split(",") if t.strip()}
+        disallowed = {t.strip() for t in fm.get("disallowedTools", "").split(",") if t.strip()}
+        write_tools = {"Edit", "Write", "NotebookEdit"}
+        assert tools.isdisjoint(write_tools), f"{path} grants write tools"
+        assert write_tools.issubset(disallowed), f"{path} missing read-only disallowedTools"

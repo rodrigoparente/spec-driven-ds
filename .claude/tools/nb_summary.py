@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print a run notebook as readable text: markdown, code (first line, or all with --code), outputs.
 
-Usage: uv run --no-sync python .claude/tools/nb_summary.py notebooks/x.ipynb [--code] [--max 1500]
+Usage: uv run --no-sync python .claude/tools/nb_summary.py notebooks/x.ipynb [--code] [--max 1500] [--errors-only] [--cell N|START:END]
 Outputs are truncated to --max characters each; images and rich media are listed, not dumped.
 """
 
@@ -32,6 +32,7 @@ class CellSummary:
     lines: list[str]
     exec_count: int | None
     was_run: bool
+    has_error: bool
 
 
 def text(x: Any) -> str:
@@ -74,7 +75,9 @@ def _format_output(out: dict[str, Any], limit: int) -> list[str]:
     return lines
 
 
-def _execution_footer(executed: int, total: int, counts: list[int]) -> str:
+def _execution_footer(
+    executed: int, total: int, counts: list[int], error_cells: list[int] | None = None
+) -> str:
     if total == 0:
         return "\n[Execution summary: 0 code cells]"
     if executed == 0:
@@ -90,6 +93,9 @@ def _execution_footer(executed: int, total: int, counts: list[int]) -> str:
             " — NOTE: if you already ran all cells in JupyterLab, "
             "save (Ctrl+S) so disk outputs update."
         )
+    if error_cells:
+        cells_str = ", ".join(str(idx) for idx in error_cells)
+        summary += f"\nERRORS: {len(error_cells)} cell(s) raised exceptions (cells: {cells_str})."
     return summary
 
 
@@ -98,6 +104,7 @@ def _format_code_cell(idx: int, cell: dict[str, Any], show_code: bool, limit: in
     ec = cell.get("execution_count")
     cell_outputs = cell.get("outputs") or []
     was_run = ec is not None or bool(cell_outputs)
+    has_error = False
     tag = f" (exec #{ec})" if ec is not None else (" [UNRUN]" if not cell_outputs else "")
     stripped = src.strip()
     if show_code:
@@ -109,11 +116,41 @@ def _format_code_cell(idx: int, cell: dict[str, Any], show_code: bool, limit: in
     lines = [header]
     for out in cell_outputs:
         if isinstance(out, dict):
+            if out.get("output_type") == "error":
+                has_error = True
             lines.extend(_format_output(out, limit))
-    return CellSummary(lines=lines, exec_count=ec if isinstance(ec, int) else None, was_run=was_run)
+    return CellSummary(
+        lines=lines,
+        exec_count=ec if isinstance(ec, int) else None,
+        was_run=was_run,
+        has_error=has_error,
+    )
 
 
-def summarize_notebook(path: str, show_code: bool = False, limit: int = 1500) -> str:
+def _find_saved_figures(nb_path: Path) -> list[str]:
+    parent = nb_path.resolve().parent
+    root = next(
+        (p for p in [parent, *parent.parents] if (p / "pyproject.toml").exists()),
+        parent.parent if parent.name == "notebooks" else parent,
+    )
+    fig_dir = root / "docs" / "figures"
+    if not fig_dir.is_dir():
+        return []
+    return sorted(p.relative_to(root).as_posix() for p in fig_dir.glob(f"{nb_path.stem}_*.png"))
+
+
+def _in_cell_range(idx: int, cell_range: tuple[int, int] | None) -> bool:
+    return cell_range is None or (cell_range[0] <= idx <= cell_range[1])
+
+
+def summarize_notebook(
+    path: str,
+    show_code: bool = False,
+    limit: int = 1500,
+    *,
+    errors_only: bool = False,
+    cell_range: tuple[int, int] | None = None,
+) -> str:
     nb_path = Path(path)
     with nb_path.open(encoding="utf-8") as f:
         nb = json.load(f)
@@ -124,24 +161,34 @@ def summarize_notebook(path: str, show_code: bool = False, limit: int = 1500) ->
     total_code_cells = 0
     executed_code_cells = 0
     exec_counts: list[int] = []
+    error_cells: list[int] = []
 
     for i, cell in enumerate(nb.get("cells") or []):
         if not isinstance(cell, dict):
             continue
         ctype = cell.get("cell_type")
         if ctype == "markdown":
-            out_lines.append(f"\n[md {i}]\n{text(cell.get('source', ''))}")
+            if not errors_only and _in_cell_range(i, cell_range):
+                out_lines.append(f"\n[md {i}]\n{text(cell.get('source', ''))}")
             continue
         if ctype != "code":
             continue
         total_code_cells += 1
         summary = _format_code_cell(i, cell, show_code, limit)
-        out_lines.extend(summary.lines)
         executed_code_cells += int(summary.was_run)
         if summary.exec_count is not None:
             exec_counts.append(summary.exec_count)
+        if summary.has_error:
+            error_cells.append(i)
+        if _in_cell_range(i, cell_range) and (not errors_only or summary.has_error):
+            out_lines.extend(summary.lines)
 
-    out_lines.append(_execution_footer(executed_code_cells, total_code_cells, exec_counts))
+    out_lines.append(
+        _execution_footer(executed_code_cells, total_code_cells, exec_counts, error_cells)
+    )
+    if figs := _find_saved_figures(nb_path):
+        out_lines.append("\n[Saved figures — visually inspect via Read:]")
+        out_lines.extend(f"- {fig}" for fig in figs)
     return "\n".join(out_lines)
 
 
@@ -152,6 +199,20 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+def _parse_cell_range(value: str) -> tuple[int, int]:
+    parts = value.split(":")
+    if len(parts) not in (1, 2):
+        raise argparse.ArgumentTypeError("expected N or START:END")
+    try:
+        start = int(parts[0])
+        end = int(parts[-1])
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("cell indices must be integers") from exc
+    if start < 0 or end < start:
+        raise argparse.ArgumentTypeError("expected 0 <= START <= END")
+    return (start, end)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebook", help="Path to the .ipynb file")
@@ -159,11 +220,28 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--max", type=_positive_int, default=1500, help="Max characters per text output"
     )
+    parser.add_argument(
+        "--errors-only", action="store_true", help="Print only code cells that raised exceptions"
+    )
+    parser.add_argument(
+        "--cell",
+        type=_parse_cell_range,
+        default=None,
+        help="0-based cell index or START:END range to display",
+    )
     args = parser.parse_args(argv)
     if not args.notebook.lower().endswith(".ipynb"):
         parser.error(f"Expected a .ipynb file, got: {args.notebook}")
     try:
-        print(summarize_notebook(args.notebook, show_code=args.code, limit=args.max))
+        print(
+            summarize_notebook(
+                args.notebook,
+                show_code=args.code,
+                limit=args.max,
+                errors_only=args.errors_only,
+                cell_range=args.cell,
+            )
+        )
     except (OSError, json.JSONDecodeError, ValueError, UnicodeDecodeError) as exc:
         print(f"Error reading {args.notebook}: {exc}", file=sys.stderr)
         sys.exit(1)

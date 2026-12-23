@@ -65,6 +65,8 @@ def test_pre_tool_blocks_symlinked_ipynb(tmp_path: Path) -> None:
         link.symlink_to(outside)
         ctx = common.HookContext(root=tmp_path, file_path="notebooks/linked.ipynb")
         assert pre_tool.denial_reason(ctx) != ""
+        traversal_ctx = common.HookContext(root=tmp_path, file_path="src/../notebooks/linked.ipynb")
+        assert pre_tool.denial_reason(traversal_ctx) != ""
     finally:
         outside.unlink(missing_ok=True)
 
@@ -286,3 +288,181 @@ def test_nb_summary_rejects_negative_max() -> None:
         check=False,
     )
     assert res.returncode != 0
+
+
+def test_nb_summary_errors_only_cell_range_and_figures(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    fig_dir = tmp_path / "docs" / "figures"
+    fig_dir.mkdir(parents=True)
+    (fig_dir / "01-demo_dist.png").write_bytes(b"png")
+    (fig_dir / "02-other_dist.png").write_bytes(b"png")
+
+    nb_dir = tmp_path / "notebooks"
+    nb_dir.mkdir()
+    nb = {
+        "cells": [
+            {"cell_type": "markdown", "source": ["# Title"]},
+            {
+                "cell_type": "code",
+                "execution_count": 1,
+                "source": ["a = 1"],
+                "outputs": [{"output_type": "stream", "text": ["ok_out\n"]}],
+            },
+            {
+                "cell_type": "code",
+                "execution_count": 2,
+                "source": ["1 / 0"],
+                "outputs": [
+                    {
+                        "output_type": "error",
+                        "ename": "ZeroDivisionError",
+                        "evalue": "division by zero",
+                        "traceback": ["Traceback..."],
+                    }
+                ],
+            },
+        ]
+    }
+    nb_path = nb_dir / "01-demo.ipynb"
+    nb_path.write_text(json.dumps(nb), encoding="utf-8")
+
+    full = nb_summary.summarize_notebook(str(nb_path))
+    assert "ERRORS: 1 cell(s) raised exceptions (cells: 2)." in full
+    assert "docs/figures/01-demo_dist.png" in full
+    assert "02-other_dist.png" not in full
+
+    err_only = nb_summary.summarize_notebook(str(nb_path), errors_only=True)
+    assert "ZeroDivisionError" in err_only
+    assert "ok_out" not in err_only
+    assert "# Title" not in err_only
+
+    sliced = nb_summary.summarize_notebook(str(nb_path), cell_range=(1, 1))
+    assert "ok_out" in sliced
+    assert "ZeroDivisionError" not in sliced
+    assert "# Title" not in sliced
+
+
+def test_check_notebook_ds_ast_warnings_and_clean_cases() -> None:
+    bad_src = (
+        "# %% [markdown]\n"
+        "# # Demo\n"
+        "# %%\n"
+        "df1.merge(df2, on='id')\n"
+        "try:\n"
+        "    risky()\n"
+        "except Exception:\n"
+        "    pass\n"
+        "train_test_split(X, y)\n"
+        "df1.sample(10)\n"
+        "fig, ax = plt.subplots()\n"
+        "plt.show()\n"
+        "fig.savefig(FIGURES / '01_a.png')\n"
+    )
+    errors, warnings = check_notebook.problems_in(
+        bad_src, path=str(REPO_ROOT / "notebooks/py/01-demo.py"), root=REPO_ROOT
+    )
+    assert errors == []
+    assert any("validate=" in w for w in warnings)
+    assert any("Silent except" in w for w in warnings)
+    assert any("train_test_split() without random_state=" in w for w in warnings)
+    assert any("sample() without random_state=" in w for w in warnings)
+    assert any("savefig() called after plt.show()" in w for w in warnings)
+
+    clean_src = (
+        "# %% [markdown]\n"
+        "# # Demo\n"
+        "# %%\n"
+        "import random\n"
+        "df1.merge(df2, on='id', validate='m:1')\n"
+        "try:\n"
+        "    risky()\n"
+        "except ValueError:\n"
+        "    raise\n"
+        "train_test_split(X, y, random_state=42)\n"
+        "df1.sample(10, random_state=42)\n"
+        "random.sample([1, 2, 3], 2)\n"
+        "fig1, ax1 = plt.subplots()\n"
+        "fig1.savefig(FIGURES / '01_a.png')\n"
+        "plt.show()\n"
+        "fig2, ax2 = plt.subplots()\n"
+        "fig2.savefig(FIGURES / '01_b.png')\n"
+        "plt.show()\n"
+    )
+    errors_ok, warnings_ok = check_notebook.problems_in(
+        clean_src, path=str(REPO_ROOT / "notebooks/py/01-demo.py"), root=REPO_ROOT
+    )
+    assert errors_ok == []
+    assert warnings_ok == []
+
+
+def test_post_edit_spec_lint(tmp_path: Path) -> None:
+    specs_dir = tmp_path / "specs"
+    specs_dir.mkdir()
+
+    bad_spec = specs_dir / "01-eda.md"
+    bad_spec.write_text(
+        "# 01-eda\n\n- Status: approved\n\n"
+        "<!-- Ignore [OPEN: comment] *(proposed)* TBD -->\n"
+        "## Goal\n- [OPEN: target] *(proposed)* TBD\n\n## Checks\n\n",
+        encoding="utf-8",
+    )
+    err, warn = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="specs/01-eda.md")
+    )
+    assert err == ""
+    assert "[OPEN]" in warn
+    assert "*(proposed)*" in warn
+    assert "## Checks" in warn
+    assert "TBD" in warn
+
+    bare_open_spec = specs_dir / "03-bare-open.md"
+    bare_open_spec.write_text(
+        "# 03-bare-open\n\n- Status: approved\n\n"
+        "## Goal\nPending [OPEN]\n\n## Checks\n- Key unique · nb · assert\n",
+        encoding="utf-8",
+    )
+    err_bare, warn_bare = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="specs/03-bare-open.md")
+    )
+    assert err_bare == ""
+    assert "[OPEN]" in warn_bare
+
+    clean_spec = specs_dir / "02-clean.md"
+    clean_spec.write_text(
+        "# 02-clean\n\n- Status: approved\n\n"
+        "<!-- Template note with [OPEN: ...] and TBD -->\n"
+        "## Goal\nConcrete goal.\n\n## Checks\n- Key unique · nb · assert\n",
+        encoding="utf-8",
+    )
+    err2, warn2 = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="specs/02-clean.md")
+    )
+    assert err2 == ""
+    assert warn2 == ""
+
+
+def test_session_start_ready_to_diagnose(tmp_path: Path) -> None:
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "notebooks").mkdir()
+    (tmp_path / "docs" / "reports").mkdir(parents=True)
+
+    (tmp_path / "specs" / "01-run.md").write_text("- Status: approved\n## Goal\n", encoding="utf-8")
+    (tmp_path / "specs" / "02-reported.md").write_text(
+        "- Status: approved\n## Goal\n", encoding="utf-8"
+    )
+    (tmp_path / "specs" / "03-unrun.md").write_text(
+        "- Status: approved\n## Goal\n", encoding="utf-8"
+    )
+
+    executed_nb = {"cells": [{"cell_type": "code", "execution_count": 1, "outputs": []}]}
+    unrun_nb = {"cells": [{"cell_type": "code", "execution_count": None, "outputs": []}]}
+    (tmp_path / "notebooks" / "01-run.ipynb").write_text(json.dumps(executed_nb), encoding="utf-8")
+    (tmp_path / "notebooks" / "02-reported.ipynb").write_text(
+        json.dumps(executed_nb), encoding="utf-8"
+    )
+    (tmp_path / "notebooks" / "03-unrun.ipynb").write_text(json.dumps(unrun_nb), encoding="utf-8")
+    (tmp_path / "docs" / "reports" / "02-reported.md").write_text("# Report\n", encoding="utf-8")
+
+    summaries, approved = session_start._open_specs(tmp_path)
+    assert len(summaries) == 3
+    assert session_start._ready_to_diagnose(tmp_path, approved) == ["01-run"]

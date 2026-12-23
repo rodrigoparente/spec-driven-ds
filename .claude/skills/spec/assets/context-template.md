@@ -14,7 +14,7 @@ The problem, who uses the result, the decision it informs, and what success look
 project as a whole (not per spec).
 
 ## Data
-| Source | What it is | Grain | Period / size | Notes |
+| Source | What it is | Grain | Period / size | Notes & provenance status |
 |---|---|---|---|---|
 | `data/<file>` | ... | ... | ... | ... |
 
@@ -39,11 +39,11 @@ One- or two-sentence definition of what it is, bolding other **Glossary** terms 
 _Avoid_: Synonym 1, synonym 2
 
 ## Key Decisions
-Project-wide choices every spec follows (e.g., target definition, holdout period, primary metric, runtime target). Record only choices that are **hard to reverse**, **surprising without context**, and the **result of a real trade-off** (skip obvious defaults).
+Project-wide choices every spec follows (e.g., target definition, discovery/holdout split, primary metric + denominator, runtime target). Record only choices that are **hard to reverse**, **surprising without context**, and the **result of a real trade-off**.
 
-| Decision | Why |
-|---|---|
-| ... | ... |
+| Decision | Why | Owner / Open Validations |
+|---|---|---|
+| ... | ... | Fixed / DS proposal / Pending Product or Data Eng |
 
 ## Work So Far
 One row per finished spec (moved here from `Roadmap` at closeout).

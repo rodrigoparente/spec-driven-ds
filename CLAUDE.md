@@ -2,34 +2,41 @@
 
 ## Workflow
 
-Execution loop: **Spec ↔ Code → Run** (strict, stage-gated), preceded when needed by staged **`brainstorm`** (Problem → Reality → Solution → Plan) and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
+Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-gated), preceded when needed by staged **`brainstorm`** (Problem → Reality → Solution → Plan) and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
 
 | Request | Skill |
 |---|---|
 | Frame a problem, inspect reality/data together, evaluate trade-offs, and build a solution plan or spec roadmap (standalone or pre-spec) | `brainstorm` |
 | Draft a new spec, or a rewrite the user asks for (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/`, `src/`, `tests/`) | `code` |
-| Summarize observed run outputs (`docs/reports/<NN-name>.md`) | `report` |
+| Inspect executed run outputs & saved figures, triage anomalies/failures, and route follow-ups or optional post-run notebook annotation | `diagnose` |
+| Summarize verified run outputs (`docs/reports/<NN-name>.md`) | `report` |
 | Research an external concept, paper, or tool (`docs/research/<NN-name>.md`) | `research` |
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
 | Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html` & `.md`) | `code-graph` |
 
-**DS playbook:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) — companion DS/ML methodology playbook (problem framing, data audit/prep, modeling, QA & error triage, deployment, monitoring) consulted *inside* `brainstorm`, `spec`, `code`, or `report` for analytical/ML work. Load only the 1–2 relevant phase references; never run standalone, replace a workflow skill, add its own handoff, or override an approved spec.
+**DS playbook & specialist subagents:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) covers phases `01`–`08` (framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` (load only the 1–2 relevant phase references; never run standalone or override an approved spec). Two read-only project subagents in `.claude/agents/` (`data-detective` for Stage 2 / early `spec` data forensics; `ds-reviewer` for `code` Step 5 / high-stakes spec & report audits) run in isolated contexts when needed.
 
 ### Core Rules
 
 - **Load the matched skill before acting.** Quick read-only peeks (e.g., `specs/`, code, `data/`) are fine to pick the right skill.
   - Skip loading only for Q&A, status updates, spec approvals/closeouts, and one-line fixes (e.g., typos, labels). Non-trivial bug fixes use `code` (without needing a spec edit when they keep the spec true).
   - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ ds-playbook: <phases>) — <purpose>.`).
-- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `research` → `spec`, `spec` → `code`) without the user asking. Deliverable skills (`spec`, `code`, and add-ons) finish their stage deliverable and stop; `brainstorm` advances at most one active stage per turn (never collapsing Stages 1–3 into one response) and never auto-chains into `spec`.
+- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `spec` → `code`, `diagnose` → `report`) without the user asking. Deliverable skills finish their stage deliverable and stop; `brainstorm` advances at most one active stage per turn and never auto-chains into `spec`.
 - **The spec is the agreement and intent.** `specs/<NN-name>.md` records what the user agreed to, *why* each step exists, and what was ruled out so `code` doesn't improvise arbitrary work; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (scoping answers and casual remarks like *"sounds good"* are not approval, and no `[OPEN]` items may remain). On *"approved"*, fill in any answers given with it, drop `*(proposed)*` tags, set `Status: approved`, and stop (*"approved, implement it"* → also implement).
-  - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because the code can't follow it (e.g., missing column, parameter fails, better approach found): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.
+  - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because code/diagnostics hit a finding (e.g., missing column, anomaly follow-up, better approach): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.
   - **Fixes that keep the spec true** (bugs, typos, plot labels, formatting): no spec edit needed; just fix them (use `code` for non-trivial fixes per above).
 - **Project overview.** `specs/context.md` is a 1–2 page project overview built from `.claude/skills/spec/assets/context-template.md`. Rewrite it in place, never append history, and create or edit it only when the user confirms.
 - **Closeout.** When the user confirms a spec is finished, set `Status: done` in the spec. If `specs/context.md` exists, move it into `Work So Far` as a one-sentence row, remove it from `Roadmap`, and refresh any sections whose facts changed.
 - **Clarify before producing.** Ask when goal, scope, or mode is unstated. Use plain text for open discovery, trade-off deliberation, and approval prompts; use `AskUserQuestion` for routine concrete choices (e.g., mode, scope, format), putting a recommended option first only when a clear default exists—never to pre-pick undecided value trade-offs or `brainstorm` directions.
-- **Evidence & honesty.** Never claim checks pass, a bug is fixed, or a metric holds without fresh output from this turn. Label defaults and assumptions honestly instead of inventing confident rationales for arbitrary choices. Skip flattery; push back with technical reasons when a suggestion conflicts with the spec, the data, or simplicity.
+
+### DS Epistemic & Communication Standards
+
+- **Evidence, denominators & honesty:** Never claim checks pass, a bug is fixed, or a metric holds without fresh output from this turn. Pair every rate or lift with raw counts and explicit denominators (e.g., `355/600 groups (59.2%)`). Label defaults and assumptions honestly instead of inventing confident rationales; push back with technical reasons when a suggestion conflicts with the spec, the data, or statistical validity.
+- **Causal & statistical humility:** Distinguish correlation from causation, offline hits under historical policy from online incremental lift, exploratory CIs crossing zero from equivalence, retrospective holdouts from unseen test sets, and SHAP/ablation from causal drivers.
+- **Ownership clarity & decision-first framing:** Separate *Fixed constraints*, *DS working assumptions*, *Product trade-offs*, and *Data Engineering provenance audits*. Lead with concrete recommendations (including *"shadow only"* or *"do not deploy yet"*) and clarify abstract trade-offs with 2–3 line illustrative mini-examples before formulas.
+- **Notebook & figure discipline:** Pre-run `code` notebooks keep strictly forward-looking markdown (zero pre-baked findings). When reviewing executed runs (`diagnose`, `report`), always inspect saved `docs/figures/<NN-name>_*.png` visually with `Read` alongside `nb_summary.py`; post-run notebook markdown annotations happen only via `diagnose` when requested, editing markdown cells only.
 
 ## Layout & Naming
 
@@ -49,8 +56,8 @@ docs/           figures/ (plus optional reports/, presentations/, research/, cod
 ## Execution Boundaries
 
 **Run freely:**
-- Lightweight `data/` inspection (e.g., schemas, sizes, counts, distributions, small samples — never dump large datasets).
-- Read-only probes (local Python checks, light web/API lookups, read-only git/shell commands).
+- Lightweight `data/` inspection (e.g., schemas, sizes, counts, distributions, small samples — never dump large datasets or inspect holdout targets before freeze).
+- Read-only probes (local Python checks, light web/API lookups, read-only git/shell commands, `Read` on `docs/figures/*.png`).
 - Static checks and helpers: `uv run --no-sync ruff`, `.claude/tools/` (`check_notebook.py`, `nb_summary.py`), skill scripts, and `soffice`/`pdftoppm` for slide previews (including `mktemp -d` preview dir cleanup).
 - Focused tests: `uv run --no-sync pytest` on small synthetic fixtures.
 - `uv add <pkg>` for packages already approved in the spec (hand off the command if blocked; never hand-edit `pyproject.toml`). Note: `uv add` re-syncs default groups, so re-run `uv sync --group docs` afterward if `docs` tools are installed.

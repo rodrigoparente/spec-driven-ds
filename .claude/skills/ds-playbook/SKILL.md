@@ -1,27 +1,29 @@
 ---
 name: ds-playbook
-description: "Companion DS/ML playbook (7 phases: framing, data audit/prep, modeling, QA & error triage, deployment, monitoring) consulted inside brainstorm, spec, code, or report. Never standalone."
+description: "Companion DS/ML playbook (8 phases: framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted inside brainstorm, spec, code, diagnose, or report."
 user-invocable: false
 ---
 
 # DS & ML Playbook
 
-Companion methodology playbook for analytical and ML work consulted inside active workflow stages (`brainstorm`, `spec`, `code`, `report`) per `CLAUDE.md`.
+Companion methodology playbook for analytical and ML work consulted inside active workflow stages (`brainstorm`, `spec`, `code`, `diagnose`, `report`) per `CLAUDE.md`.
 
 Skip for pure software or infrastructure chores. Never run standalone, replace a workflow skill, add its own handoff, or override `specs/<NN-name>.md` or `user run` boundaries. Load **only the 1–2 phase references** relevant to the current task:
 
 | Phase & Reference | Load when working on… | Typical workflow stages |
 |---|---|---|
-| `references/01-problem-framing.md` | ML vs. non-ML gate, automation vs. augmentation, outcome→goal→formulation, proxy labels, metrics & error costs | `brainstorm` (1, 3), `spec`, `report` |
-| `references/02-data-audit.md` | Grain, decision-time availability, label maturity/censoring, selection bias, signal/predictive power, analytics denominators | `brainstorm` (2), early `spec`, `code` |
-| `references/03-data-preparation.md` | Structure-matched splits, leakage boundaries, fit-on-train-only, validated joins, snapshots, train/serving parity | `brainstorm` (2–3), `spec`, `code` |
-| `references/04-modeling.md` | Baseline ladder (heuristic → simple end-to-end → domain default), loss vs. decisioning, locked CV/budget, bundles | `brainstorm` (3–4), `spec`, `code` |
-| `references/05-evaluation-triage.md` | Holdout validation, slice & error-category audit, calibration, robustness/explainability, backward-iteration triage | `brainstorm` (3), `spec`, `code`, `report` |
-| `references/06-deployment.md` | Inference contracts, versioned bundles, parity checks, boundary validation & safe fallbacks, shadow/idempotent runs | `brainstorm` (3), `spec`, `code` |
-| `references/07-monitoring.md` | Input/score/ground-truth & proxy drift, scoring logs, halt-on-corrupt-feed, retrain QA gates, feedback loops | `brainstorm` (3), `spec`, `code` |
+| `references/01-problem-framing.md` | ML vs. non-ML gate, decision unit & eligibility, proxy labels, exposure bias, error costs, 4-way ownership | `brainstorm` (1, 3), `spec`, `diagnose`, `report` |
+| `references/02-data-audit.md` | Discovery quarantine, grain, static-snapshot provenance, anomaly forensics, Simpson's paradox, denominators | `brainstorm` (2), early `spec`, `code`, `diagnose` |
+| `references/03-data-preparation.md` | Structure splits, anti-leakage proof, eligibility-before-transform, cold-start priors, scale stress, parity | `brainstorm` (2–3), `spec`, `code` |
+| `references/04-modeling.md` | Baseline ladder, information vs. complexity isolation, tuning skepticism, ablations, policy guardrails | `brainstorm` (3–4), `spec`, `code` |
+| `references/05-evaluation-triage.md` | Paired block uncertainty, swap/error decomposition, behavioral stress tests, launch gate, backward triage | `brainstorm` (3), `spec`, `code`, `diagnose`, `report` |
+| `references/06-deployment.md` | Versioned bundles, parity checks, corrupt-input halt vs. safe fallback, freshness, shadow runs | `brainstorm` (3), `spec`, `code` |
+| `references/07-monitoring.md` | Structural maturation vs. real drift, layered alerts, failure isolation, retrain gates, feedback loops | `brainstorm` (3), `spec`, `code`, `diagnose` |
+| `references/08-experimentation.md` | Online A/B design, randomization unit, denominators, power/MDE, interference/SRM, rollout criteria | `brainstorm` (1, 3), `spec`, `diagnose`, `report` |
 
 ## Cross-Phase Principles
 
-- **Earn ML & earn complexity:** Test non-ML, heuristic, or analytics levers first; when ML is warranted, ship a naive/heuristic benchmark and a simple end-to-end model before complex architectures or ensembles.
-- **Continuous risk-based QA:** Pair every phase decision with its top failure mode and a concrete check (`assert`, `pytest`, or `user run`) in `specs/<NN-name>.md`.
-- **Data-centric backward iteration:** When evaluation or monitoring misses a gate, inspect error slices and failure categories to route back to the responsible upstream phase (framing, data/labels, prep, modeling, or thresholding) before tuning models.
+- **Earn ML & earn complexity:** Test non-ML, heuristic, or analytics levers first; isolate *information value* from *algorithm complexity* on the identical feature set before upgrading models.
+- **Forensic skepticism & epistemic honesty:** Verify temporal provenance before trusting labels or historical fields, quarantine holdouts, pair every rate with raw counts and explicit denominators, and separate offline association from causal lift.
+- **Continuous risk-based QA:** Pair every modeling or pipeline decision with its top failure modes (leakage, behavioral incoherence, lag, cold-start) and executable checks (`assert`, `pytest`, or `user run`) in `specs/<NN-name>.md`.
+- **Data-centric backward iteration:** When evaluation, diagnostics, or monitoring misses a gate, inspect error slices and failure categories to route back to the responsible upstream phase before tuning models.

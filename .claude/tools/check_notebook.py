@@ -18,6 +18,7 @@ import re
 import sys
 import tempfile
 import tokenize
+from bisect import bisect_right
 from functools import lru_cache
 from pathlib import Path
 
@@ -79,6 +80,17 @@ FLAGS_WITH_VALUE = {
 _FSTRING_START = getattr(tokenize, "FSTRING_START", None)
 _FSTRING_END = getattr(tokenize, "FSTRING_END", None)
 _FSTRING_MIDDLE = getattr(tokenize, "FSTRING_MIDDLE", None)
+_FIG_CREATE_CALLS = {
+    "subplots",
+    "subplot",
+    "figure",
+    "FacetGrid",
+    "catplot",
+    "relplot",
+    "displot",
+    "pairplot",
+    "jointplot",
+}
 
 
 def _jupytext_env() -> dict[str, str] | None:
@@ -326,23 +338,156 @@ def _rel_path_hit(node: ast.AST, parent: ast.AST | None) -> tuple[int, str] | No
     )
 
 
-def _analyze_ast(tree: ast.AST | None, path: str, root: Path) -> tuple[list[str], list[str]]:
-    """Single AST pass returning `(external_roots, sorted_rel_path_warnings)`."""
+def _has_star_kwargs(call: ast.Call) -> bool:
+    return any(kw.arg is None for kw in call.keywords)
+
+
+def _has_kwarg(call: ast.Call, name: str) -> bool:
+    return any(kw.arg == name for kw in call.keywords)
+
+
+def _merge_without_validate_hit(node: ast.AST) -> tuple[int, str] | None:
+    if not isinstance(node, ast.Call) or _call_name(node) != "merge":
+        return None
+    if _has_star_kwargs(node) or _has_kwarg(node, "validate"):
+        return None
+    lineno = getattr(node, "lineno", 0)
+    return (
+        lineno,
+        f".merge() without validate= (line {lineno}): pass validate='1:1'|'m:1'|'1:m'|'m:m' "
+        "to catch silent join fan-out.",
+    )
+
+
+def _is_broad_exception_type(exc_type: ast.AST | None) -> bool:
+    if exc_type is None:
+        return True
+    if isinstance(exc_type, ast.Name):
+        return exc_type.id in {"Exception", "BaseException"}
+    if isinstance(exc_type, ast.Tuple):
+        return any(
+            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
+            for elt in exc_type.elts
+        )
+    return False
+
+
+def _is_noop_body(body: list[ast.stmt]) -> bool:
+    if len(body) != 1:
+        return False
+    stmt = body[0]
+    return isinstance(stmt, ast.Pass) or (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and stmt.value.value is Ellipsis
+    )
+
+
+def _silent_except_hit(node: ast.AST) -> tuple[int, str] | None:
+    if not isinstance(node, ast.ExceptHandler):
+        return None
+    if not (_is_broad_exception_type(node.type) and _is_noop_body(node.body)):
+        return None
+    lineno = getattr(node, "lineno", 0)
+    return (
+        lineno,
+        f"Silent except handler (line {lineno}): handle or raise explicitly instead of swallowing errors.",
+    )
+
+
+def _is_random_module_sample(call: ast.Call) -> bool:
+    if not isinstance(call.func, ast.Attribute):
+        return False
+    val = call.func.value
+    return (isinstance(val, ast.Name) and val.id == "random") or (
+        isinstance(val, ast.Attribute) and val.attr == "random"
+    )
+
+
+def _unseeded_sample_hit(node: ast.AST) -> tuple[int, str] | None:
+    if not isinstance(node, ast.Call):
+        return None
+    cname = _call_name(node)
+    if cname == "train_test_split":
+        pass
+    elif cname == "sample" and isinstance(node.func, ast.Attribute):
+        if _is_random_module_sample(node):
+            return None
+    else:
+        return None
+    if _has_star_kwargs(node) or _has_kwarg(node, "random_state"):
+        return None
+    lineno = getattr(node, "lineno", 0)
+    return (
+        lineno,
+        f"{cname}() without random_state= (line {lineno}): pass random_state=SEED for reproducibility.",
+    )
+
+
+def _is_plt_show(call: ast.Call) -> bool:
+    return (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr == "show"
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id == "plt"
+    )
+
+
+def _show_before_savefig_warnings(tree: ast.AST, text: str) -> list[tuple[int, str]]:
+    if not text:
+        return []
+    cell_starts = [text[: m.start()].count("\n") + 1 for m in CELL_SPLIT_RE.finditer(text)]
+    calls = sorted(
+        (n for n in ast.walk(tree) if isinstance(n, ast.Call) and hasattr(n, "lineno")),
+        key=lambda n: (n.lineno, getattr(n, "col_offset", 0)),
+    )
+    shown_in_cell: dict[int, bool] = {}
+    hits: list[tuple[int, str]] = []
+    for call in calls:
+        cid = bisect_right(cell_starts, call.lineno)
+        cname = _call_name(call)
+        if cname in _FIG_CREATE_CALLS:
+            shown_in_cell[cid] = False
+        elif _is_plt_show(call):
+            shown_in_cell[cid] = True
+        elif cname == "savefig" and shown_in_cell.get(cid, False):
+            hits.append(
+                (
+                    call.lineno,
+                    f"savefig() called after plt.show() in same cell (line {call.lineno}): "
+                    "matplotlib clears the figure on show(), producing a blank image.",
+                )
+            )
+            shown_in_cell[cid] = False
+    return hits
+
+
+def _analyze_ast(
+    tree: ast.AST | None, path: str, root: Path, text: str = ""
+) -> tuple[list[str], list[str]]:
+    """Single AST pass returning `(external_roots, sorted_warnings)`."""
     if tree is None:
         return ([], [])
     imported: set[str] = set()
-    rel_hits: list[tuple[int, str]] = []
+    hits: list[tuple[int, str]] = []
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imported.add(node.module.split(".")[0])
-        if hit := _rel_path_hit(node, parents.get(node)):
-            rel_hits.append(hit)
+        for candidate in (
+            _rel_path_hit(node, parents.get(node)),
+            _merge_without_validate_hit(node),
+            _silent_except_hit(node),
+            _unseeded_sample_hit(node),
+        ):
+            if candidate is not None:
+                hits.append(candidate)
+    hits.extend(_show_before_savefig_warnings(tree, text))
     external_roots = sorted(name for name in imported if _is_external(name, path, root))
-    rel_warnings = [msg for _, msg in sorted(rel_hits, key=lambda item: item[0])]
-    return external_roots, rel_warnings
+    warnings = [msg for _, msg in sorted(hits, key=lambda item: item[0])]
+    return external_roots, warnings
 
 
 def problems_in(
@@ -357,7 +502,7 @@ def problems_in(
     stripped = _strip_multiline_strings(text)
     raw_before_first = CELL_SPLIT_RE.split(stripped, maxsplit=1)[0].splitlines()
     cells = parse_cells(stripped)
-    external_roots, rel_warnings = _analyze_ast(tree, path, proj_root)
+    external_roots, ast_warnings = _analyze_ast(tree, path, proj_root, stripped)
 
     errors: list[str] = []
     if not cells or cells[0][0] != "md":
@@ -366,7 +511,7 @@ def problems_in(
         cells, raw_before_first, external_roots
     )
     errors.extend(install_errors)
-    return errors, [*rel_warnings, *install_warnings]
+    return errors, [*ast_warnings, *install_warnings]
 
 
 def _sync_ipynb(nb_path: Path, root: Path) -> list[str]:

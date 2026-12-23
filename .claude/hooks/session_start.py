@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""SessionStart hook (read-only): checks tools, nbstripout filter, and lists open specs."""
+"""SessionStart hook (read-only): checks tools, nbstripout filter, open specs, and executed runs."""
 
 from __future__ import annotations
 
-import re
+import json
 import shutil
 import subprocess
 import sys
@@ -13,12 +13,14 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 from common import (  # noqa: E402
+    SPEC_FILE_RE,
     emit_session_start,
     find_project_tool,
     parse_payload,
+    parse_spec_status,
 )
 
-SPEC_FILE_RE = re.compile(r"^\d{2}-.+\.md$")
+_spec_status = parse_spec_status
 
 
 def _has_nbstripout_filter(root: Path, git_exe: str) -> bool:
@@ -54,24 +56,13 @@ def _toolchain_warnings(root: Path) -> list[str]:
     return warnings
 
 
-def _spec_status(text: str) -> str | None:
-    """Return `draft` or `approved` from a spec's header (before `## `), else None."""
-    for raw in text.splitlines():
-        if raw.startswith("## "):
-            break
-        line = raw.strip().lstrip("-* ").replace("*", "").replace("`", "")
-        if line.lower().startswith("status:"):
-            value = line.split(":", 1)[1].split("·", 1)[0].strip().lower()
-            return value if value in ("draft", "approved") else None
-    return None
-
-
-def _open_spec_summaries(root: Path) -> list[str]:
-    """Return `stem (status)` labels for draft or approved numbered specs under `specs/`."""
+def _open_specs(root: Path) -> tuple[list[str], list[str]]:
+    """Return `(summaries, approved_stems)` for draft or approved numbered specs under `specs/`."""
     specs_dir = root / "specs"
     if not specs_dir.is_dir():
-        return []
+        return [], []
     summaries: list[str] = []
+    approved: list[str] = []
     for path in sorted(specs_dir.glob("*.md")):
         if not SPEC_FILE_RE.match(path.name):
             continue
@@ -81,7 +72,37 @@ def _open_spec_summaries(root: Path) -> list[str]:
             continue
         if status is not None:
             summaries.append(f"{path.stem} ({status})")
-    return summaries
+            if status == "approved":
+                approved.append(path.stem)
+    return summaries, approved
+
+
+def _notebook_has_outputs(nb_path: Path) -> bool:
+    if not nb_path.is_file():
+        return False
+    try:
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    cells = nb.get("cells") if isinstance(nb, dict) else None
+    if not isinstance(cells, list):
+        return False
+    return any(
+        isinstance(cell, dict)
+        and cell.get("cell_type") == "code"
+        and (cell.get("execution_count") is not None or bool(cell.get("outputs")))
+        for cell in cells
+    )
+
+
+def _ready_to_diagnose(root: Path, approved_stems: list[str]) -> list[str]:
+    """Return approved stems with executed `.ipynb` outputs and no report yet."""
+    return [
+        stem
+        for stem in approved_stems
+        if _notebook_has_outputs(root / "notebooks" / f"{stem}.ipynb")
+        and not (root / "docs" / "reports" / f"{stem}.md").is_file()
+    ]
 
 
 def main() -> None:
@@ -89,8 +110,11 @@ def main() -> None:
     messages = _toolchain_warnings(ctx.root)
     if (ctx.root / "specs" / "context.md").is_file():
         messages.append("Project overview: specs/context.md")
-    if open_specs := _open_spec_summaries(ctx.root):
+    open_specs, approved_stems = _open_specs(ctx.root)
+    if open_specs:
         messages.append(f"Open specs: {', '.join(open_specs)}")
+    if ready := _ready_to_diagnose(ctx.root, approved_stems):
+        messages.append(f"Ready to diagnose/report: {', '.join(ready)}")
     emit_session_start("\n".join(messages))
 
 

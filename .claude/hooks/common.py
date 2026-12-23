@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+SPEC_FILE_RE = re.compile(r"^\d{2}-.+\.md$")
+
+
+def parse_spec_status(text: str) -> str | None:
+    """Return `draft` or `approved` from a spec's header (before `## `), else None."""
+    for raw in text.splitlines():
+        if raw.startswith("## "):
+            break
+        line = raw.strip().lstrip("-* ").replace("*", "").replace("`", "")
+        if line.lower().startswith("status:"):
+            value = line.split(":", 1)[1].split("·", 1)[0].strip().lower()
+            return value if value in ("draft", "approved") else None
+    return None
 
 
 @dataclass
@@ -22,11 +37,12 @@ class HookContext:
         self.root = self.root.resolve()
 
     def raw_path(self) -> Path | None:
-        """Return expanded path without resolving symlinks, or None if unset."""
+        """Return lexically normalized path without resolving symlinks, or None if unset."""
         if not self.file_path:
             return None
         expanded = Path(self.file_path).expanduser()
-        return expanded if expanded.is_absolute() else self.root / expanded
+        path = expanded if expanded.is_absolute() else self.root / expanded
+        return Path(os.path.normpath(path))
 
     def abs_path(self) -> Path | None:
         """Return resolved absolute path for `file_path`, or None if unset."""
@@ -175,10 +191,13 @@ def run_ruff(root: Path, target: str, ruff_exe: str | None = None) -> tuple[bool
     exe = ruff_exe or find_project_tool(root, "ruff")
     if exe is None:
         return False, ["ruff is not installed (run `uv sync`)."]
-    chk = _run_ruff_subcmd((exe, "check", "--fix", "--unfixable", "F401", "--quiet", target), root)
+    cache_flags = () if os.access(root, os.W_OK) else ("--no-cache",)
+    chk = _run_ruff_subcmd(
+        (exe, "check", "--fix", "--unfixable", "F401", "--quiet", *cache_flags, target), root
+    )
     if chk is None:
         return True, ["ruff check timed out after 30s."]
-    fmt = _run_ruff_subcmd((exe, "format", "--quiet", target), root)
+    fmt = _run_ruff_subcmd((exe, "format", "--quiet", *cache_flags, target), root)
     if fmt is None:
         return True, ["ruff format timed out after 30s."]
     if fmt.returncode != 0:
