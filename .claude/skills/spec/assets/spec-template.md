@@ -10,13 +10,13 @@
 ## Goal, Hypotheses & Decision Rule
 - **Objective:** Decision or problem served, who acts on it, and why now.
 - **Hypotheses:** `H1: ...` · `H2: ...` (concrete falsifiable claims tested here).
-- **Evaluation ruler:** Comparator ladder (e.g., heuristic → simple model → candidate), primary metric + exact denominator, secondary/guardrail metrics, tie-break rule, and uncertainty method (e.g., cluster-paired bootstrap).
+- **Evaluation ruler:** Comparator ladder (e.g., heuristic → simple model → candidate), primary metric + exact denominator, secondary/guardrail metrics, threshold/tie-break rule (as applicable), and uncertainty method (e.g., cluster-paired bootstrap).
 - **Decision rule:** What evidence triggers accept / shadow-only / iterate / reject (and minimum required lift).
 - **Out of scope:** Explicit boundaries to prevent scope creep.
 
 ## Data, Quarantine & Contracts
-- **Inputs & grain:** Sources, tables, exact decision grain, join keys, and eligible population filter.
-- **Split & quarantine:** Discovery vs. validation vs. untouched holdout boundaries; any static/unverified fields quarantined from primary use.
+- **Inputs & grain:** Sources, tables, exact decision grain, join keys, and actionable/eligible population filter.
+- **Split & quarantine:** Discovery vs. validation vs. untouched holdout boundaries; any unverified/leaky fields quarantined from primary use.
 - **Outputs:** Exact files, tables, model bundles, or figures produced and their contract.
 - **Packages:** New third-party packages to install via `uv add` (or `none`).
 
@@ -27,10 +27,10 @@ Ordered question-framed steps with parameters, denominators, and invariants:
 *(For exploratory/audit specs: bounded follow-up on structural anomalies surfaced during Step 1–N is in scope if strictly within the discovery split.)*
 
 - **Why not:** 2–4 one-line bullets on tempting alternatives deliberately skipped and why.
-- **Open validations:** Questions outside the data split by owner — *Product:* ... · *Data Engineering:* ...
+- **Open validations:** Questions outside the data split by owner — *Stakeholders/Product:* ... · *Data/Engineering:* ...
 
 ## Checks
 Definition of done: every deliverable and top risk as `what must be true · where · how verified`:
-- **Data & leakage:** `<e.g., joins preserve grain & values; label-inversion proof passes>` · `<location>` · `<assert / pytest>`
-- **Behavioral & stress:** `<e.g., monotonicity, invariance, lag, cold-start, determinism>` · `<location>` · `<pytest / user run>`
+- **Data & leakage:** `<e.g., joins preserve grain & values; future-target perturbation test passes>` · `<location>` · `<assert / pytest>`
+- **Behavioral & robustness:** `<e.g., monotonicity, invariance, lag, cold-start, determinism, and task-specific checks>` · `<location>` · `<pytest / user run>`
 - **Deliverables & acceptance:** `<e.g., beats baseline on ruler with CI; artifact schema valid>` · `<location>` · `<user run>`

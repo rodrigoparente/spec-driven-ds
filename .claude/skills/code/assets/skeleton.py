@@ -38,7 +38,7 @@ FIGURES = ROOT / "docs" / "figures"
 # %% [markdown]
 # ## Shared Helpers & Evaluation Ruler
 # Pure helper functions reused across every baseline and candidate so all comparisons share the
-# exact same units, denominators, tie-breaks, and uncertainty method.
+# exact same units, denominators, decision/tie-break rules (where applicable), and uncertainty method.
 
 # %%
 # Define shared scoring/metric/bootstrap/transform helpers (or import from `src.*` if shared across files)
@@ -56,7 +56,7 @@ FIGURES = ROOT / "docs" / "figures"
 # %% [markdown]
 # ## 2. <Question from spec>
 # **Question (`H#`):** State the concrete question from `specs/<NN-name>.md` (plus a 1-line
-# intuition or mini-example if introducing a formula/transform).
+# intuition or mini-case if introducing a formula/transform).
 # **Scope & limits:** Name the exact split, denominator, and what signal or failure mode to check
 # once executed (what this check can and cannot prove). Keep zero pre-baked conclusions before run.
 
@@ -67,7 +67,7 @@ FIGURES = ROOT / "docs" / "figures"
 # ## 3. Summary & Persisted Outputs
 # Side-by-side comparison against the spec's `Evaluation ruler` and `## Checks`, plus persisted
 # artifacts (`FIGURES / f"{NAME}_<what>.png"`, `MODELS / ...`). Verified interpretations and
-# Phase Synthesis belong post-run via `diagnose` or `report`.
+# post-run synthesis belong post-run via `diagnose` or `report`.
 
 # %%
 # Build rounded summary DataFrame with raw counts + denominators, call display(...), and persist outputs

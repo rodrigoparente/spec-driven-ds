@@ -43,7 +43,7 @@ Project-wide choices every spec follows (e.g., target definition, discovery/hold
 
 | Decision | Why | Owner / Open Validations |
 |---|---|---|
-| ... | ... | Fixed / DS proposal / Pending Product or Data Eng |
+| ... | ... | Fixed / DS proposal / Pending Stakeholders or Data Eng |
 
 ## Work So Far
 One row per finished spec (moved here from `Roadmap` at closeout).

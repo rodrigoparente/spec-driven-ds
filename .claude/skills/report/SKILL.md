@@ -20,7 +20,7 @@ Write a focused, scannable, decision-first memo from verified outputs in `docs/r
 2. **Draft `docs/reports/<NN-name>.md`** from `assets/report-template.md` (~1–2 pages, no padding):
    - Lead with a clear decision verdict (`Deploy`, `Shadow / Parallel`, `Iterate`, or `Do Not Deploy`) in `## TL;DR`.
    - Document split hygiene honestly (label any touched holdout as *retrospective verification*) and pair every rate/lift with raw counts, exact denominators, and cluster-aware CIs (explicitly noting when CIs cross zero).
-   - Pair compact comparison tables/charts with mechanistic decomposition (paired win/loss/tie or error concentration), deterministic case examples, equal-weight behavioral/epistemic caveats, and **Open Validations** split by owner (*Product* vs. *Data Engineering* vs. *Online A/B prerequisites*).
+   - Pair compact comparison tables/charts with slice/error decomposition (plus paired decision flips when comparing policies), reproducible non-cherry-picked examples, equal-weight behavioral/epistemic caveats, and **Open Validations** split by owner (*Stakeholders/Product*, *Data/Engineering*, and *DS / Online validation prerequisites*).
 
 3. **Verify every claim (and optional review).** Tie every number, lift, and figure takeaway to a source inspected this turn (`nb_summary.py`, `data/` log, `pytest`, or `Read` PNG) and strip anything unsupported. For high-stakes launch or stakeholder reports, optionally run `.claude/agents/ds-reviewer.md` (read-only) to audit epistemic humility and consistency.
 
