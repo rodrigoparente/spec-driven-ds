@@ -21,7 +21,7 @@
 Ordered steps with key parameters and invariants. Include as relevant —
 modeling: split & leakage boundary, seeds, baseline & candidates, tuning budget, metrics & error slices;
 pipelines/services: run mode & trigger, idempotent writes, interfaces, train/serving parity, latency/resource limits.
-1. **<Step>** *(intent: <concrete question or decision it serves>)* — <how it works & key parameters>.
+1. **<Step>** *(intent: <concrete question or decision it serves>)* — <how it works, key parameters, and inspection output (table/figure) if human-reviewed>.
 2. ...
 
 - **Why not:** 2–4 one-line bullets on tempting alternatives deliberately skipped and why (label any arbitrary defaults as `*(proposed)*`).

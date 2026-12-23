@@ -20,7 +20,7 @@ Turn a chosen direction into a short, verifiable intent and design agreement in 
 
 3. **Draft from `assets/spec-template.md`.** Keep its 4 sections and ordered numbered `## Approach`:
    - Write each decision **in the section it affects**, with a short "— because …" when the reason isn't obvious (including layout exceptions).
-   - Give every numbered step in `## Approach` a decision-linked `*(intent: …)*` naming the concrete question or purpose it serves (never vague filler like *"inspect distributions"*), plus *how* it works and key parameters.
+   - Give every numbered step in `## Approach` a decision-linked `*(intent: …)*` naming the concrete question or purpose it serves (never vague filler like *"inspect distributions"*), plus *how* it works and key parameters. When a step is meant for human inspection, specify *how* it will be inspected (e.g., compact summary table vs. specific diagnostic figure listed under `Outputs`) so `code` has clear permission to plot instead of defaulting to raw metric dumps.
    - Add a compact **`Why not:`** list (2–4 one-line bullets) capturing the main tempting alternatives deliberately skipped and why.
    - Mark unresolved points inline as `[OPEN: …]` and agent-chosen defaults or assumptions as `*(proposed)*`—label arbitrary defaults honestly instead of inventing confident rationales.
    - Keep specs anchored on contracts, schemas, invariants, and intent—avoid premature internal function signatures or boilerplate code snippets that go stale (inline only compact, decision-rich schemas or shapes when prose is less precise).

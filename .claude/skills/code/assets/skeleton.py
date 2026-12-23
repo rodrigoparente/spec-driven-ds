@@ -38,22 +38,27 @@ FIGURES = ROOT / "docs" / "figures"
 
 # %% [markdown]
 # ## 1. Load & Validate Inputs
-# Load inputs from `DATA / ...` or the target source and assert the spec's `## Checks`.
+# **Question / intent:** load inputs from `DATA / ...` or the target source and verify the spec's `## Checks`.
+# **Look for:** expected row grain, date span, missingness, and passing assertions before proceeding.
 
 # %%
-# Load inputs and verify expected invariants
+# Load inputs, assert expected invariants, and display(...) a compact schema/preview table
 
 # %% [markdown]
-# ## 2. Core Work
-# Adapt sections to match `specs/<NN-name>.md`.
+# ## 2. <Step from spec>
+# **Question / intent:** state the question or purpose from `specs/<NN-name>.md`'s `*(intent: ...)*`.
+# **Look for:** the signal, threshold, or failure mode to inspect once this section runs.
+#
+# Keep one logical step or diagnostic per code cell; add subsections (`## 3. ...`) per spec step.
+# Do not write findings or conclusions here before the notebook has been run.
 
 # %%
-# Implement core analysis, modeling, or checks
+# Implement one step and render a clean display(...) table or save a figure to FIGURES / f"{NAME}_<what>.png"
 
 # %% [markdown]
-# ## 3. Summary & Outputs
-# Summarize key results; save figures to `FIGURES / f"{NAME}_<what>.png"` or
-# artifacts to `MODELS / ...` if applicable.
+# ## 3. Summary & Persisted Outputs
+# Side-by-side summary table against the spec's `Success criteria`, plus any persisted artifacts
+# (`FIGURES / f"{NAME}_<what>.png"`, `MODELS / ...`). Post-run conclusions belong in `report`, not here.
 
 # %%
-# Print summary / persist outputs
+# Build a rounded summary DataFrame, call display(...), and persist outputs
