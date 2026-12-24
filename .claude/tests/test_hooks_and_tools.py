@@ -142,11 +142,11 @@ def test_post_edit_warns_when_ruff_missing(tmp_path: Path, monkeypatch: pytest.M
     assert "ruff is not installed" in warn
 
 
-# --- session_start.py ---
-def test_session_start_spec_status() -> None:
-    assert session_start._spec_status("- Status: draft\n## Goal") == "draft"
-    assert session_start._spec_status("Status: approved · Owner: me\n## Goal") == "approved"
-    assert session_start._spec_status("Status: done\n## Goal") is None
+# --- common.py ---
+def test_parse_spec_status() -> None:
+    assert common.parse_spec_status("- Status: draft\n## Goal") == "draft"
+    assert common.parse_spec_status("Status: approved · Owner: me\n## Goal") == "approved"
+    assert common.parse_spec_status("Status: done\n## Goal") is None
 
 
 # --- check_notebook.py ---

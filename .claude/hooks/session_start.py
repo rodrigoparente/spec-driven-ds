@@ -20,8 +20,6 @@ from common import (  # noqa: E402
     parse_spec_status,
 )
 
-_spec_status = parse_spec_status
-
 
 def _has_nbstripout_filter(root: Path, git_exe: str) -> bool:
     try:
@@ -67,7 +65,7 @@ def _open_specs(root: Path) -> tuple[list[str], list[str]]:
         if not SPEC_FILE_RE.match(path.name):
             continue
         try:
-            status = _spec_status(path.read_text(encoding="utf-8"))
+            status = parse_spec_status(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
         if status is not None:

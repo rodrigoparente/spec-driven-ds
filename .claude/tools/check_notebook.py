@@ -4,7 +4,9 @@
 Usage: uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py [...]
 Fails on ruff lint/format errors, missing opening markdown header, live single-hash
 `# %pip install` lines, or jupytext sync errors. Prints non-blocking warnings for missing
-`# # %pip install -q ...` entries and bare relative project paths.
+`# # %pip install -q ...` entries, bare relative project paths, and DS AST checks (`.merge()`
+without `validate=`, silent `except` handlers, `train_test_split()`/`sample()` without
+`random_state=`, `savefig()` after `plt.show()`).
 """
 
 from __future__ import annotations
