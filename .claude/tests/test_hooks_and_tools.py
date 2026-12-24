@@ -466,3 +466,12 @@ def test_session_start_ready_to_diagnose(tmp_path: Path) -> None:
     summaries, approved = session_start._open_specs(tmp_path)
     assert len(summaries) == 3
     assert session_start._ready_to_diagnose(tmp_path, approved) == ["01-run"]
+
+
+def test_code_skeleton_passes_notebook_checks() -> None:
+    skeleton_path = REPO_ROOT / ".claude" / "skills" / "code" / "assets" / "skeleton.py"
+    skeleton_text = skeleton_path.read_text(encoding="utf-8")
+    assert check_notebook.problems_in(skeleton_text, "notebooks/py/01-x.py", root=REPO_ROOT) == (
+        [],
+        [],
+    )
