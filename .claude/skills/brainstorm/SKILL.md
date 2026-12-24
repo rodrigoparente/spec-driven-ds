@@ -1,6 +1,7 @@
 ---
 name: brainstorm
-description: "Staged DS solution-planning skill (Problem → Reality → Solution → Plan) that tests assumptions, audits data forensics, and compares distinct directions before converging on a plan or spec roadmap."
+description: "Staged DS planning (Problem → Reality → Solution → Plan) that tests assumptions, audits data, and compares directions into a plan or spec roadmap. Use when what or how to build is still open. Not for drafting a spec (use spec)."
+user-invocable: true
 argument-hint: "[problem, challenge, or goal]"
 ---
 

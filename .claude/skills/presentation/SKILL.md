@@ -1,6 +1,7 @@
 ---
 name: presentation
-description: "Builds an editable .pptx slide deck with optional presenter or study notes from project files, research, study material, or a topic. Use when asked to create slides, a presentation, a slide deck, or a talk."
+description: "Builds an editable .pptx slide deck with optional presenter or study notes from project files, research, or a topic. Use when asked for slides, a deck, or a talk. Not for written reports (use report)."
+user-invocable: true
 argument-hint: "[source or topic]"
 ---
 

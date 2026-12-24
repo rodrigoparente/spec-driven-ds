@@ -1,6 +1,7 @@
 ---
 name: code
-description: "Implements or fixes code in notebooks/, src/, or tests/ against an approved spec, then verifies with Ruff, pytest, and DS diff review. Use when building an approved spec or fixing non-trivial bugs."
+description: "Implements or fixes code in notebooks/, src/, or tests/ against an approved spec, then verifies with Ruff, pytest, and DS diff review. Use for approved specs or non-trivial bugs. Not for drafting specs or post-run triage."
+user-invocable: true
 argument-hint: "[NN-name]"
 ---
 

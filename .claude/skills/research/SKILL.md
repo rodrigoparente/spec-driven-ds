@@ -1,6 +1,7 @@
 ---
 name: research
 description: "Researches an external concept, method, paper, or tool into docs/research/<NN-name>.md in quick (web) or deep (web + papers) mode. Use when investigating outside the repo. Not for exploring repo code."
+user-invocable: true
 argument-hint: "[topic or question]"
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: code-graph
 description: "Maps Python execution flows across DAGs, notebooks, CLI/API handlers, and scripts into an offline HTML explorer and Markdown summary. Use when asked to map code execution flows or trace callers. Not for running project code."
+user-invocable: true
 argument-hint: "[paths...] [--root .] [--max-depth 4]"
 ---
 

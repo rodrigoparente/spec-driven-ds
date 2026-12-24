@@ -1,6 +1,7 @@
 ---
 name: diagnose
-description: "Post-run DS diagnostic skill: reads nb_summary.py/pytest outputs and visually inspects saved PNG figures, triages anomalies or misses via ds-playbook, and routes follow-ups or optional notebook annotation."
+description: "Post-run triage: reads nb_summary.py/pytest outputs, inspects saved PNGs, maps anomalies or misses upstream via ds-playbook, and routes next steps. Use after a run. Not for unrun code or final memos (use report)."
+user-invocable: true
 argument-hint: "[NN-name]"
 ---
 

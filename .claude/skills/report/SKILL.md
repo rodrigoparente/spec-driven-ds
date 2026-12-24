@@ -1,6 +1,7 @@
 ---
 name: report
-description: "Turns verified run outputs and inspected figures into a decision-first report in docs/reports/<NN-name>.md and closes out the spec on confirmation. Use for final summaries, not unrun code or raw triage."
+description: "Turns verified run outputs and inspected figures into a decision-first report in docs/reports/<NN-name>.md and closes out the spec on confirmation. Use for final summaries. Not for unrun code or raw triage (use diagnose)."
+user-invocable: true
 argument-hint: "[NN-name]"
 ---
 

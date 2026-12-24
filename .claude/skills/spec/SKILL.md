@@ -1,6 +1,7 @@
 ---
 name: spec
 description: "Drafts or rewrites specs/<NN-name>.md before coding. Use when a direction is chosen and needs a verifiable DS spec, or when revising a draft. Not for small edits to an approved or done spec."
+user-invocable: true
 argument-hint: "[spec name or direction]"
 ---
 

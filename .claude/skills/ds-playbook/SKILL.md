@@ -1,6 +1,6 @@
 ---
 name: ds-playbook
-description: "Companion DS/ML playbook (8 phases: framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted inside brainstorm, spec, code, diagnose, or report."
+description: "Companion DS/ML playbook (8 phases: framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted inside brainstorm, spec, code, diagnose, or report. Not for standalone use."
 user-invocable: false
 ---
 
