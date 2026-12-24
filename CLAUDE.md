@@ -15,7 +15,7 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-g
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
 | Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html` & `.md`) | `code-graph` |
 
-**DS playbook & specialist subagents:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) covers phases `01`–`08` (framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` (load only the 1–2 relevant phase references; never run standalone or override an approved spec). Two read-only project subagents in `.claude/agents/` (`data-detective` for Stage 2 / early `spec` data forensics; `ds-reviewer` for `code` Step 5 / high-stakes spec & report audits) run in isolated contexts when needed.
+**DS playbook & specialist subagents:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) covers phases `01`–`08` (framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` (load only the 1–2 relevant phase references; never run standalone or override an approved spec). Two read-only project subagents in `.claude/agents/` run in isolated contexts when needed: `data-detective` (forensic data audits in `brainstorm` Stage 2 / early `spec`) and `ds-reviewer` (adversarial review at `code` Step 5 and for high-stakes `spec` / `report`).
 
 ### Core Rules
 

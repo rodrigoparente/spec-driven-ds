@@ -13,6 +13,7 @@ Turn a chosen direction into a concise, verifiable DS experimental/engineering a
 1. **Inspect context.** Read `specs/context.md` (especially `Glossary`, `Key Decisions`, `Roadmap`), existing `specs/`, and relevant outputs (`nb_summary.py`, `data/` logs), running light `data/` checks (within discovery quarantine) if needed. Use canonical `Glossary` vocabulary throughout.
    - If drafting from `## Roadmap`, verify upstream contracts still hold; if earlier findings left this spec open/provisional, suggest a focused `brainstorm` first.
    - Pick the next free `NN` (`Builds on:` lists upstream `<NN-name>` specs). If a prior `approved` spec looks finished, ask whether to close it out.
+   - Delegate non-trivial `data/` audits (joins, provenance, target balance) to the read-only `data-detective` subagent (`.claude/agents/data-detective.md`), passing data paths, split boundaries, and the questions to answer, so raw probes stay out of the main context.
    - Consult 1–2 relevant references in `.claude/skills/ds-playbook/references/` (`01`–`08`; index in `.claude/skills/ds-playbook/SKILL.md`) to sharpen framing, quarantine, evaluation ruler, behavioral robustness checks, and `## Checks` (note durable project decisions to propose for `specs/context.md` `## Key Decisions`).
 
 2. **Close small gaps.** Synthesize directly from a settled `brainstorm` without re-interviewing settled choices. Ask only if 1–2 genuine gaps remain (e.g., success bar, scope boundary, key parameters).
