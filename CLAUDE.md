@@ -28,7 +28,7 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-g
   - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because code/diagnostics hit a finding (e.g., missing column, anomaly follow-up, better approach): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.
   - **Fixes that keep the spec true** (bugs, typos, plot labels, formatting): no spec edit needed; just fix them (use `code` for non-trivial fixes per above).
 - **Project overview.** `specs/context.md` is a 1–2 page project overview built from `.claude/skills/spec/assets/context-template.md`. Rewrite it in place, never append history, and create or edit it only when the user confirms.
-- **Closeout.** When the user confirms a spec is finished, set `Status: done` in the spec. If `specs/context.md` exists, move it into `Work So Far` as a one-sentence row, remove it from `Roadmap`, and refresh any sections whose facts changed.
+- **Closeout.** When the user confirms a spec is finished, set `Status: done` in the spec. If `specs/context.md` exists, move the spec's `Roadmap` row into `Work So Far` as a one-sentence row and refresh any sections whose facts changed.
 - **Clarify before producing.** Ask when goal, scope, or mode is unstated. Use plain text for open discovery, trade-off deliberation, and approval prompts; use `AskUserQuestion` for routine concrete choices (e.g., mode, scope, format), putting a recommended option first only when a clear default exists—never to pre-pick undecided value trade-offs or `brainstorm` directions.
 
 ### DS Epistemic & Communication Standards
@@ -62,7 +62,7 @@ docs/           figures/ (plus optional reports/, presentations/, research/, cod
 - Focused tests: `uv run --no-sync pytest` on small synthetic fixtures.
 - `uv add <pkg>` for packages already approved in the spec (hand off the command if blocked; never hand-edit `pyproject.toml`). Note: `uv add` re-syncs default groups, so re-run `uv sync --group docs` afterward if `docs` tools are installed.
 
-**Never run without an explicit request — hand off the exact command instead:**
+**Never run without an explicit request — hand off the exact command instead (checks that depend on these are marked `user run`):**
 - Project entrypoints end to end (e.g., notebooks, batch/training/scoring scripts, APIs, dashboards), whatever the data size.
 - Model training or parameter sweeps.
 - Bulk or mutating external, database, or cloud calls.

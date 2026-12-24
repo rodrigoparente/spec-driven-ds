@@ -49,7 +49,7 @@ Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 
 - **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest) → **Run** (you execute notebooks, training, and entrypoints) → `diagnose` (inspect outputs + saved PNGs, triage anomalies/failures) → `report` (verified memo & closeout). Full rules live in [CLAUDE.md](CLAUDE.md).
 - **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails & DS subagents:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `.ipynb` files, auto-lint/sync Python edits (plus AST DS checks and spec warnings), and surface missing tools or open/executed specs on session start. Two read-only specialist subagents live in `.claude/agents/` (`data-detective` for forensic data audits, `ds-reviewer` for adversarial DS diff/spec/report review).
+- **Built-in guardrails & DS subagents:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files, auto-lint/sync Python edits (plus AST DS checks and spec warnings), and surface missing tools or open/executed specs on session start. Two read-only specialist subagents live in `.claude/agents/` (`data-detective` for forensic data audits, `ds-reviewer` for adversarial DS diff/spec/report review).
 
 ---
 
