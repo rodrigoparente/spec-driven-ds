@@ -17,7 +17,7 @@ Read-only static AST analyzer (stdlib only) for mapping how execution flows thro
    ```
    Flags: `--out-dir DIR` (default `<root>/docs/code-graph`), `--name NAME`, `--exclude GLOB` (repeatable), `--max-depth N` (default `4`), `--include-tests`, `--no-notebooks`, `--no-md`. On stdout it prints `files=… flows=… symbols=… calls=… skipped=…`.
 2. **Read the Markdown summary** (`docs/code-graph/<name>.md`) unless `--no-md` was requested. It lists flows (DAG wiring, ordered nodes, nested call steps tagged `[if …]`, `[ext]`, `[cycle]`, and `[via …]` for callbacks), function signatures, `calls`, and `called_by`.
-3. **Verify fidelity.** Never make up, drop, or reorder edges, tasks, flows, or callers beyond what the script outputs. Calls marked `[ext]` were not resolved—do not guess their targets. Respect `CLAUDE.md` boundaries (never execute/import project code, and never read `.env*` except `.env.example`/`.env.template`, `~/.ssh`, or raw `notebooks/**/*.ipynb`).
+3. **Verify fidelity.** Never make up, drop, or reorder edges, tasks, flows, or callers beyond what the script outputs. Calls marked `[ext]` were not resolved—do not guess their targets. Respect `CLAUDE.md` execution boundaries (never execute or import project code). Maintainers changing `scripts/` or `assets/viewer.html`: read `references/architecture.md` first.
 
 ## Handoff
 

@@ -17,7 +17,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, reproducible, verifiabl
    - Consult 1–2 relevant phase references in `.claude/skills/ds-playbook/references/` (`02`–`08`; index in `.claude/skills/ds-playbook/SKILL.md`) for implementation guardrails and trap checks.
 
 2. **Implement simply, reproducibly, and in scope.** Write flat, direct code that serves the spec's hypotheses and checks—every transform, metric, or figure must trace to an explicit intent in the spec (propose unrequested extras in chat rather than sneaking them in). No speculative abstractions; handle errors only at I/O or schema boundaries and never swallow them (`except Exception: pass`).
-   - **Packages & top setup:** install spec-approved `Packages:` via `uv add <pkg>` first (hand off if blocked; re-run `uv sync --group docs` if `docs` tools are installed). Pin config, `SEED`, and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`) at the top.
+   - **Packages & top setup:** install spec-approved `Packages:` first per `CLAUDE.md` Execution Boundaries (`uv add`, hand-off, and `--group docs` re-sync rules). Pin config, `SEED`, and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`) at the top.
    - **Shared ruler & join/leakage discipline:**
      - Put shared metric, threshold/tie-break (where applicable), bootstrap, and transform helpers at the top (or in `src/` when reused across 2+ files) so every baseline and model uses the exact same evaluation ruler.
      - Always pass `validate=` on `.merge()` and `direction="backward"` on `merge_asof()`, followed by row-count and key/value integrity `assert`s.
