@@ -35,7 +35,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, reproducible, verifiabl
 
 4. **Follow the spec; don't edit it.** If an assumption breaks (missing column, anomaly, better approach), stop and propose the exact spec edit per `CLAUDE.md` rather than coding around it.
 
-5. **Review the diff (read-only).** Audit changes across two axes—**`Spec`** (missing steps/checks, scope creep, contradictions) and **`DS Traps & Epistemic Hygiene`** (consulted `ds-playbook` failure modes, `merge` without `validate=`, missing anti-leakage or behavioral assertions, inconsistent rulers, cherry-picked examples, unreadable output dumps, pre-baked conclusions on unrun cells). For multi-file, modeling, or evaluation specs, delegate this read-only review to `.claude/agents/ds-reviewer.md`.
+5. **Review the diff (read-only).** Audit changes across two axes—**`Spec`** (missing steps/checks, scope creep, contradictions) and **`DS Traps & Epistemic Hygiene`** (consulted `ds-playbook` failure modes, `merge` without `validate=`, missing anti-leakage or behavioral assertions, inconsistent rulers, cherry-picked examples, unreadable output dumps, pre-baked conclusions on unrun cells). For multi-file, modeling, or evaluation specs, delegate this read-only review to the `ds-reviewer` subagent (`.claude/agents/ds-reviewer.md`), passing the spec path and changed files.
 
 6. **Verify after the final edit (never run entrypoints).** For Python:
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)

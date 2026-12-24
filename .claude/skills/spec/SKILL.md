@@ -26,7 +26,7 @@ Turn a chosen direction into a concise, verifiable DS experimental/engineering a
    - **Checks:** Group verification cleanly into *Data & leakage* (joins, future-target perturbation anti-leakage test, structural nulls), *Behavioral & robustness* (when modeling/scoring: monotonicity, invariance, lag, cold-start, determinism, and task-specific stress checks as applicable), and *Deliverables & acceptance* (`user run`).
    - Write decisions inline where they apply (*"— because ..."*); mark unresolved items `[OPEN: ...]` and defaults/assumptions `*(proposed)*` honestly. Avoid boilerplate code or premature internal function signatures.
 
-4. **Self-check (and optional audit).** Confirm every step earns its place, hypotheses/ruler/quarantine/checks agree with no contradictions, and no `[OPEN]` ambiguity is left unmarked. For high-stakes modeling or evaluation specs, optionally run `.claude/agents/ds-reviewer.md` (read-only) before presenting the draft.
+4. **Self-check (and optional audit).** Confirm every step earns its place, hypotheses/ruler/quarantine/checks agree with no contradictions, and no `[OPEN]` ambiguity is left unmarked. For high-stakes modeling or evaluation specs, optionally run the read-only `ds-reviewer` subagent (`.claude/agents/ds-reviewer.md`), passing the draft spec path, before presenting the draft.
 
 ## Handoff
 

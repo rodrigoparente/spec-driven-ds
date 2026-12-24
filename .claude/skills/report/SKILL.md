@@ -23,7 +23,7 @@ Write a focused, scannable, decision-first memo from verified outputs in `docs/r
    - Document split hygiene honestly (label any touched holdout as *retrospective verification*) and pair every rate/lift with raw counts, exact denominators, and cluster-aware CIs (explicitly noting when CIs cross zero).
    - Pair compact comparison tables/charts with slice/error decomposition (plus paired decision flips when comparing policies), reproducible non-cherry-picked examples, equal-weight behavioral/epistemic caveats, and **Open Validations** split by owner (*Stakeholders/Product*, *Data/Engineering*, and *DS / Online validation prerequisites*).
 
-3. **Verify every claim (and optional review).** Tie every number, lift, and figure takeaway to a source inspected this turn (`nb_summary.py`, `data/` log, `pytest`, or `Read` PNG) and strip anything unsupported. For high-stakes launch or stakeholder reports, optionally run `.claude/agents/ds-reviewer.md` (read-only) to audit epistemic humility and consistency.
+3. **Verify every claim (and optional review).** Tie every number, lift, and figure takeaway to a source inspected this turn (`nb_summary.py`, `data/` log, `pytest`, or `Read` PNG) and strip anything unsupported. For high-stakes launch or stakeholder reports, optionally run the read-only `ds-reviewer` subagent (`.claude/agents/ds-reviewer.md`), passing the report path and the spec and outputs it cites, to audit epistemic humility and consistency.
 
 4. **Optional `.docx` export** (only if requested; requires `uv sync --group docs`): `uv run --no-sync python .claude/skills/report/scripts/to_docx.py docs/reports/<NN-name>.md`. Markdown remains the source of truth.
 
