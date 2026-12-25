@@ -173,3 +173,23 @@ def test_subagents_are_wired_into_calling_skills() -> None:
             assert f".claude/agents/{agent}.md" in skill_text, (
                 f"Skill `{skill}` does not reference `.claude/agents/{agent}.md`"
             )
+
+
+def test_brainstorm_lenses_exist() -> None:
+    brainstorm_dir = SKILLS_DIR / "brainstorm"
+    refs_dir = brainstorm_dir / "references"
+    expected = [
+        "challenge.md",
+        "lens-analysis.md",
+        "lens-modeling.md",
+        "lens-experiment.md",
+        "lens-pipeline.md",
+        "lens-serving.md",
+        "lens-fix.md",
+    ]
+    skill_text = (brainstorm_dir / "SKILL.md").read_text(encoding="utf-8")
+    for name in expected:
+        assert (refs_dir / name).is_file(), f"Missing brainstorm reference {name}"
+        assert f"references/{name}" in skill_text, (
+            f"brainstorm/SKILL.md does not reference references/{name}"
+        )

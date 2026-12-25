@@ -18,4 +18,4 @@ Verify that observed data matches the decision grain, carries real decision-time
 - Discovery vs. validation vs. holdout split boundaries enforced before target-touching EDA (`assert max(dev.ts) < min(holdout.ts)`)
 - Unverified point-in-time / backfilled columns quarantined from primary features (`specs/<NN-name>.md`)
 - Target balance/skew, structural nulls vs. zeros, denominator definitions, and matched-entity shifts audited (`user run`: compact tables)
-- Feasibility verdict explicit: proceed, reframe (Phase 1), or collect better data (`brainstorm` Stage 2 / `diagnose`)
+- Feasibility verdict explicit: proceed, reframe (Phase 1), or collect better data (`brainstorm` / `diagnose`)

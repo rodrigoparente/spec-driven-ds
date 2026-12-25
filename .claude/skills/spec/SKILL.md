@@ -17,7 +17,7 @@ Turn a chosen direction into a concise, verifiable DS experimental/engineering a
    - Delegate non-trivial `data/` audits (joins, provenance, target balance) to the read-only `data-detective` subagent (`.claude/agents/data-detective.md`), passing data paths, split boundaries, and the questions to answer, so raw probes stay out of the main context.
    - Consult 1–2 relevant references in `.claude/skills/ds-playbook/references/` (`01`–`08`; index in `.claude/skills/ds-playbook/SKILL.md`) to sharpen framing, quarantine, evaluation ruler, behavioral robustness checks, and `## Checks` (note durable project decisions to propose for `specs/context.md` `## Key Decisions`).
 
-2. **Close small gaps.** Synthesize directly from a settled `brainstorm` without re-interviewing settled choices. Ask only if 1–2 genuine gaps remain (e.g., success bar, scope boundary, key parameters).
+2. **Close small gaps.** Synthesize directly from a settled `brainstorm` design brief or roadmap without re-interviewing settled choices. Ask only if 1–2 genuine gaps remain (e.g., success bar, scope boundary, key parameters).
 
 3. **Draft from `assets/spec-template.md`.** Keep its 4 sections concise (~1–1.5 pages), with numbered steps under `## Investigation / Approach`:
    - **Goal, Hypotheses & Decision Rule:** State the objective, concrete testable hypotheses (`H1..Hk`), an **Evaluation ruler** shared by every comparator (comparator ladder, primary metric + exact denominator, guardrails, threshold/tie-break rule as applicable, uncertainty method), and an explicit **Decision Rule** (what evidence accepts, shadows, iterates, or rejects).

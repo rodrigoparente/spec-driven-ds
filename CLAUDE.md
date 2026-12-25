@@ -2,11 +2,11 @@
 
 ## Workflow
 
-Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-gated), preceded when needed by staged **`brainstorm`** (Problem → Reality → Solution → Plan) and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
+Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-gated), preceded when needed by **`brainstorm`** (triage → grill → compare → converge, scaled to the problem) and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (also invocable directly as `/<name>`).
 
 | Request | Skill |
 |---|---|
-| Frame a problem, inspect reality/data together, evaluate trade-offs, and build a solution plan or spec roadmap (standalone or pre-spec) | `brainstorm` |
+| Understand any DS problem (EDA, modeling, experiments, pipelines, APIs, fixes), grill decisions with recommendations, and compare paths into a spec-ready design or roadmap | `brainstorm` |
 | Draft a new spec, or a rewrite the user asks for (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/`, `src/`, `tests/`) | `code` |
 | Inspect executed run outputs & saved figures, triage anomalies/failures, and route follow-ups or optional post-run notebook annotation | `diagnose` |
@@ -15,21 +15,21 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-g
 | Build a slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
 | Map execution flows from DAGs, notebooks, CLI/API handlers & scripts down to helper calls (`docs/code-graph/<name>.html` & `.md`) | `code-graph` |
 
-**DS playbook & specialist subagents:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) covers phases `01`–`08` (framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` (load only the 1–2 relevant phase references; never run standalone or override an approved spec). Two read-only project subagents in `.claude/agents/` run in isolated contexts when needed: `data-detective` (forensic data audits in `brainstorm` Stage 2 / early `spec`) and `ds-reviewer` (adversarial review at `code` Step 5 and for high-stakes `spec` / `report`).
+**DS playbook & specialist subagents:** `ds-playbook` (`.claude/skills/ds-playbook/SKILL.md`, `user-invocable: false`) covers phases `01`–`08` (framing, data audit, prep, modeling, eval/triage, deploy, monitor, experimentation) consulted *inside* `brainstorm`, `spec`, `code`, `diagnose`, or `report` (load only the 1–2 relevant phase references; never run standalone or override an approved spec). Two read-only project subagents in `.claude/agents/` run in isolated contexts when needed: `data-detective` (forensic data audits in `brainstorm` / early `spec`) and `ds-reviewer` (adversarial review at `code` Step 5 and for high-stakes `spec` / `report`).
 
 ### Core Rules
 
 - **Load the matched skill before acting.** Quick read-only peeks (e.g., `specs/`, code, `data/`) are fine to pick the right skill.
   - Skip loading only for Q&A, status updates, spec approvals/closeouts, and one-line fixes (e.g., typos, labels). Non-trivial bug fixes use `code` (without needing a spec edit when they keep the spec true).
   - Invoke the `Skill` tool to load the matched skill (unless already invoked via `/<skill>`). Open with: `Using <skill> — <purpose>.` (or `Using <skill> (+ ds-playbook: <phases>) — <purpose>.`).
-- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `spec` → `code`, `diagnose` → `report`) without the user asking. Deliverable skills finish their stage deliverable and stop; `brainstorm` advances at most one active stage per turn and never auto-chains into `spec`.
+- **One stage per turn (no auto-chaining).** Never chain workflow skills (e.g., `brainstorm` → `spec`, `spec` → `code`, `diagnose` → `report`) without the user asking. Deliverable skills finish their stage deliverable and stop; `brainstorm` asks one question per turn (unless the user asks to go fast) and never auto-chains into `spec`.
 - **The spec is the agreement and intent.** `specs/<NN-name>.md` records what the user agreed to, *why* each step exists, and what was ruled out so `code` doesn't improvise arbitrary work; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (scoping answers and casual remarks like *"sounds good"* are not approval, and no `[OPEN]` items may remain). On *"approved"*, fill in any answers given with it, drop `*(proposed)*` tags, set `Status: approved`, and stop (*"approved, implement it"* → also implement).
   - **Small changes to an approved or done spec** (full rewrites use `spec`) — whether requested by the user or needed because code/diagnostics hit a finding (e.g., missing column, anomaly follow-up, better approach): propose the exact edit in chat (`Section: old → new` plus one line of why) and stop. Apply in place only after the user says yes, with no status reset and no skill switch. Never implement around the spec or edit it to match code already written.
   - **Fixes that keep the spec true** (bugs, typos, plot labels, formatting): no spec edit needed; just fix them (use `code` for non-trivial fixes per above).
 - **Project overview.** `specs/context.md` is a 1–2 page project overview built from `.claude/skills/spec/assets/context-template.md`. Rewrite it in place, never append history, and create or edit it only when the user confirms.
 - **Closeout.** When the user confirms a spec is finished, set `Status: done` in the spec. If `specs/context.md` exists, move the spec's `Roadmap` row into `Work So Far` as a one-sentence row and refresh any sections whose facts changed.
-- **Clarify before producing.** Ask when goal, scope, or mode is unstated. Use plain text for open discovery, trade-off deliberation, and approval prompts; use `AskUserQuestion` for routine concrete choices (e.g., mode, scope, format), putting a recommended option first only when a clear default exists—never to pre-pick undecided value trade-offs or `brainstorm` directions.
+- **Clarify before producing.** Ask when goal, scope, or mode is unstated. Use plain text for open discovery, trade-off deliberation, and approval prompts (`brainstorm` gives an explicit recommended answer on every question and path, steelmans the runner-up, and leaves value trade-offs to the user); use `AskUserQuestion` for routine concrete choices (e.g., mode, scope, format), putting a recommended option first only when a clear default exists—never to pre-pick undecided value trade-offs.
 
 ### DS Epistemic & Communication Standards
 

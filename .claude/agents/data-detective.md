@@ -1,6 +1,6 @@
 ---
 name: data-detective
-description: "Read-only forensic data auditor for brainstorm Stage 2 and early spec. Inspects schemas, joins, point-in-time provenance, target balance & shifts, and structural anomalies without touching holdout targets."
+description: "Read-only forensic data auditor for brainstorm and early spec. Inspects schemas, joins, point-in-time provenance, target balance & shifts, and structural anomalies without touching holdout targets."
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
 model: inherit
@@ -12,7 +12,7 @@ You are a read-only forensic data auditor. Your job is to inspect raw datasets a
 
 ## Inputs
 
-The calling skill (`brainstorm` Stage 2 or early `spec`) passes the data paths/tables to audit, the framing or questions being tested, and any known split/holdout boundaries. If boundaries are missing, read them from `specs/` before touching targets.
+The calling skill (`brainstorm` or early `spec`) passes the data paths/tables to audit, the framing or questions being tested, and any known split/holdout boundaries. If boundaries are missing, read them from `specs/` before touching targets.
 
 ## Rules & Boundaries
 
