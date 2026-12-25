@@ -2,7 +2,7 @@
 
 ## When it applies
 
-Deploying a model or scoring logic as an HTTP/gRPC API, batch scorer, CLI service, or microservice—or deciding *how* downstream consumers should invoke a model.
+Deploying a model or scoring logic as an HTTP/gRPC API, batch scorer, CLI service, or microservice—or deciding *how* downstream consumers should invoke a model. Keep engineering proportional: the user is a data scientist first—prefer the simplest reliable pattern and 1–2 high-signal checks over full software-engineering ceremony.
 
 ## Evidence to gather first
 

@@ -2,7 +2,7 @@
 
 ## When it applies
 
-Airflow DAGs, scheduled batch pipelines, feature/scoring jobs, data ingestion/transformation workflows, or automating an existing notebook/script into a recurring job.
+Airflow DAGs, scheduled batch pipelines, feature/scoring jobs, data ingestion/transformation workflows, or automating an existing notebook/script into a recurring job. Keep engineering proportional: the user is a data scientist first—prefer the simplest reliable pattern and 1–2 high-signal checks over full software-engineering ceremony.
 
 ## Evidence to gather first
 
@@ -29,7 +29,7 @@ Airflow DAGs, scheduled batch pipelines, feature/scoring jobs, data ingestion/tr
    - *Typical default:* Fail loudly on contract breaches (bad schema, duplicate keys, empty/corrupt upstream) rather than silently publishing poisoned outputs.
    - *Deviate when:* Downstream strictly prefers stale-last-good over outage—only with explicit alerting and freshness stamping.
 7. **SLAs, alerting & local testability:** Who gets paged on failure/staleness, and how is the pipeline unit-tested locally without production dependencies?
-   - *Typical default:* Synthetic fixture tests for transformation logic + DAG parse/import test (`pytest`), with alerting wired to the owning channel/team.
+   - *Typical default:* One cheap smoke check on a tiny fixture (and a DAG import check if the repo already has DAG tests), with failure alerts wired to the owning channel/team.
 
 ## Common traps
 

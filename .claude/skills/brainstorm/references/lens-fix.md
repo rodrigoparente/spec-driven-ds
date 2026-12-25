@@ -26,7 +26,7 @@ Broken code, wrong outputs, failing tests/joins, regressions, performance issues
 5. **Spec alignment:** Does this fix keep the approved `specs/<NN-name>.md` true, or does it expose a spec flaw / changed contract?
    - *Typical default:* Flag any contract change explicitly so it is proposed as a spec edit rather than silently coded around.
 6. **Regression test:** What minimal test fails before the fix and passes after?
-   - *Typical default:* One focused synthetic fixture test in `tests/` covering the exact failure mode (and edge neighbor, e.g., empty/null/duplicate keys).
+   - *Recommended:* One small regression test that fails before and passes after. At minimum, a reproducible before/after check of the repro.
 
 ## Common traps
 
@@ -34,7 +34,7 @@ Broken code, wrong outputs, failing tests/joins, regressions, performance issues
 - Fixing a symptom downstream (e.g., adding `dropna()` or `fillna(0)`) instead of fixing the broken join, grain, or dtype upstream.
 - Missing callers or downstream artifacts whose outputs silently change.
 - Sneaking an unrelated refactor or changing spec behavior without surfacing it.
-- Calling a bug fixed without a failing-then-passing regression test.
+- Calling a bug fixed without re-running the repro (or a regression test) after the change.
 
 ## Playbook refs
 
