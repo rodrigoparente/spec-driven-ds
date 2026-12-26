@@ -442,7 +442,7 @@ def test_post_edit_spec_lint(tmp_path: Path) -> None:
     assert warn2 == ""
 
 
-def test_session_start_ready_to_diagnose(tmp_path: Path) -> None:
+def test_session_start_ready_to_report(tmp_path: Path) -> None:
     (tmp_path / "specs").mkdir()
     (tmp_path / "notebooks").mkdir()
     (tmp_path / "docs" / "reports").mkdir(parents=True)
@@ -466,7 +466,7 @@ def test_session_start_ready_to_diagnose(tmp_path: Path) -> None:
 
     summaries, approved = session_start._open_specs(tmp_path)
     assert len(summaries) == 3
-    assert session_start._ready_to_diagnose(tmp_path, approved) == ["01-run"]
+    assert session_start._ready_to_report(tmp_path, approved) == ["01-run"]
 
 
 def test_code_skeleton_passes_notebook_checks() -> None:

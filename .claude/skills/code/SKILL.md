@@ -1,6 +1,6 @@
 ---
 name: code
-description: "Implements or fixes code against an approved spec step by step, then verifies with Ruff, pytest, AST checks, and review. Use for approved specs or non-trivial bugs. Not for drafting specs or triage."
+description: "Implements or fixes code against an approved spec step by step, then verifies with Ruff, pytest, AST checks, and diff audit. Use for approved specs or non-trivial bugs. Not for drafting specs or reports."
 user-invocable: true
 argument-hint: "[NN-name]"
 ---
@@ -31,7 +31,7 @@ Implement or fix code for `specs/<NN-name>.md` cleanly, reproducibly, and strict
 
 4. **Follow the spec; do not edit it.** If an assumption breaks (missing column, anomaly, better approach), stop and propose the exact spec edit per `CLAUDE.md`. If it invalidates the direction itself, suggest a focused `brainstorm`.
 
-5. **Review the diff (read-only).** Audit changes against the spec and active `ml-playbook` cards. For multi-file, modeling, evaluation, or production-serving work, delegate this read-only audit to `.claude/agents/reviewer.md`, passing the spec path and changed files.
+5. **Review the diff (read-only).** Audit changes inline against the spec and active `ml-playbook` cards. For high-stakes modeling, evaluation, or serving changes, note in the handoff that `/review` is available for an isolated read-only audit.
 
 6. **Run final static checks (never run entrypoints):**
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)

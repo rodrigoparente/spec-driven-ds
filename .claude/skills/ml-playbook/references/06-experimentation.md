@@ -23,5 +23,5 @@ Design controlled online experiments or explicit quasi-experimental validations 
 - Treatment vs. control, randomization unit, persistence rule, eligibility trigger, and attribution window pinned (`specs/<NN-name>.md`)
 - Intent-to-treat denominator, guardrails, label-maturation wait, and interference mitigation (or quasi-experimental assumptions) stated (`specs/<NN-name>.md`)
 - Power/MDE sample-size scenario table, full-cycle duration, and no-peeking/sequential rules documented (`user run` / `specs/<NN-name>.md`)
-- SRM, logging-parity, novelty, and pre-trend checks specified (`pytest` / `diagnose`)
+- SRM, logging-parity, novelty, and pre-trend checks specified (`pytest` / `user run`)
 - Promotion, hold, and rollback criteria agreed before launch (`specs/<NN-name>.md`)

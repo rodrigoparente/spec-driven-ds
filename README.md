@@ -3,10 +3,10 @@
 A spec-driven workflow starter pack for Data Science and ML Engineering projects built for **Claude Code**.
 
 $$
-\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run} \longrightarrow \textbf{Diagnose / Report}
+\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run} \longrightarrow \textbf{Report}
 $$
 
-*(Optional pre-spec planner: `brainstorm`; add-on skills: `research`, `presentation`, `code-graph`; companion playbook: `ml-playbook`; read-only subagent: `reviewer`.)*
+*(Optional pre-spec planner: `brainstorm`; on-demand audit: `review`; add-on skills: `research`, `presentation`, `code-graph`; companion playbook: `ml-playbook`.)*
 
 ---
 
@@ -47,9 +47,9 @@ Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 
 ## How It Works
 
-- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) → **Run** (you execute notebooks, training, and entrypoints) → `diagnose` (inspect outputs + saved PNGs, triage anomalies/failures) → `report` (decision memo; optional for routine engineering specs that close out directly after verified `user run` checks). Full rules live in [CLAUDE.md](CLAUDE.md).
+- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) → **Run** (you execute notebooks, training, and entrypoints) → `report` (decision memo; optional for routine engineering specs that close out directly after verified `user run` checks), with `/review` available anytime for an isolated read-only audit. Full rules live in [CLAUDE.md](CLAUDE.md).
 - **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails & reviewer subagent:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files; auto-format/lint Python edits; sync notebooks; run shared AST checks (`.claude/tools/ast_checks.py`) across both `notebooks/py/` and `src/` (`.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, plus wall-clock `datetime.now()`/`utcnow()`/`today()` and `date.today()` in `src/`; suppress non-pandas false positives with `# ast-checks: ignore`); lint spec hygiene; and surface missing tools or open/executed specs on session start. One read-only subagent lives in `.claude/agents/reviewer.md` for adversarial DS & MLE review.
+- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files; auto-format/lint Python edits; sync notebooks; run shared AST checks (`.claude/tools/ast_checks.py`) across both `notebooks/py/` and `src/` (`.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, plus wall-clock `datetime.now()`/`utcnow()`/`today()` and `date.today()` in `src/`; suppress non-pandas false positives with `# ast-checks: ignore`); lint spec hygiene; and surface missing tools or open/executed specs on session start.
 
 ---
 
@@ -62,13 +62,13 @@ Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
 | `brainstorm` | Thinking partner: grills with recommendations, challenges premises, compares paths | Design brief (→ `spec`) or `specs/context.md` roadmap |
 | `spec` | Drafts a verifiable agreement using `ml-playbook` standards, sized to the work | `specs/<NN-name>.md` |
 | `code` | Implements approved specs cleanly + verifies with Ruff, Pytest & AST checks | `notebooks/`, `src/`, `tests/` |
-| `diagnose` | Inspects executed outputs & saved PNGs, triages anomalies/failures, optional markdown-only annotation | Chat triage (or markdown-only `notebooks/py/`) |
+| `review` | Isolated read-only audit (`context: fork`) against spec & `ml-playbook` standards | Ranked findings in chat |
 | `report` | Human-first decision memo from verified runs (optional `.docx` via `--group docs`) | `docs/reports/<NN-name>.md` |
 | `research` | Web + arXiv/Semantic Scholar technical brief (`quick` or `deep`) | `docs/research/<NN-name>.md` |
 | `presentation` | Editable `.pptx` slide deck (`--group docs`; `auto` or `guided`) | `docs/presentations/<name>.pptx` |
 | `code-graph` | Static AST map of DAGs, notebooks, CLI/API handlers, and scripts | `docs/code-graph/<name>.html` & `.md` |
 
-Companion `ml-playbook` (`.claude/skills/ml-playbook/`, `user-invocable: false`) holds **9 medium-agnostic cards** (`01`–`06` analytical/DS lifecycle: framing, data audit, data prep, modeling, evaluation/triage, experimentation; `07`–`09` engineering/MLE track: system design, reliability/delivery, observability/maintenance). Each card shares one structure (`Key Questions`, `Standards & Traps`, `Spec & Checks`) and is consulted on demand inside workflow stages and by `reviewer`.
+Companion `ml-playbook` (`.claude/skills/ml-playbook/`, `user-invocable: false`) holds **9 medium-agnostic cards** (`01`–`06` analytical/DS lifecycle: framing, data audit, data prep, modeling, evaluation/triage, experimentation; `07`–`09` engineering/MLE track: system design, reliability/delivery, observability/maintenance). Each card shares one structure (`Key Questions`, `Standards & Traps`, `Spec & Checks`) and is consulted on demand inside workflow stages and `review`.
 
 ---
 

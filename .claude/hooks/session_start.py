@@ -93,7 +93,7 @@ def _notebook_has_outputs(nb_path: Path) -> bool:
     )
 
 
-def _ready_to_diagnose(root: Path, approved_stems: list[str]) -> list[str]:
+def _ready_to_report(root: Path, approved_stems: list[str]) -> list[str]:
     """Return approved stems with executed `.ipynb` outputs and no report yet."""
     return [
         stem
@@ -111,8 +111,8 @@ def main() -> None:
     open_specs, approved_stems = _open_specs(ctx.root)
     if open_specs:
         messages.append(f"Open specs: {', '.join(open_specs)}")
-    if ready := _ready_to_diagnose(ctx.root, approved_stems):
-        messages.append(f"Ready to diagnose/report: {', '.join(ready)}")
+    if ready := _ready_to_report(ctx.root, approved_stems):
+        messages.append(f"Ready to report: {', '.join(ready)}")
     emit_session_start("\n".join(messages))
 
 

@@ -1,4 +1,4 @@
-"""Metadata and convention checks for `.claude/skills/*/SKILL.md`, agents, and `settings.json`."""
+"""Metadata and convention checks for `.claude/skills/*/SKILL.md` and `settings.json`."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
-AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -27,11 +26,11 @@ CORE_SKILLS = {
     "brainstorm",
     "code",
     "code-graph",
-    "diagnose",
     "ml-playbook",
     "presentation",
     "report",
     "research",
+    "review",
     "spec",
 }
 
@@ -54,6 +53,8 @@ STALE_TOKENS = (
     "ds-reviewer",
     "ds-hat.md",
     "mle-hat.md",
+    ".claude/agents/",
+    "`diagnose`",
     ".agents/",
     ".cursor/",
 )
@@ -91,6 +92,8 @@ def test_ml_playbook_references_and_no_stale_refs() -> None:
     assert playbook_skill.is_file()
     assert not (SKILLS_DIR / "ds-playbook").exists()
     assert not (SKILLS_DIR / "crisp-ml").exists()
+    assert not (SKILLS_DIR / "diagnose").exists()
+    assert not (REPO_ROOT / ".claude" / "agents").exists()
 
     skill_txt = playbook_skill.read_text(encoding="utf-8")
     fm = _parse_frontmatter(skill_txt)
@@ -117,7 +120,6 @@ def test_ml_playbook_references_and_no_stale_refs() -> None:
         *sorted(SKILLS_DIR.glob("*/references/*.md")),
         *sorted(SKILLS_DIR.glob("*/assets/*.md")),
         *sorted(SKILLS_DIR.glob("code/assets/*.py")),
-        *sorted(AGENTS_DIR.glob("*.md")),
         *sorted((REPO_ROOT / ".claude" / "hooks").glob("*.py")),
         *sorted((REPO_ROOT / ".claude" / "tools").glob("*.py")),
         *(p for p in sorted((REPO_ROOT / ".claude" / "tests").glob("*.py")) if p != this_file),
@@ -128,23 +130,13 @@ def test_ml_playbook_references_and_no_stale_refs() -> None:
             assert token not in text, f"Stale ref `{token}` in {path}"
 
 
-def test_agents_frontmatter_and_readonly_boundaries() -> None:
-    agent_files = sorted(AGENTS_DIR.glob("*.md"))
-    assert {p.stem for p in agent_files} == {"reviewer"}
-    for path in agent_files:
-        txt = path.read_text(encoding="utf-8")
-        fm = _parse_frontmatter(txt)
-        assert fm.get("name") == path.stem
-        desc = fm.get("description", "")
-        assert 10 < len(desc) <= 250, f"{path} description is {len(desc)} chars (>250)"
-        assert fm.get("model") == "inherit", f"{path} model should be inherit"
-        tools = {t.strip() for t in fm.get("tools", "").split(",") if t.strip()}
-        disallowed = {t.strip() for t in fm.get("disallowedTools", "").split(",") if t.strip()}
-        write_tools = {"Edit", "Write", "NotebookEdit"}
-        assert tools.isdisjoint(write_tools), f"{path} grants write tools"
-        assert write_tools.issubset(disallowed), f"{path} missing read-only disallowedTools"
-        for heading in ("## Inputs", "## Rules & Boundaries", "## Review Axes", "## Output Format"):
-            assert heading in txt, f"{path} missing {heading}"
+def test_review_skill_runs_forked_readonly() -> None:
+    review_path = SKILLS_DIR / "review" / "SKILL.md"
+    txt = review_path.read_text(encoding="utf-8")
+    fm = _parse_frontmatter(txt)
+    assert fm.get("context") == "fork"
+    assert fm.get("user-invocable") == "true"
+    assert "read-only" in fm.get("description", "").lower()
 
 
 def test_skill_frontmatter_envelope_and_trigger_descriptions() -> None:
@@ -163,7 +155,6 @@ def test_internal_path_references_resolve() -> None:
     docs = [
         REPO_ROOT / "CLAUDE.md",
         REPO_ROOT / "README.md",
-        *sorted(AGENTS_DIR.glob("*.md")),
         *sorted(SKILLS_DIR.glob("*/SKILL.md")),
         *sorted(SKILLS_DIR.glob("*/references/*.md")),
         *sorted(SKILLS_DIR.glob("*/assets/*.md")),
@@ -180,17 +171,6 @@ def test_internal_path_references_resolve() -> None:
             for raw_ref in local_ref_re.findall(text):
                 ref = raw_ref.rstrip(".,;:)")
                 assert (skill_dir / ref).exists(), f"Broken skill-local ref `{ref}` in {doc}"
-
-
-def test_subagents_are_wired_into_calling_skills() -> None:
-    claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "`reviewer`" in claude_md
-    assert ".claude/agents/reviewer.md" in claude_md
-    for skill in ("code", "spec", "report"):
-        skill_text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
-        assert ".claude/agents/reviewer.md" in skill_text, (
-            f"Skill `{skill}` does not reference `.claude/agents/reviewer.md`"
-        )
 
 
 def test_brainstorm_references_exist() -> None:

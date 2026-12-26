@@ -32,7 +32,7 @@ Turn a chosen direction into a concise, verifiable agreement in `specs/<NN-name>
    - Trace every `Approach` step to an `H#` or `AC#` (*"— because ..."* for inline decisions, `*(proposed)*` for defaults, `[OPEN: ...]` for unresolved points).
    - Keep `## Checks` concrete and proportional (no heavy ceremony, boilerplate code, or premature function signatures).
 
-4. **Self-check (and optional audit).** Confirm every active card's `## Spec & Checks` item is covered or explicitly out of scope, every `Approach` step traces to `H#`/`AC#`, every top risk has a `## Checks` item, and no contradictions or `N/A` filler remain. For high-stakes modeling, evaluation, or contract specs, optionally invoke the read-only `reviewer` subagent (`.claude/agents/reviewer.md`), passing the draft spec path.
+4. **Self-check.** Confirm every active card's `## Spec & Checks` item is covered or explicitly out of scope, every `Approach` step traces to `H#`/`AC#`, every top risk has a `## Checks` item, and no contradictions or `N/A` filler remain. (For high-stakes specs, note that `/review` is available on demand before approval.)
 
 ## Handoff
 

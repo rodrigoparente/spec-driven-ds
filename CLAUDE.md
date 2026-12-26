@@ -2,20 +2,20 @@
 
 ## Workflow
 
-Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (stage-gated), preceded when open by **`brainstorm`** and supported by optional add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (invocable as `/<name>`).
+Execution loop: **Spec ↔ Code → Run → Report** (stage-gated), preceded when open by **`brainstorm`**, with on-demand **`review`** and add-ons. Skills live in `.claude/skills/<name>/SKILL.md` (invocable as `/<name>`).
 
 | Request | Skill |
 |---|---|
 | Open DS or MLE problem: grill decisions, challenge premises, compare paths into a spec-ready brief or roadmap | `brainstorm` |
 | Draft or rewrite a spec (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/`, `src/`, `tests/`) | `code` |
-| Inspect executed outputs & saved PNGs, triage anomalies/failures, optional markdown-only notebook pass | `diagnose` |
+| Independent read-only audit of a spec, code diff, notebook, or report against spec & `ml-playbook` | `review` |
 | Summarize verified run outputs into a decision memo (`docs/reports/<NN-name>.md`) | `report` |
 | Research an external concept, paper, RFC, or tool (`docs/research/<NN-name>.md`) | `research` |
 | Build an editable slide deck (`docs/presentations/<name>.pptx`) | `presentation` |
 | Map Python execution flows across DAGs, notebooks, CLI/API handlers & scripts (`docs/code-graph/<name>.html`) | `code-graph` |
 
-**Playbook & reviewer:** `ml-playbook` (`.claude/skills/ml-playbook/SKILL.md`, `user-invocable: false`) holds **9 medium-agnostic standard cards** (`01`–`06` analytical/DS lifecycle; `07`–`09` engineering/MLE design, delivery, observability). Consult only the **1–2 relevant cards** inside active stages; never run standalone or override an approved spec. One read-only subagent, `reviewer` (`.claude/agents/reviewer.md`), handles isolated adversarial review at `code` Step 5 and for high-stakes `spec` / `report`.
+**Playbook:** `ml-playbook` (`.claude/skills/ml-playbook/SKILL.md`, `user-invocable: false`) holds **9 medium-agnostic standard cards** (`01`–`06` analytical/DS lifecycle; `07`–`09` engineering/MLE design, delivery, observability). Consult only the **1–2 relevant cards** inside active stages; never run standalone or override an approved spec.
 
 ### Core Rules
 
@@ -33,7 +33,7 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (stage-gated), p
 
 - **Fresh evidence & honesty:** Never claim checks pass, bugs are fixed, or metrics hold without fresh output from this turn. Label defaults/assumptions honestly and push back with evidence when a suggestion conflicts with the spec, data, or validity.
 - **Denominators & causal humility:** Pair every rate or lift with raw counts and explicit denominators (e.g., `42/100 cases (42.0%)`). Separate correlation from causation, offline historical metrics from online lift, exploratory CIs crossing zero from equivalence, and retrospective holdouts from unseen test sets.
-- **Notebook & visual discipline:** Pre-run notebooks keep strictly forward-looking markdown (zero pre-baked findings). When reviewing executed runs (`diagnose`, `report`), visually inspect every saved `docs/figures/<NN-name>_*.png` via `Read` alongside `nb_summary.py`.
+- **Notebook & visual discipline:** Pre-run notebooks keep strictly forward-looking markdown (zero pre-baked findings). When reviewing executed runs (in chat or `report`), inspect `nb_summary.py` and visually `Read` every saved `docs/figures/<NN-name>_*.png`, consulting `05-evaluation-triage.md` before proposing edits or tuning; if asked to annotate an executed notebook, edit markdown cells only so Jupytext preserves outputs.
 - **Proportional DS & MLE standards:** Apply the relevant `ml-playbook` cards (`01`–`06` for claims/models/experiments, `07`–`09` for software others run). Reuse repo patterns and keep engineering proportional.
 
 ## Layout & Naming

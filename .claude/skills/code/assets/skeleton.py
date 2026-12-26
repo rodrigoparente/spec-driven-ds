@@ -67,7 +67,7 @@ FIGURES = ROOT / "docs" / "figures"
 # ## 3. Summary & Persisted Outputs
 # Side-by-side comparison against the spec's `Evaluation ruler` and `## Checks`, plus persisted
 # artifacts (`FIGURES / f"{NAME}_<what>.png"`, `MODELS / ...`). Verified interpretations and
-# post-run synthesis belong post-run via `diagnose` or `report`.
+# post-run synthesis belong post-run (in chat, markdown-only annotation, or `report`).
 
 # %%
 # Build rounded summary DataFrame with raw counts + denominators, call display(...), and persist outputs
