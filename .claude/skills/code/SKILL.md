@@ -1,6 +1,6 @@
 ---
 name: code
-description: "Implements or fixes code (notebooks, src/, DAGs, APIs, tests) against an approved spec step by step, then verifies with Ruff, pytest, and DS diff review. Use for approved specs or non-trivial bugs. Not for drafting specs or post-run triage."
+description: "Implements or fixes code against an approved spec step by step—DS rigor for analysis/models, MLE standards for software—then verifies with Ruff, pytest, and diff review. Use for approved specs or non-trivial bugs. Not for drafting specs or triage."
 user-invocable: true
 argument-hint: "[NN-name]"
 ---
@@ -15,11 +15,11 @@ Implement or fix code for `specs/<NN-name>.md` as clean, reproducible, verifiabl
    - New work needs an approved spec (apply a just-given approval per `CLAUDE.md` first).
    - Read `specs/context.md` (if present), the spec, target files, and prior outputs (`nb_summary.py`, `data/` logs).
    - Consult 1–2 relevant phase references in `.claude/skills/ds-playbook/references/` (`02`–`08`; index in `.claude/skills/ds-playbook/SKILL.md`) for implementation guardrails and trap checks.
-   - **Map before editing:** read the spec's `Type` and list each `## Approach` step → files to touch → the `## Checks` item(s) it satisfies. State the map in 3–8 short lines in the reply (not in a file).
+   - **Map before editing:** list each `## Approach` step → files to touch → the `## Checks` item(s) it satisfies. State the map in 3–8 short lines in the reply (not in a file).
 
 2. **Implement simply, reproducibly, and in scope.** Write flat, direct code that serves the spec's hypotheses/acceptance criteria and checks—every transform, metric, or figure must trace to an explicit intent in the spec (propose unrequested extras in chat rather than sneaking them in). No speculative abstractions; handle errors only at I/O or schema boundaries and never swallow them (`except Exception: pass`).
    - **Work step by step in spec order:** implement one `Approach` step, run its quickest relevant check (an `assert`, `check_notebook.py`, a focused `pytest`, or a `ruff` pass), then move to the next. If a step's check fails, fix it before continuing (if 2–3 targeted fixes fail, stop and share the issue).
-   - **Data, analysis & modeling work:**
+   - **Where the DS hat applies (claims, metrics, experiments, models):**
      - **Packages & top setup:** install spec-approved `Packages:` first per `CLAUDE.md` Execution Boundaries (`uv add`, hand-off, and `--group docs` re-sync rules). Pin config, `SEED`, and `ROOT`-anchored paths (`DATA`, `MODELS`, `FIGURES`) at the top.
      - **Shared ruler & join/leakage discipline:**
        - Put shared metric, threshold/tie-break (where applicable), bootstrap, and transform helpers at the top (or in `src/` when reused across 2+ files) so every baseline and model uses the exact same evaluation ruler.
@@ -31,16 +31,14 @@ Implement or fix code for `specs/<NN-name>.md` as clean, reproducible, verifiabl
        - **Question-driven, forward-looking markdown:** use question-framed section headings (`## N. <Question from spec>`). Open each section with the question, a 1-line intuition or concrete mini-case when introducing a formula/transform, the exact denominator & split scope, and what signal or check to look for—**strictly zero pre-baked findings or conclusions about unrun outputs** (post-run interpretations belong in `diagnose` or `report`).
        - **Focused cells & scannable outputs:** one logical step/diagnostic per code cell; prefer `display(df.round(...))` with explicit column names and bounded slices over cramped single-line `print(...)` dumps. List third-party pip packages in cell 1 (`# # %pip install -q ...`).
      - **`src/`:** reusable logic in importable modules; thin CLI/app entrypoints with cleanly grouped, rounded outputs and units/raw counts.
-   - **Pipelines & DAGs (keep it light):**
-     - Follow the repo's existing DAG/pipeline location and pattern; if none exists, use the layout proposed in the spec.
-     - Keep the DAG file a thin wrapper that calls functions in `src/`.
-     - Parameterize by the logical run date (no `datetime.now()` inside tasks) and write outputs by overwriting the partition so re-runs don't duplicate rows.
-     - Fail loudly on empty or broken inputs. One cheap smoke check (e.g., running the transform function twice on a tiny fixture gives identical output) is enough unless the spec asks for more.
-   - **APIs & serving (keep it light):**
-     - Thin app (e.g., FastAPI) that loads one versioned model bundle and reuses training transforms from `src/` (never re-implement features).
-     - Validate inputs and return clear errors instead of silent defaults, and include the model version in responses.
-     - Include one golden-row check confirming the served prediction matches the training-pipeline prediction (in-process or test-client call; never start servers per Execution Boundaries).
-   - **Fixes:**
+   - **Where the MLE hat applies (software others run, schedule, call, or view — keep it light):**
+     - Follow existing repo patterns and locations; if none exists, use the layout proposed in the spec.
+     - Keep entrypoints thin (DAG file, app, dashboard script, CLI) and call functions in `src/`.
+     - Put config in one place, read secrets from env (never hardcoded), and avoid hardcoded paths.
+     - Parameterize runs (logical date, no `datetime.now()` inside tasks) and write idempotently (overwrite the partition or artifact so re-runs don't duplicate rows).
+     - Validate inputs and fail loudly (or apply the spec's explicit fallback) with clear errors instead of silent defaults.
+     - Reuse training transforms from `src/`, expose the artifact/model version, and keep logging minimal. One cheap smoke or golden-row parity check is enough unless the spec asks for more (never start servers or run project entrypoints, per Execution Boundaries).
+   - **When fixing broken behavior (either hat):**
      - Reproduce first using the spec's `Repro`.
      - Fix the root cause, not the symptom (no blanket `fillna(0)` / `dropna()` patches).
      - *Recommended:* add a small regression test that fails before and passes after; at minimum, show the repro no longer fails. No unrelated refactors—propose them in chat.
@@ -51,7 +49,7 @@ Implement or fix code for `specs/<NN-name>.md` as clean, reproducible, verifiabl
 
 4. **Follow the spec; don't edit it.** If an assumption breaks (missing column, anomaly, better approach), stop and propose the exact spec edit per `CLAUDE.md` rather than coding around it. If the finding invalidates the chosen direction itself (not just a detail), say so and suggest a focused `brainstorm` instead of patching the spec.
 
-5. **Review the diff (read-only).** Audit changes across two axes—**`Spec`** (missing steps/checks, scope creep, contradictions) and **`DS Traps & Epistemic Hygiene`** (consulted `ds-playbook` failure modes, `merge` without `validate=`, missing anti-leakage or behavioral assertions, inconsistent rulers, cherry-picked examples, unreadable output dumps, pre-baked conclusions on unrun cells). For multi-file, modeling, evaluation, or serving specs, delegate this read-only review to the `ds-reviewer` subagent (`.claude/agents/ds-reviewer.md`), passing the spec path and changed files.
+5. **Review the diff (read-only).** Audit changes across **`Spec`** (missing steps/checks, scope creep, contradictions), **`DS Traps & Epistemic Hygiene`** (consulted `ds-playbook` failure modes, `merge` without `validate=`, missing anti-leakage or behavioral assertions, inconsistent rulers, cherry-picked examples, unreadable output dumps, pre-baked conclusions on unrun cells), and—when the MLE hat applies—**`Engineering`** (failure behavior, re-run safety, hardcoded paths/secrets, train/serve parity, unnecessary complexity). For multi-file, modeling, evaluation, or model-serving work, delegate this read-only review to the `ds-reviewer` subagent (`.claude/agents/ds-reviewer.md`), passing the spec path and changed files.
 
 6. **Verify after the final edit (never run entrypoints).** For Python:
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)

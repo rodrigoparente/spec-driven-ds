@@ -6,7 +6,7 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-g
 
 | Request | Skill |
 |---|---|
-| Understand any DS problem (EDA, modeling, experiments, pipelines, APIs, fixes), grill decisions with recommendations, and compare paths into a spec-ready design or roadmap | `brainstorm` |
+| Understand any DS or ML-engineering problem, grill decisions with recommendations, and compare paths into a spec-ready design or roadmap | `brainstorm` |
 | Draft a new spec, or a rewrite the user asks for (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/`, `src/`, `tests/`) | `code` |
 | Inspect executed run outputs & saved figures, triage anomalies/failures, and route follow-ups or optional post-run notebook annotation | `diagnose` |
@@ -37,6 +37,14 @@ Execution loop: **Spec ↔ Code → Run → Diagnose / Report** (strict, stage-g
 - **Causal & statistical humility:** Distinguish correlation from causation, offline metrics under historical policy/exposure from online incremental lift, exploratory CIs crossing zero from equivalence, retrospective holdouts from unseen test sets, and SHAP/ablation from causal drivers.
 - **Ownership clarity & decision-first framing:** Separate *Fixed constraints*, *DS working assumptions*, *Stakeholder/product trade-offs*, and *Upstream data/engineering provenance checks*. Lead with concrete recommendations (including *"shadow only"* or *"do not deploy yet"*) and clarify abstract trade-offs with 2–3 line illustrative mini-examples before formulas.
 - **Notebook & figure discipline:** Pre-run `code` notebooks keep strictly forward-looking markdown (zero pre-baked findings). When reviewing executed runs (`diagnose`, `report`), always inspect saved `docs/figures/<NN-name>_*.png` visually with `Read` alongside `nb_summary.py`; post-run notebook markdown annotations happen only via `diagnose` when requested, editing markdown cells only.
+
+### MLE & Software Standards
+
+Apply DS standards wherever a claim, metric, experiment, or model is involved and these wherever software others run is involved—often both; keep engineering proportional:
+- Reuse repo patterns and keep entrypoints thin over `src/`.
+- Reproducible, re-run-safe runs: config/secrets via env, logical dates, idempotent writes, versioned artifacts.
+- Validate inputs and fail loudly; explicit fallbacks only with alerting.
+- Train/serve parity and minimal observability (version, counts, freshness), verified by 1–2 high-signal checks rather than broad suites.
 
 ## Layout & Naming
 

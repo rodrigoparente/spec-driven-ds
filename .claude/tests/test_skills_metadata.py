@@ -175,21 +175,14 @@ def test_subagents_are_wired_into_calling_skills() -> None:
             )
 
 
-def test_brainstorm_lenses_exist() -> None:
+def test_brainstorm_references_exist() -> None:
     brainstorm_dir = SKILLS_DIR / "brainstorm"
     refs_dir = brainstorm_dir / "references"
-    expected = [
-        "challenge.md",
-        "lens-analysis.md",
-        "lens-modeling.md",
-        "lens-experiment.md",
-        "lens-pipeline.md",
-        "lens-serving.md",
-        "lens-fix.md",
-    ]
+    expected = {"challenge.md", "ds-hat.md", "mle-hat.md"}
+    actual = {p.name for p in refs_dir.glob("*.md")}
+    assert actual == expected, f"Unexpected brainstorm references: {actual}"
     skill_text = (brainstorm_dir / "SKILL.md").read_text(encoding="utf-8")
-    for name in expected:
-        assert (refs_dir / name).is_file(), f"Missing brainstorm reference {name}"
+    for name in sorted(expected):
         assert f"references/{name}" in skill_text, (
             f"brainstorm/SKILL.md does not reference references/{name}"
         )

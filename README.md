@@ -59,8 +59,8 @@ Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
 
 | Skill | Role | Deliverable |
 |---|---|---|
-| `brainstorm` | Thinking partner: triages any DS problem, grills with recommendations, compares paths | Design brief (→ `spec`) or `specs/context.md` roadmap |
-| `spec` | Drafts a verifiable agreement for any DS work, sized by type (`draft` → `approved`) | `specs/<NN-name>.md` |
+| `brainstorm` | Thinking partner: DS rigor + MLE standards, grills with recommendations, compares paths | Design brief (→ `spec`) or `specs/context.md` roadmap |
+| `spec` | Drafts a verifiable agreement (DS rigor + MLE standards), sized to the work (`draft` → `approved`) | `specs/<NN-name>.md` |
 | `code` | Implements approved specs cleanly + verifies with Ruff & Pytest | `notebooks/`, `src/`, `tests/` |
 | `diagnose` | Inspects executed outputs & saved PNGs, triages anomalies/failures, optional post-run notebook annotation | Chat triage (or markdown-only `notebooks/py/`) |
 | `research` | Web + arXiv/Semantic Scholar technical brief (`quick` or `deep`) | `docs/research/<NN-name>.md` |

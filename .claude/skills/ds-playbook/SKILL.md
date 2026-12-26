@@ -12,14 +12,14 @@ Skip for pure software or infrastructure chores. Never run standalone, replace a
 
 | Phase & Reference | Load when working on… | Typical workflow stages |
 |---|---|---|
-| `references/01-problem-framing.md` | ML vs. non-ML gate, decision unit & scope, proxy labels, exposure bias, error costs, ownership split | `brainstorm` (analysis, modeling, experiment), `spec`, `diagnose`, `report` |
-| `references/02-data-audit.md` | Discovery quarantine, grain, point-in-time provenance, target balance, Simpson's paradox, denominators | `brainstorm` (analysis, modeling), early `spec`, `code`, `diagnose` |
-| `references/03-data-preparation.md` | Structure splits, anti-leakage proof, scope-before-transform, cold-start priors, robust scaling, parity | `brainstorm` (modeling), `spec`, `code` |
-| `references/04-modeling.md` | Baseline ladder, information vs. complexity isolation, tuning skepticism, ablations, policy guardrails | `brainstorm` (modeling), `spec`, `code` |
-| `references/05-evaluation-triage.md` | Paired block uncertainty, slice/error decomposition, behavioral robustness QA, launch gate, backward triage | `brainstorm` (modeling, fix), `spec`, `code`, `diagnose`, `report` |
-| `references/06-deployment.md` | Versioned bundles, parity checks, corrupt-input halt vs. safe fallback, freshness, shadow runs | `brainstorm` (pipeline, serving), `spec`, `code` |
-| `references/07-monitoring.md` | Expected structural shift vs. real drift, layered alerts, failure isolation, retrain gates, feedback loops | `brainstorm` (pipeline, serving), `spec`, `code`, `diagnose` |
-| `references/08-experimentation.md` | Online A/B design, randomization unit, denominators, power/MDE, interference/SRM, rollout criteria | `brainstorm` (experiment), `spec`, `code`, `diagnose`, `report` |
+| `references/01-problem-framing.md` | ML vs. non-ML gate, decision unit & scope, proxy labels, exposure bias, error costs, ownership split | `brainstorm`, `spec`, `diagnose`, `report` |
+| `references/02-data-audit.md` | Discovery quarantine, grain, point-in-time provenance, target balance, Simpson's paradox, denominators | `brainstorm`, early `spec`, `code`, `diagnose` |
+| `references/03-data-preparation.md` | Structure splits, anti-leakage proof, scope-before-transform, cold-start priors, robust scaling, parity | `brainstorm`, `spec`, `code` |
+| `references/04-modeling.md` | Baseline ladder, information vs. complexity isolation, tuning skepticism, ablations, policy guardrails | `brainstorm`, `spec`, `code` |
+| `references/05-evaluation-triage.md` | Paired block uncertainty, slice/error decomposition, behavioral robustness QA, launch gate, backward triage | `brainstorm`, `spec`, `code`, `diagnose`, `report` |
+| `references/06-deployment.md` | Versioned bundles, parity checks, corrupt-input halt vs. safe fallback, freshness, shadow runs | `brainstorm`, `spec`, `code` |
+| `references/07-monitoring.md` | Expected structural shift vs. real drift, layered alerts, failure isolation, retrain gates, feedback loops | `brainstorm`, `spec`, `code`, `diagnose` |
+| `references/08-experimentation.md` | Online A/B design, randomization unit, denominators, power/MDE, interference/SRM, rollout criteria | `brainstorm`, `spec`, `code`, `diagnose`, `report` |
 
 ## Cross-Phase Principles
 
