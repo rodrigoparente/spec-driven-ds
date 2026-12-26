@@ -1,4 +1,4 @@
-"""Metadata and convention checks for `.claude/skills/*/SKILL.md` and `settings.json`."""
+"""Metadata and convention checks for `.claude/skills/*/SKILL.md`, agents, and `settings.json`."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
+AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -27,14 +28,35 @@ CORE_SKILLS = {
     "code",
     "code-graph",
     "diagnose",
-    "ds-playbook",
+    "ml-playbook",
     "presentation",
     "report",
     "research",
     "spec",
 }
 
-AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
+EXPECTED_PLAYBOOK_CARDS = [
+    "01-problem-framing.md",
+    "02-data-audit.md",
+    "03-data-preparation.md",
+    "04-modeling.md",
+    "05-evaluation-triage.md",
+    "06-experimentation.md",
+    "07-system-design.md",
+    "08-reliability-delivery.md",
+    "09-observability-maintenance.md",
+]
+
+STALE_TOKENS = (
+    "crisp-ml",
+    "ds-playbook",
+    "data-detective",
+    "ds-reviewer",
+    "ds-hat.md",
+    "mle-hat.md",
+    ".agents/",
+    ".cursor/",
+)
 
 
 def test_all_skills_frontmatter_and_description_length() -> None:
@@ -63,60 +85,66 @@ def test_settings_json_no_multiedit_and_has_permissions() -> None:
     assert not any(rule.startswith("Write(") for rule in deny)
 
 
-def test_ds_playbook_references_and_no_stale_crisp_ml_refs() -> None:
-    playbook_dir = SKILLS_DIR / "ds-playbook"
+def test_ml_playbook_references_and_no_stale_refs() -> None:
+    playbook_dir = SKILLS_DIR / "ml-playbook"
     playbook_skill = playbook_dir / "SKILL.md"
     assert playbook_skill.is_file()
+    assert not (SKILLS_DIR / "ds-playbook").exists()
     assert not (SKILLS_DIR / "crisp-ml").exists()
 
     skill_txt = playbook_skill.read_text(encoding="utf-8")
     fm = _parse_frontmatter(skill_txt)
     assert fm.get("user-invocable") == "false"
 
-    expected_refs = [
-        "01-problem-framing.md",
-        "02-data-audit.md",
-        "03-data-preparation.md",
-        "04-modeling.md",
-        "05-evaluation-triage.md",
-        "06-deployment.md",
-        "07-monitoring.md",
-        "08-experimentation.md",
-    ]
     refs_dir = playbook_dir / "references"
     actual_refs = sorted(p.name for p in refs_dir.glob("*.md"))
-    assert actual_refs == expected_refs
-    for ref_name in expected_refs:
-        assert ref_name in skill_txt, f"{ref_name} missing from ds-playbook/SKILL.md"
+    assert actual_refs == EXPECTED_PLAYBOOK_CARDS
+    for ref_name in EXPECTED_PLAYBOOK_CARDS:
+        assert ref_name in skill_txt, f"{ref_name} missing from ml-playbook/SKILL.md"
+        card_text = (refs_dir / ref_name).read_text(encoding="utf-8")
+        first_line = card_text.splitlines()[0]
+        assert first_line.startswith(f"# {ref_name[:2]} — "), (
+            f"{ref_name} title `{first_line}` does not match filename prefix"
+        )
+        for heading in ("## Key Questions", "## Standards & Traps", "## Spec & Checks"):
+            assert heading in card_text, f"{ref_name} missing uniform heading `{heading}`"
 
+    this_file = Path(__file__).resolve()
     files_to_check = [
         REPO_ROOT / "CLAUDE.md",
         REPO_ROOT / "README.md",
         *sorted(SKILLS_DIR.glob("*/SKILL.md")),
-        *sorted(refs_dir.glob("*.md")),
+        *sorted(SKILLS_DIR.glob("*/references/*.md")),
+        *sorted(SKILLS_DIR.glob("*/assets/*.md")),
+        *sorted(SKILLS_DIR.glob("code/assets/*.py")),
         *sorted(AGENTS_DIR.glob("*.md")),
+        *sorted((REPO_ROOT / ".claude" / "hooks").glob("*.py")),
+        *sorted((REPO_ROOT / ".claude" / "tools").glob("*.py")),
+        *(p for p in sorted((REPO_ROOT / ".claude" / "tests").glob("*.py")) if p != this_file),
     ]
     for path in files_to_check:
         text = path.read_text(encoding="utf-8")
-        assert "crisp-ml" not in text, f"Stale crisp-ml ref in {path}"
-        assert ".agents/" not in text and ".cursor/" not in text, f"Dead agent dir in {path}"
+        for token in STALE_TOKENS:
+            assert token not in text, f"Stale ref `{token}` in {path}"
 
 
 def test_agents_frontmatter_and_readonly_boundaries() -> None:
     agent_files = sorted(AGENTS_DIR.glob("*.md"))
-    assert {p.stem for p in agent_files} >= {"data-detective", "ds-reviewer"}
+    assert {p.stem for p in agent_files} == {"reviewer"}
     for path in agent_files:
         txt = path.read_text(encoding="utf-8")
         fm = _parse_frontmatter(txt)
         assert fm.get("name") == path.stem
         desc = fm.get("description", "")
         assert 10 < len(desc) <= 250, f"{path} description is {len(desc)} chars (>250)"
-        assert ".agents/" not in txt and ".cursor/" not in txt, f"Dead agent dir in {path}"
+        assert fm.get("model") == "inherit", f"{path} model should be inherit"
         tools = {t.strip() for t in fm.get("tools", "").split(",") if t.strip()}
         disallowed = {t.strip() for t in fm.get("disallowedTools", "").split(",") if t.strip()}
         write_tools = {"Edit", "Write", "NotebookEdit"}
         assert tools.isdisjoint(write_tools), f"{path} grants write tools"
         assert write_tools.issubset(disallowed), f"{path} missing read-only disallowedTools"
+        for heading in ("## Inputs", "## Rules & Boundaries", "## Review Axes", "## Output Format"):
+            assert heading in txt, f"{path} missing {heading}"
 
 
 def test_skill_frontmatter_envelope_and_trigger_descriptions() -> None:
@@ -138,6 +166,7 @@ def test_internal_path_references_resolve() -> None:
         *sorted(AGENTS_DIR.glob("*.md")),
         *sorted(SKILLS_DIR.glob("*/SKILL.md")),
         *sorted(SKILLS_DIR.glob("*/references/*.md")),
+        *sorted(SKILLS_DIR.glob("*/assets/*.md")),
     ]
     claude_ref_re = re.compile(r"`(\.claude/[^`<>*\s]+)`")
     local_ref_re = re.compile(r"`((?:assets|references|scripts)/[^`<>*\s]+)`")
@@ -154,35 +183,19 @@ def test_internal_path_references_resolve() -> None:
 
 
 def test_subagents_are_wired_into_calling_skills() -> None:
-    callers = {
-        "data-detective": {"brainstorm", "spec"},
-        "ds-reviewer": {"code", "spec", "report"},
-    }
     claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    for agent, skills in callers.items():
-        agent_path = AGENTS_DIR / f"{agent}.md"
-        assert agent_path.is_file(), f"Missing agent {agent_path}"
-        assert f"`{agent}`" in claude_md, f"Agent `{agent}` missing from CLAUDE.md"
-        agent_text = agent_path.read_text(encoding="utf-8")
-        fm = _parse_frontmatter(agent_text)
-        assert fm.get("model") == "inherit", f"{agent_path} model should be inherit"
-        for heading in ("## Inputs", "## Rules & Boundaries", "## Output Format"):
-            assert heading in agent_text, f"{agent_path} missing {heading}"
-        for skill in skills:
-            skill_text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
-            assert f".claude/agents/{agent}.md" in skill_text, (
-                f"Skill `{skill}` does not reference `.claude/agents/{agent}.md`"
-            )
+    assert "`reviewer`" in claude_md
+    assert ".claude/agents/reviewer.md" in claude_md
+    for skill in ("code", "spec", "report"):
+        skill_text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
+        assert ".claude/agents/reviewer.md" in skill_text, (
+            f"Skill `{skill}` does not reference `.claude/agents/reviewer.md`"
+        )
 
 
 def test_brainstorm_references_exist() -> None:
     brainstorm_dir = SKILLS_DIR / "brainstorm"
     refs_dir = brainstorm_dir / "references"
-    expected = {"challenge.md", "ds-hat.md", "mle-hat.md"}
-    actual = {p.name for p in refs_dir.glob("*.md")}
-    assert actual == expected, f"Unexpected brainstorm references: {actual}"
+    assert {p.name for p in refs_dir.glob("*.md")} == {"challenge.md"}
     skill_text = (brainstorm_dir / "SKILL.md").read_text(encoding="utf-8")
-    for name in sorted(expected):
-        assert f"references/{name}" in skill_text, (
-            f"brainstorm/SKILL.md does not reference references/{name}"
-        )
+    assert "references/challenge.md" in skill_text

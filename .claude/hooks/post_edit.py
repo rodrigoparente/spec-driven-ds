@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: formats/lints edited Python files, syncs notebooks, and lints specs."""
+"""PostToolUse hook: formats/lints edited Python files, checks src/ AST, syncs notebooks, lints specs."""
 
 from __future__ import annotations
 
@@ -11,6 +11,10 @@ from pathlib import Path
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
+_TOOLS_DIR = str(Path(__file__).resolve().parents[1] / "tools")
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+from ast_checks import check_python_source  # noqa: E402
 from common import (  # noqa: E402
     SPEC_FILE_RE,
     HookContext,
@@ -114,6 +118,16 @@ def _check_notebook(ctx: HookContext, rel: str, target: Path, ruff_exe: str) -> 
     return ("", "")
 
 
+def _src_ast_warning(rel: str, target: Path) -> str:
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if warnings := check_python_source(text, include_src_checks=True):
+        return f"Code warnings in {rel}:\n" + "\n".join(f"WARNING: {w}" for w in warnings)
+    return ""
+
+
 def check_edited_file(ctx: HookContext) -> tuple[str, str]:
     """Run static checks on edited Python files or specs and return `(error_text, warning_text)`."""
     rel = ctx.rel_path()
@@ -129,13 +143,18 @@ def check_edited_file(ctx: HookContext) -> tuple[str, str]:
 
     ruff_exe = find_project_tool(ctx.root, "ruff")
     if ruff_exe is None:
-        return ("", f"Skipped ruff lint/sync for {rel}: ruff is not installed (run `uv sync`).")
+        warns = [f"Skipped ruff lint/sync for {rel}: ruff is not installed (run `uv sync`)."]
+        if rel.startswith("src/") and (ast_warn := _src_ast_warning(rel, target)):
+            warns.append(ast_warn)
+        return ("", "\n".join(warns))
 
     if rel.startswith("notebooks/py/"):
         return _check_notebook(ctx, rel, target, ruff_exe)
 
-    _, errs = run_ruff(ctx.root, str(target), ruff_exe=ruff_exe)
-    return (f"Lint issues in {rel}:\n" + "\n".join(errs), "") if errs else ("", "")
+    fatal, errs = run_ruff(ctx.root, str(target), ruff_exe=ruff_exe)
+    err_text = f"Lint issues in {rel}:\n" + "\n".join(errs) if errs else ""
+    warn_text = _src_ast_warning(rel, target) if rel.startswith("src/") and not fatal else ""
+    return (err_text, warn_text)
 
 
 def main() -> None:

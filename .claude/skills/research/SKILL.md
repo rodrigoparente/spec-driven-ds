@@ -11,7 +11,7 @@ Write a cited, explanatory document in `docs/research/<NN-name>.md` (in the user
 
 ## Process
 
-1. **Scope first (before any search or file creation).** Ask one short round only for what isn't already stated (use `AskUserQuestion` per `CLAUDE.md` for concrete choices like `Mode` and `Goal`):
+1. **Scope first (before any search or file creation).** Ask one short round only for what isn't already stated (use `AskUserQuestion` for concrete choices like `Mode` and `Goal`, putting a recommended option first only when a clear default exists):
    - **Goal:** `learn`, `decide`, `build`, `write`, or `teach`.
    - **Focus & level:** specific angles, constraints, or background (one brief open prompt if unclear).
    - **Mode:** `quick` or `deep` (never default silently).

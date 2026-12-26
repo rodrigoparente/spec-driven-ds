@@ -1,10 +1,10 @@
 # <NN-name>
 
 Spec: specs/<NN-name>.md · Code: notebooks/py/<NN-name>.py (or src/) · Date: YYYY-MM-DD
-<!-- Scannable decision-first DS memo (~1–2 pages; adapt or omit sections to fit the initiative). -->
+<!-- Scannable decision-first memo (~1–2 pages; adapt or omit sections to fit the initiative). -->
 
 ## TL;DR
-<!-- Decision verdict: Deploy | Shadow / Parallel | Iterate | Do Not Deploy -->
+<!-- Decision verdict: Deploy | Shadow / Parallel | Iterate | Do Not Deploy | Shipped -->
 - **Decision:** ...
 - **Headline result:** ... (raw counts, exact denominator, and paired uncertainty)
 - **Main caveat:** ...

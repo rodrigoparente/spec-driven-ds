@@ -1,6 +1,6 @@
 # Challenge Toolkit
 
-Core questioning moves for `brainstorm`. Use them on any problem—under either hat—and scale intensity to what is at stake: apply lightly for small, reversible changes, and run the full set for complex or multi-spec work.
+Core questioning moves for `brainstorm`. Use them across DS and MLE work, scaling intensity to what is at stake: lightly for small, reversible changes, thoroughly for complex or multi-spec work.
 
 ## Moves
 
@@ -23,7 +23,7 @@ Core questioning moves for `brainstorm`. Use them on any problem—under either 
 
 ## When something is broken
 
-Applies under either hat whenever existing behavior, data output, or code fails:
+Applies whenever existing behavior, data output, or code fails:
 1. **Reproduce first:** pin the exact failing input or command, plus observed vs. expected output.
 2. **Competing root-cause hypotheses:** rank 2–3 plausible causes by evidence already seen and run the cheapest disproof first.
 3. **Read the code path & blast radius:** check callers, downstream tables/artifacts, and contracts (suggest `code-graph` when execution flow spans multiple modules, DAGs, or notebooks and isn't obvious).
@@ -31,7 +31,7 @@ Applies under either hat whenever existing behavior, data output, or code fails:
 5. **Spec check:** confirm whether the approved `specs/<NN-name>.md` still holds or whether the finding exposes a flawed contract.
 6. **Before/after verification:** a small regression test that fails before and passes after is *recommended, not required*; at minimum, re-run the repro after the change.
 
-## Generic design tree (always available; add hat questions as needed)
+## Generic design tree (always available; add live `ml-playbook` card questions as needed)
 
 1. Real goal, audience, and decision/outcome served.
 2. Fixed constraints (deadline, resources, dependencies, non-negotiables) vs. open degrees of freedom.

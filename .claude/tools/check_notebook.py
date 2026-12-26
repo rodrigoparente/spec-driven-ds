@@ -4,9 +4,10 @@
 Usage: uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py [...]
 Fails on ruff lint/format errors, missing opening markdown header, live single-hash
 `# %pip install` lines, or jupytext sync errors. Prints non-blocking warnings for missing
-`# # %pip install -q ...` entries, bare relative project paths, and DS AST checks (`.merge()`
-without `validate=`, silent `except` handlers, `train_test_split()`/`sample()` without
-`random_state=`, `savefig()` after `plt.show()`).
+`# # %pip install -q ...` entries, bare relative project paths, `savefig()` after `plt.show()`,
+and shared `ast_checks` rules (`.merge()` without `validate=`, `merge_asof()` without
+`direction="backward"`, silent `except` handlers, `train_test_split()`/`sample()` without
+`random_state=`).
 """
 
 from __future__ import annotations
@@ -24,9 +25,13 @@ from bisect import bisect_right
 from functools import lru_cache
 from pathlib import Path
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 _HOOKS_DIR = str(Path(__file__).resolve().parents[1] / "hooks")
 if _HOOKS_DIR not in sys.path:
     sys.path.insert(0, _HOOKS_DIR)
+from ast_checks import call_name, collect_ast_warnings  # noqa: E402
 from common import _detect_root, _join_streams, run_project_tool, run_ruff  # noqa: E402
 
 ROOT = _detect_root({})
@@ -290,26 +295,18 @@ def _str_prefix(node: ast.AST) -> str | None:
     return None
 
 
-def _call_name(node: ast.AST | None) -> str:
-    if not isinstance(node, ast.Call):
-        return ""
-    if isinstance(node.func, ast.Name):
-        return node.func.id
-    return node.func.attr if isinstance(node.func, ast.Attribute) else ""
-
-
 def _is_ignored_path_node(node: ast.AST, parent: ast.AST | None) -> bool:
-    if isinstance(parent, ast.JoinedStr) or _call_name(parent) in LOG_CALLS:
+    if isinstance(parent, ast.JoinedStr) or call_name(parent) in LOG_CALLS:
         return True
     if isinstance(parent, ast.Expr) and isinstance(node, ast.Constant):
         return True
     if isinstance(parent, ast.Assert) and parent.msg is node:
         return True
-    if _call_name(parent) == "joinpath":
+    if call_name(parent) == "joinpath":
         return True
     if (
         isinstance(parent, ast.Call)
-        and _call_name(parent) in {"Path", "join"}
+        and call_name(parent) in {"Path", "join"}
         and bool(parent.args)
         and parent.args[0] is not node
     ):
@@ -323,7 +320,7 @@ def _rel_path_hit(node: ast.AST, parent: ast.AST | None) -> tuple[int, str] | No
     bad: str | None = None
     if (
         isinstance(node, ast.Call)
-        and _call_name(node) in {"Path", "mkdir", "makedirs"}
+        and call_name(node) in {"Path", "mkdir", "makedirs"}
         and node.args
         and (arg := _str_prefix(node.args[0])) in BARE_DIRS
     ):
@@ -337,92 +334,6 @@ def _rel_path_hit(node: ast.AST, parent: ast.AST | None) -> tuple[int, str] | No
         lineno,
         f"Relative path '{bad}' (line {lineno}) breaks when Jupyter runs from "
         "notebooks/. Use DATA, MODELS, or FIGURES (anchored to ROOT).",
-    )
-
-
-def _has_star_kwargs(call: ast.Call) -> bool:
-    return any(kw.arg is None for kw in call.keywords)
-
-
-def _has_kwarg(call: ast.Call, name: str) -> bool:
-    return any(kw.arg == name for kw in call.keywords)
-
-
-def _merge_without_validate_hit(node: ast.AST) -> tuple[int, str] | None:
-    if not isinstance(node, ast.Call) or _call_name(node) != "merge":
-        return None
-    if _has_star_kwargs(node) or _has_kwarg(node, "validate"):
-        return None
-    lineno = getattr(node, "lineno", 0)
-    return (
-        lineno,
-        f".merge() without validate= (line {lineno}): pass validate='1:1'|'m:1'|'1:m'|'m:m' "
-        "to catch silent join fan-out.",
-    )
-
-
-def _is_broad_exception_type(exc_type: ast.AST | None) -> bool:
-    if exc_type is None:
-        return True
-    if isinstance(exc_type, ast.Name):
-        return exc_type.id in {"Exception", "BaseException"}
-    if isinstance(exc_type, ast.Tuple):
-        return any(
-            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
-            for elt in exc_type.elts
-        )
-    return False
-
-
-def _is_noop_body(body: list[ast.stmt]) -> bool:
-    if len(body) != 1:
-        return False
-    stmt = body[0]
-    return isinstance(stmt, ast.Pass) or (
-        isinstance(stmt, ast.Expr)
-        and isinstance(stmt.value, ast.Constant)
-        and stmt.value.value is Ellipsis
-    )
-
-
-def _silent_except_hit(node: ast.AST) -> tuple[int, str] | None:
-    if not isinstance(node, ast.ExceptHandler):
-        return None
-    if not (_is_broad_exception_type(node.type) and _is_noop_body(node.body)):
-        return None
-    lineno = getattr(node, "lineno", 0)
-    return (
-        lineno,
-        f"Silent except handler (line {lineno}): handle or raise explicitly instead of swallowing errors.",
-    )
-
-
-def _is_random_module_sample(call: ast.Call) -> bool:
-    if not isinstance(call.func, ast.Attribute):
-        return False
-    val = call.func.value
-    return (isinstance(val, ast.Name) and val.id == "random") or (
-        isinstance(val, ast.Attribute) and val.attr == "random"
-    )
-
-
-def _unseeded_sample_hit(node: ast.AST) -> tuple[int, str] | None:
-    if not isinstance(node, ast.Call):
-        return None
-    cname = _call_name(node)
-    if cname == "train_test_split":
-        pass
-    elif cname == "sample" and isinstance(node.func, ast.Attribute):
-        if _is_random_module_sample(node):
-            return None
-    else:
-        return None
-    if _has_star_kwargs(node) or _has_kwarg(node, "random_state"):
-        return None
-    lineno = getattr(node, "lineno", 0)
-    return (
-        lineno,
-        f"{cname}() without random_state= (line {lineno}): pass random_state=SEED for reproducibility.",
     )
 
 
@@ -447,7 +358,7 @@ def _show_before_savefig_warnings(tree: ast.AST, text: str) -> list[tuple[int, s
     hits: list[tuple[int, str]] = []
     for call in calls:
         cid = bisect_right(cell_starts, call.lineno)
-        cname = _call_name(call)
+        cname = call_name(call)
         if cname in _FIG_CREATE_CALLS:
             shown_in_cell[cid] = False
         elif _is_plt_show(call):
@@ -471,21 +382,15 @@ def _analyze_ast(
     if tree is None:
         return ([], [])
     imported: set[str] = set()
-    hits: list[tuple[int, str]] = []
+    hits = collect_ast_warnings(tree, include_src_checks=False, source_text=text)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imported.add(node.module.split(".")[0])
-        for candidate in (
-            _rel_path_hit(node, parents.get(node)),
-            _merge_without_validate_hit(node),
-            _silent_except_hit(node),
-            _unseeded_sample_hit(node),
-        ):
-            if candidate is not None:
-                hits.append(candidate)
+        if (rel_hit := _rel_path_hit(node, parents.get(node))) is not None:
+            hits.append(rel_hit)
     hits.extend(_show_before_savefig_warnings(tree, text))
     external_roots = sorted(name for name in imported if _is_external(name, path, root))
     warnings = [msg for _, msg in sorted(hits, key=lambda item: item[0])]

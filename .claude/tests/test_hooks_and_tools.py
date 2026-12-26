@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / ".claude" / "hooks"))
 sys.path.insert(0, str(REPO_ROOT / ".claude" / "tools"))
 
+import ast_checks  # noqa: E402
 import check_notebook  # noqa: E402
 import common  # noqa: E402
 import nb_summary  # noqa: E402
@@ -134,15 +135,15 @@ def test_emit_post_tool_feedback_keeps_warnings_with_errors(
 def test_post_edit_warns_when_ruff_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "src" / "app.py"
     target.parent.mkdir()
-    target.write_text("x = 1\n", encoding="utf-8")
+    target.write_text("from datetime import datetime\nx = datetime.now()\n", encoding="utf-8")
     monkeypatch.setattr(post_edit, "find_project_tool", lambda root, tool: None)
     ctx = common.HookContext(root=tmp_path, file_path="src/app.py")
     err, warn = post_edit.check_edited_file(ctx)
     assert err == ""
     assert "ruff is not installed" in warn
+    assert "datetime.now()" in warn
 
 
-# --- common.py ---
 def test_parse_spec_status() -> None:
     assert common.parse_spec_status("- Status: draft\n## Goal") == "draft"
     assert common.parse_spec_status("Status: approved · Owner: me\n## Goal") == "approved"
@@ -475,3 +476,112 @@ def test_code_skeleton_passes_notebook_checks() -> None:
         [],
         [],
     )
+
+
+def test_ast_checks_merge_asof_and_wall_clock() -> None:
+    bad_asof = (
+        "pd.merge_asof(a, b, on='ts')\n"
+        "pd.merge_asof(a, b, on='ts', direction='forward')\n"
+        "pd.merge_asof(a, b, on='ts', direction='nearest')\n"
+        "pd.merge_asof(a, b, on='ts', direction=None)\n"
+    )
+    warns = ast_checks.check_python_source(bad_asof, include_src_checks=False)
+    assert len(warns) == 4
+    assert all('merge_asof() without direction="backward"' in w for w in warns)
+
+    bad_none_and_ignore = (
+        "df.merge(b, on='id', validate=None)\n"
+        "train_test_split(X, y, random_state=None)\n"
+        "df.sample(5, random_state=None)\n"
+        "repo.merge(branch)  # ast-checks: ignore\n"
+    )
+    none_warns = ast_checks.check_python_source(bad_none_and_ignore, include_src_checks=False)
+    assert len(none_warns) == 3
+    assert any("validate=" in w for w in none_warns)
+    assert any("train_test_split() without random_state=" in w for w in none_warns)
+    assert any("sample() without random_state=" in w for w in none_warns)
+
+    ok_asof = (
+        "pd.merge_asof(a, b, on='ts', direction='backward')\n"
+        "pd.merge_asof(a, b, on='ts', direction=dir_var)\n"
+        "pd.merge_asof(a, b, **kwargs)\n"
+    )
+    assert ast_checks.check_python_source(ok_asof, include_src_checks=False) == []
+
+    clock_src = (
+        "from datetime import datetime as dt_cls\n"
+        "x = datetime.now()\n"
+        "y = dt.datetime.utcnow()\n"
+        "z = date.today()\n"
+        "a = dt_cls.now()\n"
+        "b = pd.Timestamp.now()\n"
+        "c = datetime.today()\n"
+    )
+    assert ast_checks.check_python_source(clock_src, include_src_checks=False) == []
+    clock_warns = ast_checks.check_python_source(clock_src, include_src_checks=True)
+    assert len(clock_warns) == 6
+    assert any("datetime.now()" in w for w in clock_warns)
+    assert any("datetime.utcnow()" in w for w in clock_warns)
+    assert any("date.today()" in w for w in clock_warns)
+    assert any("dt_cls.now()" in w for w in clock_warns)
+    assert any("Timestamp.now()" in w for w in clock_warns)
+    assert any("datetime.today()" in w for w in clock_warns)
+
+
+def test_post_edit_ast_checks_on_src_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(post_edit, "find_project_tool", lambda root, tool: "/fake/ruff")
+    monkeypatch.setattr(post_edit, "run_ruff", lambda root, target, ruff_exe=None: (False, []))
+
+    bad_src = tmp_path / "src" / "job.py"
+    bad_src.parent.mkdir()
+    bad_src.write_text(
+        "from datetime import date, datetime\n"
+        "import pandas as pd\n"
+        "def run(a, b):\n"
+        "    d = datetime.now()\n"
+        "    t = date.today()\n"
+        "    m = a.merge(b, on='id')\n"
+        "    n = pd.merge_asof(a, b, on='ts')\n"
+        "    try:\n"
+        "        s = a.sample(5)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return d, t, m, n, s\n",
+        encoding="utf-8",
+    )
+    err, warn = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="src/job.py")
+    )
+    assert err == ""
+    assert "Code warnings in src/job.py:" in warn
+    assert "datetime.now()" in warn
+    assert "date.today()" in warn
+    assert "validate=" in warn
+    assert 'merge_asof() without direction="backward"' in warn
+    assert "sample() without random_state=" in warn
+    assert "Silent except" in warn
+
+    clean_src = tmp_path / "src" / "clean.py"
+    clean_src.write_text(
+        "import pandas as pd\n"
+        "def run(a, b, run_date):\n"
+        "    m = a.merge(b, on='id', validate='m:1')\n"
+        "    n = pd.merge_asof(a, b, on='ts', direction='backward')\n"
+        "    s = a.sample(5, random_state=42)\n"
+        "    return run_date, m, n, s\n",
+        encoding="utf-8",
+    )
+    err_clean, warn_clean = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="src/clean.py")
+    )
+    assert err_clean == ""
+    assert warn_clean == ""
+
+    test_file = tmp_path / "tests" / "test_job.py"
+    test_file.parent.mkdir()
+    test_file.write_text("from datetime import datetime\nx = datetime.now()\n", encoding="utf-8")
+    err_t, warn_t = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="tests/test_job.py")
+    )
+    assert err_t == ""
+    assert warn_t == ""

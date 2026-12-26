@@ -13,7 +13,7 @@ Build `docs/presentations/<name>.pptx` via `scripts/deck.py` in `auto` (you draf
 
 1. **Gather sources.** Check which repo files (reports, specs, research briefs, `docs/figures/`, or notebooks via `notebooks/py/<NN-name>.py` + `uv run --no-sync python .claude/tools/nb_summary.py notebooks/<NN-name>.ipynb`) or user-provided notes/topics to use. If multiple candidate sources exist and the selection is unclear, ask via `AskUserQuestion` (multi-select when combining) before proceeding; note key concepts, numbers, tables, caveats, figure paths, and useful code snippets.
 
-2. **Setup (interactive, not a text list).** Ask only for what isn't already stated (use `AskUserQuestion` per `CLAUDE.md`; split across turns if needed, deferring theme/deck name to outline confirmation if needed):
+2. **Setup (interactive, not a text list).** Ask only for what isn't already stated (use `AskUserQuestion`, putting a recommended option first only when a clear default exists; split across turns if needed, deferring theme/deck name to outline confirmation if needed):
    - **Mode:** `auto` (agent drafts outline) or `guided` (user leads slide selection) — never default silently.
    - **Goal & style:** `project update`, `technical deep-dive`, `executive decision`, `study / teaching`, or `paper walkthrough` (or custom audience/tone).
    - **Size:** `short (~5–8 slides / ~10 min)`, `standard (~10–15 slides / ~20 min)`, or `deep (~15–25 slides / ~30+ min)`.
