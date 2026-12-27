@@ -1,6 +1,6 @@
-# Data Science & ML Engineering Workflow Starter Pack for Claude Code
+# Data Science & ML Engineering Workflow Starter Pack
 
-A spec-driven workflow starter pack for Data Science and ML Engineering projects built for **Claude Code**.
+A spec-driven workflow starter pack for Data Science and ML Engineering built on open agent standards (`AGENTS.md` + `.agents/skills/`), working across **Claude Code**, **Antigravity (`agy`)**, **GitHub Copilot**, **Codex**, **Cursor**, and similar coding agents.
 
 $$
 [\textbf{Brainstorm}] \longrightarrow \textbf{Spec} \longrightarrow \textbf{Code} \longleftrightarrow \textbf{Run} \longrightarrow \textbf{Closeout}
@@ -20,7 +20,7 @@ Click **Use this template → Create a new repository**, then initialize your wo
 git clone <your-new-repo-url> my-ds-project && cd my-ds-project
 uv sync                                                # JupyterLab, Jupytext, nbstripout, Ruff, Pytest
 uv run nbstripout --install --attributes .gitattributes
-rm -rf .claude/tests                                   # optional: remove starter-pack tests
+rm -rf .agents/tests                                   # optional: remove starter-pack tests
 uv run jupyter lab
 ```
 
@@ -32,13 +32,13 @@ Optional: run `uv sync --group docs` if you plan to export `.docx` reports or `.
 ```bash
 git clone https://github.com/rodrigoparente/spec-driven-ds.git my-ds-project
 cd my-ds-project
-rm -rf .git .claude/tests
+rm -rf .git .agents/tests
 git init
 ```
 
 </details>
 
-Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
+Open the repo in **Claude Code**, **Antigravity (`agy`)**, **GitHub Copilot**, **Codex**, or **Cursor** and start in plain language (or `/<skill>`):
 - *"Let's brainstorm how to approach dataset X / problem Y"*
 - *"Write a spec to explore the data in table X"*
 - *"Build a baseline model against the approved spec and evaluate it"*
@@ -47,15 +47,15 @@ Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 
 ## How It Works
 
-- **Stage-gated control:** `brainstorm` (optional; ends in chat, single-spec brief, or numbered `plans/<NN-name>.md`) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) ↔ **Run** (you execute notebooks, training, and entrypoints; Claude triages fresh outputs & figures) → **Closeout** (single path for all specs), with `report` as an optional decision-memo add-on and `/review` available anytime for an isolated read-only audit. Full rules live in [CLAUDE.md](CLAUDE.md).
-- **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files; auto-format/lint Python edits; sync notebooks; run shared AST checks (`.claude/tools/ast_checks.py`, both via hooks and CLI) across `notebooks/py/` and `src/` (`.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, plus wall-clock `datetime.now()`/`utcnow()`/`today()` and `date.today()` in `src/`; suppress false positives with `# ast-checks: ignore`); lint spec and plan hygiene; and surface missing tools, active plans, or open/executed specs on session start.
+- **Stage-gated control:** `brainstorm` (optional; ends in chat, single-spec brief, or numbered `plans/<NN-name>.md`) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) ↔ **Run** (you execute notebooks, training, and entrypoints; the agent triages fresh outputs & figures) → **Closeout** (single path for all specs), with `report` as an optional decision-memo add-on and `/review` available anytime for an isolated read-only audit. Full rules live in [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports `@AGENTS.md` for Claude Code).
+- **Git-friendly notebooks:** The agent edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
+- **Built-in guardrails:** Shared Python hooks in `.agents/hooks/` back both **Claude Code** (`.claude/settings.json`) and **Antigravity (`agy`)** (`.agents/hooks.json`) to block `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` access, run post-edit lint/sync/spec checks, and surface missing tools, active plans, or open/executed specs on session start. Shared tools in `.agents/tools/` (`ast_checks.py`, `check_notebook.py`, `nb_summary.py`) work via CLI in every agent — catching `.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, and wall-clock `datetime.now()`/`utcnow()`/`today()` / `date.today()` in `src/` (suppress false positives with `# ast-checks: ignore`).
 
 ---
 
 ## Skills
 
-Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
+Skills live in `.agents/skills/` (symlinked at `.claude/skills` for Claude Code) and auto-load when matched (or via `/<name>` where supported):
 
 | Skill | Role | Deliverable |
 |---|---|---|
@@ -68,7 +68,7 @@ Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
 | `presentation` | Editable `.pptx` slide deck (`--group docs`; `auto` or `guided`) | `docs/presentations/<name>.pptx` |
 | `code-graph` | Static AST map of DAGs, notebooks, CLI/API handlers, and scripts | `docs/code-graph/<name>.html` & `.md` |
 
-Companion `ml-playbook` (`.claude/skills/ml-playbook/`, `user-invocable: false`) holds **9 medium-agnostic cards** (`01`–`06` analytical/DS lifecycle: framing, data audit, data prep, modeling, evaluation/triage, experimentation; `07`–`09` engineering/MLE track: system design, reliability/delivery, observability/maintenance). Each card shares one structure (`Key Questions`, `Standards & Traps`, `Spec & Checks`) and is consulted on demand inside workflow stages and `review`.
+Companion `ml-playbook` (`.agents/playbook/README.md`, kept outside `skills/` so no agent invokes it standalone) holds **9 medium-agnostic cards** (`01`–`06` analytical/DS lifecycle: framing, data audit, data prep, modeling, evaluation/triage, experimentation; `07`–`09` engineering/MLE track: system design, reliability/delivery, observability/maintenance). Each card shares one structure (`Key Questions`, `Standards & Traps`, `Spec & Checks`) and is consulted on demand inside workflow stages and `review`.
 
 ---
 
@@ -113,4 +113,4 @@ The workflow's stage gates, human-first checks, and intent/rationale rules are g
 
 ---
 
-*Maintaining this template? Run `uv run --no-sync pytest .claude/tests` and `uv run --no-sync ruff check . && uv run --no-sync ruff format --check .`.*
+*Maintaining this template? Run `uv run --no-sync pytest .agents/tests` and `uv run --no-sync ruff check . && uv run --no-sync ruff format --check .`.*
