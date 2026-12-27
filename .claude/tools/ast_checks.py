@@ -1,13 +1,21 @@
 """Shared stdlib-only AST checks for DS notebooks and production Python modules.
 
-Add `# ast-checks: ignore` on a line to suppress a heuristic warning on non-pandas objects.
+CLI usage:
+  uv run --no-sync python .claude/tools/ast_checks.py <path> [...] [--no-src-checks] [--strict]
+
+Add `# ast-checks: ignore` on a line to suppress a heuristic warning on non-pandas objects
+or intentional wall-clock logging/audit timestamps.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
+import sys
+from pathlib import Path
 
 IGNORE_MARKER = "ast-checks: ignore"
+_SKIP_DIRS = {"__pycache__", ".venv", "venv"}
 
 
 def call_name(node: ast.AST | None) -> str:
@@ -219,3 +227,96 @@ def check_python_source(text: str, *, include_src_checks: bool = False) -> list[
         return []
     hits = collect_ast_warnings(tree, include_src_checks=include_src_checks, source_text=text)
     return [msg for _, msg in sorted(hits, key=lambda item: item[0])]
+
+
+def iter_python_files(paths: list[str]) -> tuple[list[Path], list[str]]:
+    """Expand file/directory arguments into deduplicated `.py` paths and error messages."""
+    files: list[Path] = []
+    seen: set[Path] = set()
+    errors: list[str] = []
+    for raw in paths:
+        target = Path(raw)
+        if not target.exists():
+            errors.append(f"Path not found: {raw}")
+            continue
+        if target.is_file():
+            if target.suffix != ".py":
+                errors.append(f"Expected a Python file or directory, got: {raw}")
+                continue
+            resolved = target.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                files.append(target)
+            continue
+        if target.is_dir():
+            for child in sorted(target.rglob("*.py")):
+                rel_parts = child.relative_to(target).parts
+                if any(part in _SKIP_DIRS for part in rel_parts):
+                    continue
+                resolved = child.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    files.append(child)
+    return files, errors
+
+
+def _display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Run shared DS/MLE AST heuristic checks on Python files or directories."
+    )
+    parser.add_argument("paths", nargs="+", help="Python file(s) or directory(ies) to scan")
+    parser.add_argument(
+        "--no-src-checks",
+        action="store_true",
+        help="Skip src/-only wall-clock checks (datetime.now/utcnow/today, date.today)",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero if any AST warnings are found",
+    )
+    args = parser.parse_args(argv)
+    files, errors = iter_python_files(args.paths)
+    for err in errors:
+        print(f"ERROR: {err}", file=sys.stderr)
+
+    include_src = not args.no_src_checks
+    warning_count = 0
+    files_with_warnings = 0
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(f"Failed to read {path}: {exc}")
+            print(f"ERROR: Failed to read {path}: {exc}", file=sys.stderr)
+            continue
+        warnings = check_python_source(text, include_src_checks=include_src)
+        if warnings:
+            files_with_warnings += 1
+            warning_count += len(warnings)
+            label = _display_path(path)
+            for msg in warnings:
+                print(f"WARNING: {label}: {msg}")
+
+    if warning_count:
+        print(
+            f"ast_checks: {warning_count} warning(s) across "
+            f"{files_with_warnings}/{len(files)} file(s)"
+        )
+    elif not errors:
+        print(f"ast_checks: ok ({len(files)} file(s) checked)")
+
+    if errors or (args.strict and warning_count):
+        sys.exit(1)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

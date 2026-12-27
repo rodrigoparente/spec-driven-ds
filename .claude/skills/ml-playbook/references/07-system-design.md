@@ -1,6 +1,6 @@
 # 07 — System Design & Contracts
 
-Design the simplest reliable software architecture and interface contracts for any system others run, schedule, call, or view. Keep engineering proportional to consumer risk.
+Design the simplest reliable software architecture and interface contracts for pipelines, services, jobs, CLIs, and reusable modules. Keep engineering proportional to consumer risk.
 
 ## Key Questions
 

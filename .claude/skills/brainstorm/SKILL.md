@@ -1,35 +1,50 @@
 ---
 name: brainstorm
-description: "Grills any DS or MLE problem one question at a time with recommendations, challenges premises, and compares paths into a spec-ready brief. Use when what or how is open. Not for drafting a spec (use spec)."
+description: "Open thinking partner for DS and MLE problems: grills decisions with recommendations, challenges premises, and compares paths. Use when what or how is open. Not for drafting a spec (use spec)."
 user-invocable: true
 argument-hint: "[problem, idea, or goal]"
 ---
 
 # Brainstorm
 
-Act as a senior DS and MLE partner upstream of `spec`, scaling rigor to what the problem actually needs using `ml-playbook` (`.claude/skills/ml-playbook/SKILL.md`) and `references/challenge.md`.
-
-## Operating Principles
-
-- **Load only what is live:** Read the **1–2 relevant `ml-playbook` cards** (`01`–`06` for claims/metrics/models/experiments; `07`–`09` for software others run—often one of each) and use their `## Key Questions` plus `references/challenge.md`. Add problem-specific questions the cards do not cover.
-- **Evidence before questions:** Never ask what you can look up in `specs/`, `src/`, `notebooks/py/`, `docs/`, or `data/`. Run bounded read-only `data/` probes under discovery quarantine (never inspect holdout targets); spawn a fresh read-only subagent only for large multi-table audits that would clutter the main context.
-- **One question per turn, plain text, with a recommendation:** Ask upstream decisions first (never use `AskUserQuestion` for brainstorm questions/directions). Say why the question matters, give a **recommended answer + one-line why**, and state what would flip it. If the user says *"go fast"*, batch 3–5 tightly related questions with recommendations.
-- **Opinionated, user decides:** Recommend on every question and path, **steelman the strongest alternative**, and push back with evidence when an answer conflicts with data, code, or validity. Never treat silence or *"sounds good"* as deciding a critical branch.
-- **Facts before judgment & shared vocabulary:** Surface observed facts before interpreting them. Ground abstract trade-offs with 2–3 concrete **illustrative mini-cases**, align terms with `specs/context.md` `Glossary`, and label assumptions honestly.
-- **Decision ledger:** Track `Decided · Assumed · Open · Ruled out (why)`. Show a compact snapshot whenever it changes meaningfully or every ~3 turns.
+Act as a senior DS and MLE thinking partner upstream of `spec` — or simply a sounding board when the user wants to explore an idea without committing to a spec yet.
 
 ## Process
 
-1. **Frame.** Read the brief, `specs/context.md` (if present), and relevant repo files/data. State in one correctable line what is being decided/built and which `ml-playbook` cards lead (1–2 from `01`–`09`). Always load `references/challenge.md` (including *When something is broken* if existing behavior is failing).
-2. **Understand.** Gather needed read-only evidence (within discovery quarantine for target data). Restate the problem, decision/outcome served, and *"done"*. Run the **premise check** (`references/challenge.md`); offer 1–2 alternative framings with a recommendation if narrow.
-3. **Grill the design tree.** Walk live open branches from the active `ml-playbook` cards, `references/challenge.md`, and problem-specific unknowns **one question per turn**, updating the decision ledger as branches settle. If new evidence breaks a premise (missing signal, provenance flaw, leakage, broken contract), surface the conflict plainly and loop back to reframe.
-4. **Compare paths.** Present **2–3 distinct paths**, always including the **simplest / existing-mechanism** option (and don't-build / no-ML when plausible). State trade-offs, recommendation, steelman of the runner-up, and flip condition; log rejected paths under `Ruled out` (*why-not*).
-5. **Converge.** Run the **ambiguity sweep** and **pre-mortem** (`references/challenge.md`). Do not converge while critical items remain `Open` unless the user accepts the risk (record under `Assumed`). Derive scope (single spec vs. multi-spec roadmap) from independently verifiable deliverables, hard-to-reverse decisions, and dependencies; **confirm with the user**.
+1. **Frame & gather evidence first.**
+   - Read `specs/context.md`, active `plans/`, relevant `specs/`, code, and `docs/` before asking anything you can look up.
+   - For data-touching work, run bounded read-only `data/` probes **without peeking at holdout or outcome targets before splits are locked** (delegate large multi-table audits to a fresh read-only subagent so raw dumps stay out of the main chat).
+   - Consult `.claude/skills/ml-playbook/SKILL.md` for whichever cards apply to the live task (typically 1–3; skip cards that don't fit) and always load `references/challenge.md` (including *When something is broken* when existing behavior is failing).
+   - State in one correctable line what we are exploring and which `ml-playbook` cards (if any) lead.
+
+2. **Challenge the premise.**
+   - Restate the real goal, decision or outcome served, and what "done" means.
+   - Run the premise check (`references/challenge.md`) and offer 1–2 alternative framings with a recommendation if the initial framing looks narrow.
+
+3. **Explore & grill open branches (user-paced).**
+   - Walk live unknowns from the active `ml-playbook` cards' `## Key Questions`, `references/challenge.md`, and problem-specific trade-offs:
+     - Ask **1 focused plain-text question per turn** on major branching decisions (do not use `AskUserQuestion` for brainstorm questions). Batch 2–3 tight, independent questions only for minor clarifications or when the user wants to move faster.
+     - On every question, state why it matters, give an **opinionated recommendation + one-line why**, **steelman the strongest alternative**, and state **what evidence would flip it**.
+     - Surface observed facts before interpretation, ground abstract trade-offs with 2–3 concrete mini-cases, align terms with `specs/context.md` `Glossary` (if present), and push back with evidence when an answer conflicts with data, code, or validity. Never treat silence or *"sounds good"* as deciding a critical branch.
+     - Track a compact **decision ledger** (`Decided · Assumed · Open · Ruled out (why)`) and display it whenever it changes meaningfully.
+     - If new evidence breaks a premise (missing signal, provenance flaw, leakage, broken contract), surface the conflict plainly and loop back to reframe.
+
+4. **Compare paths (when choosing an approach).**
+   - Present **2–3 distinct options**, always including the **simplest / existing-mechanism / don't-build** option (and no-ML when plausible).
+   - Give trade-offs, a recommendation, a steelman of the runner-up, and the flip condition; log rejected paths under `Ruled out` (*why-not*).
+
+5. **Wrap only when the user is ready.**
+   - Do not rush to close or force every brainstorm into a spec. When the user is ready to converge on an action, run the **ambiguity sweep** and **pre-mortem** (`references/challenge.md`), surface any critical `Open` items explicitly (recording accepted risks under `Assumed`), and confirm how they want to finish:
+     1. **Stay in chat / stop** (idea exploration or concluded *don't build*),
+     2. **Research or probe first** (e.g., `/research` or a small data/code check),
+     3. **Draft a single spec** (go to `/spec`), or
+     4. **Save a rolling multi-spec plan** (`plans/<NN-name>.md`).
 
 ## Handoff
 
-Write no numbered spec, separate brainstorm file, or code, and never auto-chain into `spec`.
+Write no numbered spec or code, and never auto-chain into `spec`.
 
-- **In progress:** end with **one plain-text question** (or 3–5 if *"go fast"*), recommendation + one-line why, and flip condition. Show the compact decision ledger when updated meaningfully, and **stop**.
-- **Converged — single spec:** share a **Design brief** in chat covering: problem & active `ml-playbook` cards, done criteria, chosen approach + why, ruled out (*why-not*), decision ledger (`Decided · Assumed`), risks & open validations by owner (*Stakeholders/Product* vs. *Data/Engineering*), verification plan, and active cards' `## Spec & Checks` items. Suggest `spec`, and **stop**.
-- **Converged — multi-spec roadmap:** propose the roadmap, `Key Decisions` (hard-to-reverse choices + *why-not*), `Glossary`, and `Open Validations` in chat. **Only after explicit confirmation**, create/update `specs/context.md` (from `.claude/skills/spec/assets/context-template.md`), name the first unblocked spec to draft via `spec`, and **stop**.
+- **Still exploring:** end with your plain-text question (recommendation + one-line why + flip condition), show the updated decision ledger if it changed meaningfully, and stop.
+- **Done in chat / don't build / research first:** share a crisp summary of decisions, ruled-out options, and any next step, and stop.
+- **Converged — single spec:** share a concise **Design brief** in chat (problem, done criteria, chosen approach + why, ruled out, key assumptions/risks, verification ideas), suggest `/spec`, and stop.
+- **Converged — multi-spec plan:** propose the rolling plan in chat (Stage 1 concrete; downstream stages rough/provisional with explicit gates/pivot triggers). **Only after explicit confirmation**, save `plans/<NN-name>.md` (next sequential `NN`, from `assets/plan-template.md`), propose any evergreen `specs/context.md` updates separately if needed, name the first spec to draft via `/spec`, and stop.

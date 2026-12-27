@@ -8,7 +8,7 @@ user-invocable: false
 
 Single canonical source of DS and MLE standards consulted inside active workflow stages (`brainstorm`, `spec`, `code`, `review`, `report`).
 
-Load **only the 1–2 cards** relevant to the live task (often one DS card + one MLE card on hybrid work). Never run standalone, replace a workflow skill, add a handoff, or override `specs/<NN-name>.md` or execution boundaries. Each card follows the same three sections: `Key Questions` (`brainstorm`), `Standards & Traps` (`code`/`review`/`report`), and `Spec & Checks` (`spec`).
+Consult whichever cards apply to the live task (typically 1–3; skip cards that don't fit). Treat each card's `## Spec & Checks` as a rigor floor — add task-specific engineering or domain checks as needed. Never run standalone, replace a workflow skill, add a handoff, or override `specs/<NN-name>.md` or execution boundaries. Each card follows the same three sections: `Key Questions` (`brainstorm`), `Standards & Traps` (`code`/`review`/`report`), and `Spec & Checks` (`spec`).
 
 | Card | Load when working on… | Typical stages |
 |---|---|---|

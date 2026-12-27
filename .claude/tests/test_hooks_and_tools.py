@@ -144,10 +144,17 @@ def test_post_edit_warns_when_ruff_missing(tmp_path: Path, monkeypatch: pytest.M
     assert "datetime.now()" in warn
 
 
-def test_parse_spec_status() -> None:
+def test_parse_spec_and_plan_status() -> None:
     assert common.parse_spec_status("- Status: draft\n## Goal") == "draft"
     assert common.parse_spec_status("Status: approved · Owner: me\n## Goal") == "approved"
-    assert common.parse_spec_status("Status: done\n## Goal") is None
+    assert common.parse_spec_status("Status: done\n## Goal") == "done"
+    assert common.parse_spec_status("Status: in-progress\n## Goal") is None
+    assert common.parse_spec_status("# No status\n## Goal") is None
+
+    assert common.parse_plan_status("- Status: active\n## Goal") == "active"
+    assert common.parse_plan_status("Status: done\n## Goal") == "done"
+    assert common.parse_plan_status("Status: dropped\n## Goal") == "dropped"
+    assert common.parse_plan_status("Status: draft\n## Goal") is None
 
 
 # --- check_notebook.py ---
@@ -441,11 +448,69 @@ def test_post_edit_spec_lint(tmp_path: Path) -> None:
     assert err2 == ""
     assert warn2 == ""
 
+    done_spec = specs_dir / "04-done.md"
+    done_spec.write_text("# 04-done\n\n- Status: done\n\n## Goal\nDone.\n", encoding="utf-8")
+    err_done, warn_done = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="specs/04-done.md")
+    )
+    assert err_done == ""
+    assert warn_done == ""
 
-def test_session_start_ready_to_report(tmp_path: Path) -> None:
+    missing_status_spec = specs_dir / "05-missing-status.md"
+    missing_status_spec.write_text("# 05-missing\n\n## Goal\nOops.\n", encoding="utf-8")
+    err_ms, warn_ms = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="specs/05-missing-status.md")
+    )
+    assert err_ms == ""
+    assert "missing a valid Status header" in warn_ms
+
+    plans_dir = tmp_path / "plans"
+    plans_dir.mkdir()
+    bad_plan = plans_dir / "01-init.md"
+    bad_plan.write_text(
+        "# 01-init\n\n- Status: draft\n\n## Goal\nTBD later.\n",
+        encoding="utf-8",
+    )
+    err_bp, warn_bp = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="plans/01-init.md")
+    )
+    assert err_bp == ""
+    assert "missing a valid Status header" in warn_bp
+    assert "TBD" in warn_bp
+
+    clean_plan = plans_dir / "02-clean.md"
+    clean_plan.write_text(
+        "# 02-clean\n\n- Status: active\n\n<!-- TBD in comment -->\n## Goal\nReady.\n",
+        encoding="utf-8",
+    )
+    err_cp, warn_cp = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="plans/02-clean.md")
+    )
+    assert err_cp == ""
+    assert warn_cp == ""
+
+    dropped_plan = plans_dir / "03-dropped.md"
+    dropped_plan.write_text(
+        "# 03-dropped\n\n- Status: dropped\n\n## Goal\nTBD\n",
+        encoding="utf-8",
+    )
+    err_dp, warn_dp = post_edit.check_edited_file(
+        common.HookContext(root=tmp_path, file_path="plans/03-dropped.md")
+    )
+    assert err_dp == ""
+    assert warn_dp == ""
+
+
+def test_session_start_plans_open_and_executed_specs(tmp_path: Path) -> None:
+    (tmp_path / "plans").mkdir()
     (tmp_path / "specs").mkdir()
     (tmp_path / "notebooks").mkdir()
     (tmp_path / "docs" / "reports").mkdir(parents=True)
+
+    (tmp_path / "plans" / "01-active.md").write_text(
+        "- Status: active\n## Goal\n", encoding="utf-8"
+    )
+    (tmp_path / "plans" / "02-done.md").write_text("- Status: done\n## Goal\n", encoding="utf-8")
 
     (tmp_path / "specs" / "01-run.md").write_text("- Status: approved\n## Goal\n", encoding="utf-8")
     (tmp_path / "specs" / "02-reported.md").write_text(
@@ -454,6 +519,7 @@ def test_session_start_ready_to_report(tmp_path: Path) -> None:
     (tmp_path / "specs" / "03-unrun.md").write_text(
         "- Status: approved\n## Goal\n", encoding="utf-8"
     )
+    (tmp_path / "specs" / "04-done.md").write_text("- Status: done\n## Goal\n", encoding="utf-8")
 
     executed_nb = {"cells": [{"cell_type": "code", "execution_count": 1, "outputs": []}]}
     unrun_nb = {"cells": [{"cell_type": "code", "execution_count": None, "outputs": []}]}
@@ -464,9 +530,11 @@ def test_session_start_ready_to_report(tmp_path: Path) -> None:
     (tmp_path / "notebooks" / "03-unrun.ipynb").write_text(json.dumps(unrun_nb), encoding="utf-8")
     (tmp_path / "docs" / "reports" / "02-reported.md").write_text("# Report\n", encoding="utf-8")
 
+    assert session_start._active_plans(tmp_path) == ["01-active"]
     summaries, approved = session_start._open_specs(tmp_path)
     assert len(summaries) == 3
-    assert session_start._ready_to_report(tmp_path, approved) == ["01-run"]
+    assert all("04-done" not in s for s in summaries)
+    assert session_start._executed_open_specs(tmp_path, approved) == ["01-run"]
 
 
 def test_code_skeleton_passes_notebook_checks() -> None:
@@ -585,3 +653,54 @@ def test_post_edit_ast_checks_on_src_only(tmp_path: Path, monkeypatch: pytest.Mo
     )
     assert err_t == ""
     assert warn_t == ""
+
+
+def test_ast_checks_cli(tmp_path: Path) -> None:
+    script = str(REPO_ROOT / ".claude" / "tools" / "ast_checks.py")
+
+    clean_dir = tmp_path / "clean"
+    clean_dir.mkdir()
+    (clean_dir / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    res_ok = subprocess.run(
+        [sys.executable, script, str(clean_dir)], capture_output=True, text=True, check=False
+    )
+    assert res_ok.returncode == 0
+    assert "ok (1 file(s) checked)" in res_ok.stdout
+
+    warn_dir = tmp_path / "warn"
+    warn_dir.mkdir()
+    (warn_dir / "job.py").write_text(
+        "from datetime import datetime\nx = datetime.now()\n", encoding="utf-8"
+    )
+    res_warn = subprocess.run(
+        [sys.executable, script, str(warn_dir)], capture_output=True, text=True, check=False
+    )
+    assert res_warn.returncode == 0
+    assert "WARNING:" in res_warn.stdout
+    assert "datetime.now()" in res_warn.stdout
+
+    res_strict = subprocess.run(
+        [sys.executable, script, "--strict", str(warn_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_strict.returncode == 1
+
+    res_no_src = subprocess.run(
+        [sys.executable, script, "--no-src-checks", "--strict", str(warn_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_no_src.returncode == 0
+    assert "ok (1 file(s) checked)" in res_no_src.stdout
+
+    res_missing = subprocess.run(
+        [sys.executable, script, str(tmp_path / "does_not_exist.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_missing.returncode == 1
+    assert "Path not found" in res_missing.stderr

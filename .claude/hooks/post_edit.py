@@ -16,12 +16,14 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 from ast_checks import check_python_source  # noqa: E402
 from common import (  # noqa: E402
+    PLAN_FILE_RE,
     SPEC_FILE_RE,
     HookContext,
     emit_post_tool_feedback,
     find_project_tool,
     find_venv_tool,
     parse_payload,
+    parse_plan_status,
     parse_spec_status,
     run_ruff,
 )
@@ -67,8 +69,14 @@ def _check_spec(rel: str, target: Path) -> tuple[str, str]:
     except (OSError, UnicodeDecodeError):
         return ("", "")
     status = parse_spec_status(text)
-    if status is None:
+    if status == "done":
         return ("", "")
+    if status is None:
+        return (
+            "",
+            f"Spec warnings in {rel}:\n- {rel} is missing a valid Status header "
+            "(expected draft, approved, or done).",
+        )
 
     stripped = _COMMENT_RE.sub("", text)
     warnings: list[str] = []
@@ -86,6 +94,31 @@ def _check_spec(rel: str, target: Path) -> tuple[str, str]:
 
     if warnings:
         return ("", f"Spec warnings in {rel}:\n" + "\n".join(f"- {w}" for w in warnings))
+    return ("", "")
+
+
+def _check_plan(rel: str, target: Path) -> tuple[str, str]:
+    try:
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ("", "")
+    status = parse_plan_status(text)
+    if status in ("done", "dropped"):
+        return ("", "")
+
+    stripped = _COMMENT_RE.sub("", text)
+    warnings: list[str] = []
+    if status is None:
+        warnings.append(
+            f"{rel} is missing a valid Status header (expected active, done, or dropped)."
+        )
+    if _TBD_RE.search(stripped):
+        warnings.append(
+            f"{rel} contains `TBD` placeholder(s); replace with concrete values or mark provisional."
+        )
+
+    if warnings:
+        return ("", f"Plan warnings in {rel}:\n" + "\n".join(f"- {w}" for w in warnings))
     return ("", "")
 
 
@@ -138,6 +171,8 @@ def check_edited_file(ctx: HookContext) -> tuple[str, str]:
         return ("", "")
     if rel.startswith("specs/") and SPEC_FILE_RE.match(target.name):
         return _check_spec(rel, target)
+    if rel.startswith("plans/") and PLAN_FILE_RE.match(target.name):
+        return _check_plan(rel, target)
     if not rel.endswith(".py"):
         return ("", "")
 

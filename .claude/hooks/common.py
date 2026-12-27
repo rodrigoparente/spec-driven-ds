@@ -12,18 +12,29 @@ from pathlib import Path
 from typing import Any
 
 SPEC_FILE_RE = re.compile(r"^\d{2}-.+\.md$")
+PLAN_FILE_RE = re.compile(r"^\d{2}-.+\.md$")
 
 
-def parse_spec_status(text: str) -> str | None:
-    """Return `draft` or `approved` from a spec's header (before `## `), else None."""
+def _parse_header_status(text: str, allowed: tuple[str, ...]) -> str | None:
+    """Return status from a markdown header (before `## `) when in `allowed`, else None."""
     for raw in text.splitlines():
         if raw.startswith("## "):
             break
         line = raw.strip().lstrip("-* ").replace("*", "").replace("`", "")
         if line.lower().startswith("status:"):
             value = line.split(":", 1)[1].split("·", 1)[0].strip().lower()
-            return value if value in ("draft", "approved") else None
+            return value if value in allowed else None
     return None
+
+
+def parse_spec_status(text: str) -> str | None:
+    """Return `draft`, `approved`, or `done` from a spec's header (before `## `), else None."""
+    return _parse_header_status(text, ("draft", "approved", "done"))
+
+
+def parse_plan_status(text: str) -> str | None:
+    """Return `active`, `done`, or `dropped` from a plan's header (before `## `), else None."""
+    return _parse_header_status(text, ("active", "done", "dropped"))
 
 
 @dataclass

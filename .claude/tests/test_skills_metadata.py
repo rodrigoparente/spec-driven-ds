@@ -53,6 +53,7 @@ STALE_TOKENS = (
     "ds-reviewer",
     "ds-hat.md",
     "mle-hat.md",
+    "spec-template.md",
     ".claude/agents/",
     "`diagnose`",
     ".agents/",
@@ -137,6 +138,9 @@ def test_review_skill_runs_forked_readonly() -> None:
     assert fm.get("context") == "fork"
     assert fm.get("user-invocable") == "true"
     assert "read-only" in fm.get("description", "").lower()
+    allowed = {t.strip() for t in fm.get("allowed-tools", "").split(",") if t.strip()}
+    assert {"Read", "Grep", "Glob", "Bash"}.issubset(allowed)
+    assert not ({"Edit", "Write", "NotebookEdit"} & allowed)
 
 
 def test_skill_frontmatter_envelope_and_trigger_descriptions() -> None:
@@ -177,5 +181,24 @@ def test_brainstorm_references_exist() -> None:
     brainstorm_dir = SKILLS_DIR / "brainstorm"
     refs_dir = brainstorm_dir / "references"
     assert {p.name for p in refs_dir.glob("*.md")} == {"challenge.md"}
+    assert (brainstorm_dir / "assets" / "plan-template.md").is_file()
     skill_text = (brainstorm_dir / "SKILL.md").read_text(encoding="utf-8")
     assert "references/challenge.md" in skill_text
+    assert "assets/plan-template.md" in skill_text
+
+
+def test_code_and_spec_assets_and_references_exist() -> None:
+    code_dir = SKILLS_DIR / "code"
+    assert (code_dir / "references" / "notebooks.md").is_file()
+    code_skill_text = (code_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert "references/notebooks.md" in code_skill_text
+
+    spec_dir = SKILLS_DIR / "spec"
+    spec_assets = spec_dir / "assets"
+    assert not (spec_assets / "spec-template.md").exists()
+    spec_skill_text = (spec_dir / "SKILL.md").read_text(encoding="utf-8")
+    for name in ("spec-ds.md", "spec-eng.md"):
+        assert (spec_assets / name).is_file()
+        assert f"assets/{name}" in spec_skill_text
+    assert (spec_assets / "context-template.md").is_file()
+    assert "## Roadmap" not in (spec_assets / "context-template.md").read_text(encoding="utf-8")

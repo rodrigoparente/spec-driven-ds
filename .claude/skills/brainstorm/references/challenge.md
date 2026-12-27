@@ -24,7 +24,7 @@ Core questioning moves for `brainstorm`. Use them across DS and MLE work, scalin
 ## When something is broken
 
 Applies whenever existing behavior, data output, or code fails:
-1. **Reproduce first:** pin the exact failing input or command, plus observed vs. expected output.
+1. **Reproduce first:** pin the exact failing input or command, plus observed vs. expected output (if reproducing requires running a full project entrypoint, hand off as `user run` per `CLAUDE.md`).
 2. **Competing root-cause hypotheses:** rank 2–3 plausible causes by evidence already seen and run the cheapest disproof first.
 3. **Read the code path & blast radius:** check callers, downstream tables/artifacts, and contracts (suggest `code-graph` when execution flow spans multiple modules, DAGs, or notebooks and isn't obvious).
 4. **Smallest root-cause fix vs. symptom patch:** fix the true root cause cleanly (no blanket `fillna(0)` / `dropna()` patches); park unrelated refactors separately.

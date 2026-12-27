@@ -7,7 +7,7 @@ argument-hint: "[NN-name]"
 
 # Report
 
-Write a focused, decision-first memo from verified outputs in `docs/reports/<NN-name>.md` (analytical, modeling, experimentation, or rollout readouts; optional for routine engineering specs that close out directly after verified `user run` checks). Never report unrun code, uninspected figures, or numbers from memory.
+Write a focused, decision-first memo from verified outputs in `docs/reports/<NN-name>.md` as an optional add-on before closeout whenever a run warrants a written readout. Never report unrun code, uninspected figures, or numbers from memory.
 
 ## Process
 
@@ -15,7 +15,7 @@ Write a focused, decision-first memo from verified outputs in `docs/reports/<NN-
    - **Notebooks:** run `uv run --no-sync python .claude/tools/nb_summary.py notebooks/<NN-name>.ipynb`. If unrun or unsaved (`Ctrl+S`), stop and ask the user to run/save it first.
    - **`src/` modules, scripts, or apps:** run `uv run --no-sync pytest` (if `tests/` exists) and inspect user-shared outputs and `data/` logs.
    - **Visual figure inspection (mandatory):** call `Read` on every saved `docs/figures/<NN-name>_*.png` referenced or produced by the run before interpreting it.
-   - Consult the relevant `ml-playbook` cards (`.claude/skills/ml-playbook/SKILL.md`: `05-evaluation-triage.md`, `01`/`06` for analytical or experimental memos, and `07`–`09` for rollout/delivery memos).
+   - Consult `.claude/skills/ml-playbook/SKILL.md` for whichever cards apply (e.g., `05` for evaluation/triage, `01`/`06` for framing or experiments, `07`–`09` for rollout/delivery).
    - **Human-first check:** if the user hasn't shared observations yet, ask one brief question (*"What stood out, surprised you, or felt off when you ran it?"*) and stop before drafting.
 
 2. **Draft `docs/reports/<NN-name>.md`** from `assets/report-template.md` (~1–2 pages, no padding; adapt or omit sections to fit the work):

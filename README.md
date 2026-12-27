@@ -3,10 +3,10 @@
 A spec-driven workflow starter pack for Data Science and ML Engineering projects built for **Claude Code**.
 
 $$
-\textbf{Spec} \longleftrightarrow \textbf{Code} \longrightarrow \textbf{Run} \longrightarrow \textbf{Report}
+[\textbf{Brainstorm}] \longrightarrow \textbf{Spec} \longrightarrow \textbf{Code} \longleftrightarrow \textbf{Run} \longrightarrow \textbf{Closeout}
 $$
 
-*(Optional pre-spec planner: `brainstorm`; on-demand audit: `review`; add-on skills: `research`, `presentation`, `code-graph`; companion playbook: `ml-playbook`.)*
+*(On-demand audit: `review`; add-on skills: `report`, `research`, `presentation`, `code-graph`; companion playbook: `ml-playbook`.)*
 
 ---
 
@@ -47,9 +47,9 @@ Open the repo in **Claude Code** and start in plain language (or `/<skill>`):
 
 ## How It Works
 
-- **Stage-gated control:** `brainstorm` (optional) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) → **Run** (you execute notebooks, training, and entrypoints) → `report` (decision memo; optional for routine engineering specs that close out directly after verified `user run` checks), with `/review` available anytime for an isolated read-only audit. Full rules live in [CLAUDE.md](CLAUDE.md).
+- **Stage-gated control:** `brainstorm` (optional; ends in chat, single-spec brief, or numbered `plans/<NN-name>.md`) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) ↔ **Run** (you execute notebooks, training, and entrypoints; Claude triages fresh outputs & figures) → **Closeout** (single path for all specs), with `report` as an optional decision-memo add-on and `/review` available anytime for an isolated read-only audit. Full rules live in [CLAUDE.md](CLAUDE.md).
 - **Git-friendly notebooks:** Claude edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files; auto-format/lint Python edits; sync notebooks; run shared AST checks (`.claude/tools/ast_checks.py`) across both `notebooks/py/` and `src/` (`.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, plus wall-clock `datetime.now()`/`utcnow()`/`today()` and `date.today()` in `src/`; suppress non-pandas false positives with `# ast-checks: ignore`); lint spec hygiene; and surface missing tools or open/executed specs on session start.
+- **Built-in guardrails:** `.claude/settings.json` and `.claude/hooks/` block access to `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` files; auto-format/lint Python edits; sync notebooks; run shared AST checks (`.claude/tools/ast_checks.py`, both via hooks and CLI) across `notebooks/py/` and `src/` (`.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, plus wall-clock `datetime.now()`/`utcnow()`/`today()` and `date.today()` in `src/`; suppress false positives with `# ast-checks: ignore`); lint spec and plan hygiene; and surface missing tools, active plans, or open/executed specs on session start.
 
 ---
 
@@ -59,11 +59,11 @@ Skills live in `.claude/skills/` and auto-load when matched (or via `/<name>`):
 
 | Skill | Role | Deliverable |
 |---|---|---|
-| `brainstorm` | Thinking partner: grills with recommendations, challenges premises, compares paths | Design brief (→ `spec`) or `specs/context.md` roadmap |
-| `spec` | Drafts a verifiable agreement using `ml-playbook` standards, sized to the work | `specs/<NN-name>.md` |
+| `brainstorm` | Thinking partner: grills with recommendations, challenges premises, compares paths | Chat brief (→ `spec`) or optional `plans/<NN-name>.md` |
+| `spec` | Drafts a verifiable agreement using DS or engineering templates & `ml-playbook` | `specs/<NN-name>.md` |
 | `code` | Implements approved specs cleanly + verifies with Ruff, Pytest & AST checks | `notebooks/`, `src/`, `tests/` |
-| `review` | Isolated read-only audit (`context: fork`) against spec & `ml-playbook` standards | Ranked findings in chat |
-| `report` | Human-first decision memo from verified runs (optional `.docx` via `--group docs`) | `docs/reports/<NN-name>.md` |
+| `review` | Isolated read-only audit (`context: fork`) of specs, diffs, notebooks, or reports | Ranked findings in chat |
+| `report` | Optional decision-memo add-on from verified runs (optional `.docx` via `--group docs`) | `docs/reports/<NN-name>.md` |
 | `research` | Web + arXiv/Semantic Scholar technical brief (`quick` or `deep`) | `docs/research/<NN-name>.md` |
 | `presentation` | Editable `.pptx` slide deck (`--group docs`; `auto` or `guided`) | `docs/presentations/<name>.pptx` |
 | `code-graph` | Static AST map of DAGs, notebooks, CLI/API handlers, and scripts | `docs/code-graph/<name>.html` & `.md` |
@@ -77,7 +77,8 @@ Companion `ml-playbook` (`.claude/skills/ml-playbook/`, `user-invocable: false`)
 Folders are created lazily as needed (layout exceptions go in `specs/<NN-name>.md`):
 
 ```text
-specs/          <NN-name>.md (draft | approved | done) & context.md (project overview)
+plans/          <NN-name>.md (optional rolling multi-spec plans: active | done | dropped)
+specs/          <NN-name>.md (draft | approved | done) & context.md (evergreen overview)
 notebooks/      experiments (notebooks/py/<NN-name>.py ↔ notebooks/<NN-name>.ipynb)
 src/            reusable Python modules and thin runnable entrypoints
 tests/          focused contract, smoke & regression tests (test_<name>.py)
