@@ -9,14 +9,6 @@ argument-hint: "[NN-name]"
 
 Implement or fix code for `specs/<NN-name>.md` cleanly, reproducibly, and strictly in scope (Python by default, or the language set in the spec).
 
-## Code Craft
-
-- **Separate pure logic from I/O:** Keep reusable transforms, validation, scoring, and domain logic importable in `src/` (testable on tiny fixtures) and keep CLI, job, and app entrypoints thin.
-- **Simple, direct code:** Favor flat control flow and small single-purpose functions over deep nesting or premature abstractions. Reuse existing repo patterns; avoid speculative config knobs, unused parameters, and dead code.
-- **Explicit boundaries & error handling:** Add type hints on public functions. Validate untrusted inputs at boundaries and fail loudly with clear errors (or explicit spec-approved fallbacks). Never silently swallow exceptions or coerce bad values to defaults, and skip redundant defensive clutter inside already-validated internals.
-- **Readable, scoped diffs:** Use clear domain names aligned with `specs/context.md` `Glossary` (if present). Comment *why* (invariants, non-obvious edge cases) rather than *what*, and touch only what the spec requires (park unrelated refactors in chat).
-- **High-signal tests:** Test behavior and contracts at public seams (happy path, boundary/empty/bad inputs, determinism/idempotency/parity) with small deterministic fixtures rather than fragile internal mocks. On bug fixes, write a failing repro test first when practical.
-
 ## Process
 
 1. **Check the gate & load context.**
@@ -37,7 +29,7 @@ Implement or fix code for `specs/<NN-name>.md` cleanly, reproducibly, and strict
 
 4. **Follow the spec; do not edit it.** If an assumption or contract breaks (missing column, anomaly, better approach), stop and propose the exact spec edit per `CLAUDE.md`. If it invalidates the direction itself, suggest `/brainstorm`.
 
-5. **Diff self-audit.** Audit `git diff` read-only against the spec, Code Craft, and active `ml-playbook` cards. For high-stakes modeling, evaluation, or serving changes, note in the handoff that `/review` is available for an isolated read-only audit.
+5. **Diff self-audit.** Audit `git diff` read-only against the spec, `## Standards`, and active `ml-playbook` cards. For high-stakes modeling, evaluation, or serving changes, note in the handoff that `/review` is available for an isolated read-only audit.
 
 6. **Run final static checks (never run entrypoints):**
    - `uv run --no-sync python .claude/tools/check_notebook.py notebooks/py/<NN-name>.py` (when notebooks exist — fix errors, review `WARNING:` lines)
@@ -45,6 +37,14 @@ Implement or fix code for `specs/<NN-name>.md` cleanly, reproducibly, and strict
    - `uv run --no-sync ruff check && uv run --no-sync ruff format --check`
    - `uv run --no-sync pytest` (when `tests/` exists)
    Read full output and fix root causes (stop after 2–3 failed attempts on the same issue).
+
+## Standards
+
+- **Separate pure logic from I/O:** Keep reusable transforms, validation, scoring, and domain logic importable in `src/` (testable on tiny fixtures) and keep CLI, job, and app entrypoints thin.
+- **Simple, direct code:** Favor flat control flow and small single-purpose functions over deep nesting or premature abstractions. Reuse existing repo patterns; avoid speculative config knobs, unused parameters, and dead code.
+- **Explicit boundaries & error handling:** Add type hints on public functions. Validate untrusted inputs at boundaries and fail loudly with clear errors (or explicit spec-approved fallbacks). Never silently swallow exceptions or coerce bad values to defaults, and skip redundant defensive clutter inside already-validated internals.
+- **Readable, scoped diffs:** Use clear domain names aligned with `specs/context.md` `Glossary` (if present). Comment *why* (invariants, non-obvious edge cases) rather than *what*, and touch only what the spec requires (park unrelated refactors in chat).
+- **High-signal tests:** Test behavior and contracts at public seams (happy path, boundary/empty/bad inputs, determinism/idempotency/parity) with small deterministic fixtures rather than fragile internal mocks. On bug fixes, write a failing repro test first when practical.
 
 ## Handoff
 

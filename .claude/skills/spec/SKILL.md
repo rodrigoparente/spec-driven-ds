@@ -9,14 +9,6 @@ argument-hint: "[spec name or direction]"
 
 Turn a chosen direction into a concise, verifiable agreement in `specs/<NN-name>.md`. If *what* or *how* is still genuinely open, stop and suggest `/brainstorm`. Localized amendments to an `approved` spec do not need this skill (propose them in chat per `CLAUDE.md`).
 
-## What Makes a Good Spec
-
-- **Falsifiable & verifiable:** Every `H#`/`AC#` states an observable bar, schema, or behavior — never vague adjectives like *"fast"*, *"clean"*, or *"works well"*.
-- **Right altitude:** Pin contracts, data shapes, invariants, edge cases, and *why* (`— because ...`). Skip line-by-line pseudocode, boilerplate, and premature internal helper signatures.
-- **Crisp boundaries:** Explicit `Out of scope` and `Why not` keep `code` focused and prevent re-litigating settled choices later.
-- **Honest uncertainty:** Mark inferred defaults `*(proposed)*` and unresolved blockers `[OPEN: ...]`. Delete inapplicable lines instead of writing `N/A`.
-- **Proportional size:** Match the spec to the decisions carried (e.g., small bug fix ≈ 1/3 page; focused EDA or module ≈ 2/3–1 page; model/experiment/service ≈ 1–1.5 pages).
-
 ## Process
 
 1. **Gather context from wherever the work starts.**
@@ -35,6 +27,14 @@ Turn a chosen direction into a concise, verifiable agreement in `specs/<NN-name>
    - Trace every `## Approach` step to an `H#` or `AC#`, and write concrete, proportional `## Checks` items (`what must be true · where · how verified`).
 
 4. **Self-check.** Confirm every `H#`/`AC#` is testable, every `## Approach` step traces to one, top risks and applicable `ml-playbook` blind spots are covered (or intentionally out of scope), no contradictions or `N/A` filler remain, and length matches the work. Note that `/review` is available on demand before approval for high-stakes specs.
+
+## Standards
+
+- **Falsifiable & verifiable:** Every `H#`/`AC#` states an observable bar, schema, or behavior — never vague adjectives like *"fast"*, *"clean"*, or *"works well"*.
+- **Right altitude:** Pin contracts, data shapes, invariants, edge cases, and *why* (`— because ...`). Skip line-by-line pseudocode, boilerplate, and premature internal helper signatures.
+- **Crisp boundaries:** Explicit `Out of scope` and `Why not` keep `code` focused and prevent re-litigating settled choices later.
+- **Honest uncertainty:** Mark inferred defaults `*(proposed)*` and unresolved blockers `[OPEN: ...]`. Delete inapplicable lines instead of writing `N/A`.
+- **Proportional size:** Match the spec to the decisions carried (e.g., small bug fix ≈ 1/3 page; focused EDA or module ≈ 2/3–1 page; model/experiment/service ≈ 1–1.5 pages).
 
 ## Handoff
 

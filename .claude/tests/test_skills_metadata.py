@@ -72,8 +72,11 @@ def test_all_skills_frontmatter_and_description_length() -> None:
         assert 10 < len(desc) <= 250, f"{path} description is {len(desc)} chars (>250)"
         assert ".agents/" not in txt and ".cursor/" not in txt, f"Dead agent dir in {path}"
         if fm.get("user-invocable") != "false":
-            assert "## Process" in txt, f"{path} missing ## Process"
-            assert "## Handoff" in txt, f"{path} missing ## Handoff"
+            headings = [line.strip() for line in txt.splitlines() if line.startswith("## ")]
+            assert headings in (
+                ["## Process", "## Handoff"],
+                ["## Process", "## Standards", "## Handoff"],
+            ), f"{path} has non-standard section headings: {headings}"
 
 
 def test_settings_json_no_multiedit_and_has_permissions() -> None:
