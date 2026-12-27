@@ -24,9 +24,10 @@ docs = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = [".claude/skills"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "C90", "SIM"]
+select = ["E", "F", "I", "B", "C90", "SIM", "UP"]
 ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
