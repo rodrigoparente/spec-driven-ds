@@ -16,7 +16,7 @@ Read-only static AST analyzer (stdlib only) for mapping how execution flows thro
    uv run --no-sync python .agents/skills/code-graph/scripts/cli.py [paths...] --root .
    ```
    Flags: `--out-dir DIR` (default `<root>/docs/code-graph`), `--name NAME`, `--exclude GLOB` (repeatable), `--max-depth N` (default `4`), `--include-tests`, `--no-notebooks`, `--no-md`. On stdout it prints `files=… flows=… symbols=… calls=… skipped=…`.
-2. **Read the Markdown summary** (`docs/code-graph/<name>.md`) unless `--no-md` was requested. It lists flows (DAG wiring, ordered nodes, nested call steps tagged `[if …]`, `[ext]`, `[cycle]`, and `[via …]` for callbacks), function signatures, `calls`, and `called_by`.
+2. **Read the Markdown summary** (`docs/code-graph/<name>.md`) unless `--no-md` was requested. It contains the title and summary counts, a primary-flow Mermaid diagram, a stage table (stage, task with operator and `file:line`, purpose, parallel `||` markers, and conditions), and an **At a glance** section with shape bullets and a Complexity-by-stage table.
 3. **Verify fidelity.** Never make up, drop, or reorder edges, tasks, flows, or callers beyond what the script outputs. Calls marked `[ext]` were not resolved—do not guess their targets. Respect `AGENTS.md` execution boundaries (never execute or import project code). Maintainers changing `scripts/` or `assets/viewer.html`: read `references/architecture.md` first.
 
 ## Handoff

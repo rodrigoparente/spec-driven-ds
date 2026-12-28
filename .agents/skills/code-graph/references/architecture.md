@@ -94,7 +94,7 @@ To add an adapter, implement `name`, `matches(parsed)`, and `extract(parsed, ctx
   - **Project Map** (landing): files as tiered cards (entrypoint files first, then by call depth) joined by call edges. Drag to pan, scroll to zoom, click to pin a highlight card, double-click to open. Back edges of cycles are dashed.
   - **Search page**: entrypoints, tasks, non-entrypoint modules, and functions.
   - **Theme**: light/dark toggle (defaults to the system setting, not persisted), resizable sidebar and submenu, and a mobile menu.
-- **Markdown**: the second line equals `meta.summary`, and every flow title, node label, and symbol qualname appears in it. Control characters are escaped so each entry stays on one line.
+- **Markdown**: human-readable summary whose second line equals `meta.summary`. Sections: primary-flow Mermaid diagram (built from its edges with synthetic node IDs), stage table (stage with `||` for parallel stages, task with operator and `file:line`, conditions, and first-sentence purpose from the target script's `main()` docstring or `-`), and **At a glance** (shape bullets covering task/edge/stage counts, codebase totals, parallel groups, conditional tasks, cycles, and other flows when present, followed by a Complexity-by-stage table with script, function count, recursive call-step count, and external-call count). Control characters and table pipes are escaped.
 - **Determinism**: identical input produces byte-identical output regardless of `PYTHONHASHSEED`.
 
 ## Verification

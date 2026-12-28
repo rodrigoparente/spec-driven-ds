@@ -14,12 +14,12 @@ from adapters.airflow import AirflowAdapter  # noqa: E402
 from adapters.airflow_link import _binop_strings  # noqa: E402
 from adapters.script import ScriptAdapter  # noqa: E402
 from cli import build_parser, run_pipeline  # noqa: E402
-from core.model import DiscoveredFile, Param, Symbol  # noqa: E402
+from core.model import DiscoveredFile, Param, ProjectGraph, Symbol  # noqa: E402
 from core.resolve import build_context, resolve_callee  # noqa: E402
 from parsing.discover import discover_files, is_blocked  # noqa: E402
 from parsing.parse import parse_file  # noqa: E402
 from parsing.parse_nb import _strip_magics  # noqa: E402
-from render import _signature  # noqa: E402
+from render import _signature, render_markdown  # noqa: E402
 
 
 def test_discover_shortest_rel_path_and_jupytext_no_space(tmp_path: Path) -> None:
@@ -356,3 +356,223 @@ def test_airflow_match_module_same_name_package(tmp_path: Path) -> None:
     flows = AirflowAdapter().extract(dag_pf, ctx)
     assert len(flows) == 1
     assert flows[0].nodes[0].target_file == "src/etl/etl.py"
+
+
+def _write_demo_dag_project(root: Path) -> None:
+    files = {
+        "src/extract.py": (
+            "def helper():\n"
+            '    print("x")\n'
+            "    return len([1])\n"
+            "\n"
+            "def main():\n"
+            '    """Fetch raw events from warehouse. Writes partitioned parquet."""\n'
+            "    helper()\n"
+            '    print("done")\n'
+            "\n"
+            'if __name__ == "__main__":\n'
+            "    main()\n"
+        ),
+        "src/feat_user.py": (
+            "def main():\n"
+            '    """Build user aggregates."""\n'
+            '    print("u")\n'
+            "\n"
+            'if __name__ == "__main__":\n'
+            "    main()\n"
+        ),
+        "src/feat_item.py": ("def main():\n    print('i')\n"),
+        "src/train.py": (
+            "def score():\n"
+            "    return abs(-1)\n"
+            "\n"
+            "def train_model():\n"
+            '    """Train gradient boosted model. Logs metrics."""\n'
+            "    score()\n"
+            '    print("trained")\n'
+        ),
+        "dags/pipeline.py": (
+            "from airflow import DAG\n"
+            "from airflow.operators.bash import BashOperator\n"
+            "from airflow.operators.empty import EmptyOperator\n"
+            "from airflow.operators.python import PythonOperator\n"
+            "from src.train import train_model\n"
+            "\n"
+            "include_items = True\n"
+            'with DAG(dag_id="demo_pipeline"):\n'
+            '    extract = BashOperator(task_id="extract", bash_command="python src/extract.py")\n'
+            '    feat_user = BashOperator(task_id="feat_user", bash_command="python src/feat_user.py")\n'
+            "    if include_items:\n"
+            '        feat_item = BashOperator(task_id="feat_item", bash_command="python src/feat_item.py")\n'
+            '    train = PythonOperator(task_id="train", python_callable=train_model)\n'
+            '    end = EmptyOperator(task_id="end")\n'
+            "    extract >> [feat_user, feat_item] >> train >> end\n"
+        ),
+    }
+    for rel, content in files.items():
+        fp = root / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(content, encoding="utf-8")
+
+
+def _split_gfm_cells(line: str) -> list[str]:
+    import re
+
+    inner = line.strip().removeprefix("|").removesuffix("|")
+    return re.split(r"(?<!\\)\|", inner)
+
+
+def _assert_gfm_tables_valid(md: str) -> None:
+    lines = md.splitlines()
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("|") and lines[i].endswith("|"):
+            expected = len(_split_gfm_cells(lines[i]))
+            j = i + 1
+            while j < len(lines) and lines[j].startswith("|") and lines[j].endswith("|"):
+                assert len(_split_gfm_cells(lines[j])) == expected, f"Bad column count: {lines[j]}"
+                j += 1
+            assert j > i + 1, f"Table missing separator row: {lines[i]}"
+            i = j
+        else:
+            i += 1
+
+
+def test_render_markdown_diagram_stages_purpose_and_counts(tmp_path: Path) -> None:
+    _write_demo_dag_project(tmp_path)
+    out_dir = tmp_path / "out"
+    args = build_parser().parse_args(
+        ["--root", str(tmp_path), "--out-dir", str(out_dir), "--name", "demo"]
+    )
+    graph = run_pipeline(args, cwd=tmp_path)
+    md = (out_dir / "demo.md").read_text(encoding="utf-8")
+    lines = md.splitlines()
+
+    assert lines[0] == "# demo — code graph"
+    assert lines[1] == graph.summary_line
+    assert "## Primary flow: `demo_pipeline`" in md
+    assert "```mermaid\nflowchart TD\n" in md
+
+    mermaid_block = md.split("```mermaid\n", 1)[1].split("\n```", 1)[0]
+    for expected in (
+        '  n1["extract"]',
+        '  n2["feat_user"]',
+        '  n3["feat_item (if include_items)"]',
+        '  n4["train"]',
+        '  n5["end"]',
+        "  n1 --> n2",
+        "  n1 --> n3",
+        "  n2 --> n4",
+        "  n3 --> n4",
+        "  n4 --> n5",
+    ):
+        assert expected in mermaid_block
+
+    stage_rows = [
+        "| 1 | `extract` (`BashOperator`, `dags/pipeline.py:9`) | Fetch raw events from warehouse. |",
+        "| 2 \\|\\| | `feat_user` (`BashOperator`, `dags/pipeline.py:10`) | Build user aggregates. |",
+        "| 2 \\|\\| | `feat_item` (`BashOperator`, `dags/pipeline.py:12`) [if `include_items`] | - |",
+        "| 3 | `train` (`PythonOperator`, `dags/pipeline.py:13`) | Train gradient boosted model. |",
+        "| 4 | `end` (`EmptyOperator`, `dags/pipeline.py:14`) | - |",
+    ]
+    for row in stage_rows:
+        assert row in md
+    assert "Writes partitioned parquet." not in md
+    assert "Logs metrics." not in md
+
+    c = graph.counts
+    assert "- **Flow shape:** 5 tasks, 5 edges, 4 stages" in md
+    assert (
+        f"- **Codebase totals:** {c['files']} files, {c['flows']} flows, "
+        f"{c['symbols']} symbols, {c['calls']} calls ({c['skipped']} skipped)"
+    ) in md
+    assert "- **Parallel groups:** 1 (Stage 2: `feat_user` || `feat_item`)" in md
+    assert "- **Conditional tasks:** 1 (`feat_item` [if `include_items`])" in md
+    assert "- **Cycles:** 0" in md
+
+    complexity_rows = [
+        "| 1 | `src/extract.py` | 2 | 4 | 3 |",
+        "| 2 \\|\\| | `src/feat_user.py` | 1 | 1 | 1 |",
+        "| 2 \\|\\| | `src/feat_item.py` | 1 | 1 | 1 |",
+        "| 3 | `src/train.py` | 2 | 3 | 2 |",
+        "| 4 | - | 0 | 0 | 0 |",
+    ]
+    for row in complexity_rows:
+        assert row in md
+    _assert_gfm_tables_valid(md)
+
+
+def test_render_markdown_cycles_and_taskgroup(tmp_path: Path) -> None:
+    dag_file = tmp_path / "dags" / "cyclic.py"
+    dag_file.parent.mkdir(parents=True)
+    dag_file.write_text(
+        "from airflow import DAG\n"
+        "from airflow.operators.empty import EmptyOperator\n"
+        "from airflow.utils.task_group import TaskGroup\n"
+        'with DAG(dag_id="cyclic_dag"):\n'
+        '    with TaskGroup(group_id="prep"):\n'
+        '        a = EmptyOperator(task_id="a")\n'
+        '        b = EmptyOperator(task_id="b")\n'
+        "    a >> b >> a\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    args = build_parser().parse_args(
+        ["--root", str(tmp_path), "--out-dir", str(out_dir), "--name", "cyclic"]
+    )
+    run_pipeline(args, cwd=tmp_path)
+    md = (out_dir / "cyclic.md").read_text(encoding="utf-8")
+
+    assert "-. cycle .->" in md
+    assert "- **Cycles:** 1 (`b` -> `a`)" in md
+    assert "(prep)" in md
+    _assert_gfm_tables_valid(md)
+
+
+def test_render_markdown_empty_graph() -> None:
+    graph = ProjectGraph(
+        name="empty",
+        counts={"files": 0, "flows": 0, "symbols": 0, "calls": 0, "skipped": 0},
+        max_depth=4,
+        adapters=[],
+        files=[],
+        symbols={},
+        flows=[],
+    )
+    md = render_markdown(graph)
+    lines = md.splitlines()
+    assert lines[0] == "# empty — code graph"
+    assert lines[1] == graph.summary_line
+    assert "No execution flows found." in md
+    assert "## At a glance" in md
+    assert "0 flows" in md
+
+
+def test_render_markdown_byte_identical_reruns(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    proj = tmp_path / "proj"
+    _write_demo_dag_project(proj)
+    cli = REPO_ROOT / ".agents" / "skills" / "code-graph" / "scripts" / "cli.py"
+    out1, out2 = tmp_path / "out1", tmp_path / "out2"
+    for seed, out in (("1", out1), ("42", out2)):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        subprocess.run(
+            [
+                sys.executable,
+                str(cli),
+                "--root",
+                str(proj),
+                "--out-dir",
+                str(out),
+                "--name",
+                "proj",
+            ],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    assert (out1 / "proj.md").read_bytes() == (out2 / "proj.md").read_bytes()
+    assert (out1 / "proj.html").read_bytes() == (out2 / "proj.html").read_bytes()
