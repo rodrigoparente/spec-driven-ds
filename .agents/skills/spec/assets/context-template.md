@@ -2,8 +2,8 @@
 
 <!-- Evergreen project overview: someone reading only this file should understand what the project
 is, how it is built, and where it stands, without implementation details.
-Rules: ~1–2 pages; rewrite in place, never append history. Active multi-spec initiatives live in
-plans/<NN-name>.md, not here. Keep Summary, Goal, and Architecture; include Data, Glossary,
+Rules: ~1–2 pages; created at first spec closeout (`Status: done`) and rewritten in place on
+later closeouts, never append raw history. Keep Summary, Goal, and Architecture; include Data, Glossary,
 Key Decisions, and Work So Far as they apply. Never include per-spec hyperparameters or code.
 Prefer tables and mermaid diagrams where they read faster than prose.
 Delete this comment once filled in. -->

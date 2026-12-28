@@ -47,9 +47,9 @@ Open the repo in **Claude Code**, **Antigravity (`agy`)**, **GitHub Copilot**, *
 
 ## How It Works
 
-- **Stage-gated control:** `brainstorm` (optional; ends in chat, single-spec brief, or numbered `plans/<NN-name>.md`) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) ↔ **Run** (you execute notebooks, training, and entrypoints; the agent triages fresh outputs & figures) → **Closeout** (single path for all specs), with `report` as an optional decision-memo add-on and `/review` available anytime for an isolated read-only audit. Full rules live in [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports `@AGENTS.md` for Claude Code).
+- **Stage-gated control:** `brainstorm` (optional; ends in chat or a Design brief → `spec`, with an explicit shortcut to draft the spec) → `spec` (drafted for your approval) → `code` (implemented and verified with Ruff/Pytest/AST checks) ↔ **Run** (you execute notebooks, training, and entrypoints; the agent triages fresh outputs & figures) → **Closeout** (sets `Status: done` and creates/refreshes evergreen `specs/context.md`), with `report` as an optional decision-memo add-on and `/review` available anytime for an isolated read-only audit. Full rules live in [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports `@AGENTS.md` for Claude Code).
 - **Git-friendly notebooks:** The agent edits `notebooks/py/<NN-name>.py` synced via [Jupytext](https://jupytext.readthedocs.io/) to `notebooks/<NN-name>.ipynb`. [`nbstripout`](https://github.com/kynan/nbstripout) strips outputs on commit/diff while keeping disk outputs readable via `nb_summary.py`.
-- **Built-in guardrails:** Shared Python hooks in `.agents/hooks/` back both **Claude Code** (`.claude/settings.json`) and **Antigravity (`agy`)** (`.agents/hooks.json`) to block `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` access, run post-edit lint/sync/spec checks, and surface missing tools, active plans, or open/executed specs on session start. Shared tools in `.agents/tools/` (`ast_checks.py`, `check_notebook.py`, `nb_summary.py`) work via CLI in every agent — catching `.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, and wall-clock `datetime.now()`/`utcnow()`/`today()` / `date.today()` in `src/` (suppress false positives with `# ast-checks: ignore`).
+- **Built-in guardrails:** Shared Python hooks in `.agents/hooks/` back both **Claude Code** (`.claude/settings.json`) and **Antigravity (`agy`)** (`.agents/hooks.json`) to block `.env*`, `~/.ssh/**`, and raw `notebooks/**/*.ipynb` access, run post-edit lint/sync/spec checks, and surface missing tools, project overview, or open/executed specs on session start. Shared tools in `.agents/tools/` (`ast_checks.py`, `check_notebook.py`, `nb_summary.py`) work via CLI in every agent — catching `.merge()` without `validate=`, `merge_asof()` without `direction="backward"`, silent `except`, unseeded `sample`/`train_test_split`, and wall-clock `datetime.now()`/`utcnow()`/`today()` / `date.today()` in `src/` (suppress false positives with `# ast-checks: ignore`).
 
 ---
 
@@ -59,7 +59,7 @@ Skills live in `.agents/skills/` (symlinked at `.claude/skills` for Claude Code)
 
 | Skill | Role | Deliverable |
 |---|---|---|
-| `brainstorm` | Thinking partner: grills with recommendations, challenges premises, compares paths | Chat brief (→ `spec`) or optional `plans/<NN-name>.md` |
+| `brainstorm` | Thinking partner: grills with recommendations, challenges premises, compares paths | Chat summary or Design brief (→ `spec`) |
 | `spec` | Drafts a verifiable agreement using DS or engineering templates & `ml-playbook` | `specs/<NN-name>.md` |
 | `code` | Implements approved specs cleanly + verifies with Ruff, Pytest & AST checks | `notebooks/`, `src/`, `tests/` |
 | `review` | Isolated read-only audit (`context: fork`) of specs, diffs, notebooks, or reports | Ranked findings in chat |
@@ -77,7 +77,6 @@ Companion `ml-playbook` (`.agents/playbook/README.md`, kept outside `skills/` so
 Folders are created lazily as needed (layout exceptions go in `specs/<NN-name>.md`):
 
 ```text
-plans/          <NN-name>.md (optional rolling multi-spec plans: active | done | dropped)
 specs/          <NN-name>.md (draft | approved | done) & context.md (evergreen overview)
 notebooks/      experiments (notebooks/py/<NN-name>.py ↔ notebooks/<NN-name>.ipynb)
 src/            reusable Python modules and thin runnable entrypoints

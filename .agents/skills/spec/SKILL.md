@@ -12,13 +12,13 @@ Turn a chosen direction into a concise, verifiable agreement in `specs/<NN-name>
 ## Process
 
 1. **Gather context from wherever the work starts.**
-   - Read `specs/context.md`, any active `plans/<NN-name>.md`, prior `specs/`, `docs/research/`, `docs/reports/`, and relevant code/outputs (using canonical `Glossary` terms). Pick the next sequential `NN` (`Builds on:` lists upstream `<NN-name>` specs). If a prior `approved` spec looks finished, ask whether to close it out.
-   - *Data-touching work:* run bounded read-only `data/` probes without peeking at holdout targets (delegate large multi-table audits to a fresh read-only subagent).
+   - Read `specs/context.md` (if present), prior `specs/`, `docs/research/`, `docs/reports/`, and relevant code/outputs (using canonical `Glossary` terms). Pick the next sequential `NN` (`Builds on:` lists upstream `<NN-name>` specs). If a prior `approved` spec looks finished, ask whether to close it out.
+   - *Data-touching work:* run bounded read-only `data/` probes without peeking at holdout targets (delegate large multi-table audits to a fresh read-only subagent). Stick to shell tools, Python stdlib, or already-installed venv libraries; if binary files (`.parquet`, `.xlsx`, etc.) lack an installed reader, report the file inventory and either ask to install a reader or list it under `Packages:`.
    - *Code-touching work:* inspect relevant `src/`, `notebooks/py/`, `tests/`, and callers (suggest `/code-graph` if execution flows span multiple modules).
    - *Playbook cards:* consult `.agents/playbook/README.md` and load whichever cards apply (typically 1–3; skip irrelevant ones). Treat their `## Spec & Checks` items as a **minimum floor / blind-spot check** — think independently and add whatever task-specific contracts, edge cases, or domain checks the problem actually needs.
-   - *Gate check:* if drafting from a `plans/<NN-name>.md` stage, verify earlier results still satisfy its gate. If major decisions remain open (more than 1–2 small gaps), stop and suggest `/brainstorm`.
+   - *Readiness check:* if major decisions remain open (more than 1–2 small gaps), stop and suggest `/brainstorm`.
 
-2. **Close small gaps.** Ask only if 1–2 genuine gaps remain (success bar, scope boundary, key contract). Otherwise synthesize directly from the upstream brief, plan, research, report, or user request — recording settled decisions inline (`— because ...`), defaults as `*(proposed)*`, and unresolved items as `[OPEN: ...]`.
+2. **Close small gaps.** Ask only if 1–2 genuine gaps remain (success bar, scope boundary, key contract). Otherwise synthesize directly from the upstream Design brief, research, report, or user request (distilling settled decisions, not dumping exploratory tangents)—recording settled decisions inline (`— because ...`), top 2–4 ruled-out paths under `Why not`, pre-mortem risks as `## Checks` / `Out of scope` / `Open validations`, defaults as `*(proposed)*`, and unresolved items as `[OPEN: ...]`.
 
 3. **Draft `specs/<NN-name>.md`.**
    - Pick `assets/spec-ds.md` for analytical, modeling, or experimentation work, or `assets/spec-eng.md` for pipelines, services, CLIs, modules, refactors, or bug fixes.
@@ -38,4 +38,4 @@ Turn a chosen direction into a concise, verifiable agreement in `specs/<NN-name>
 
 ## Handoff
 
-Save as `Status: draft`. Share a short summary (including `ml-playbook` cards consulted), `[OPEN]` and `*(proposed)*` items, and the file path. If evergreen facts in `specs/context.md` need creation/updates, propose them separately in chat and apply only after confirmation. Stop and wait for explicit approval.
+Save as `Status: draft`. Share a short summary (including `ml-playbook` cards consulted), `[OPEN]` and `*(proposed)*` items, and the file path. (Evergreen facts are promoted to `specs/context.md` at spec closeout, not while drafting.) Stop and wait for explicit approval.

@@ -62,6 +62,8 @@ STALE_TOKENS = (
     "AskUserQuestion",
     "`diagnose`",
     ".cursor/",
+    "plans/",
+    "plan-template.md",
 )
 
 
@@ -225,10 +227,10 @@ def test_brainstorm_references_exist() -> None:
     brainstorm_dir = SKILLS_DIR / "brainstorm"
     refs_dir = brainstorm_dir / "references"
     assert {p.name for p in refs_dir.glob("*.md")} == {"challenge.md"}
-    assert (brainstorm_dir / "assets" / "plan-template.md").is_file()
+    assert not (brainstorm_dir / "assets" / "plan-template.md").exists()
+    assert not (brainstorm_dir / "assets").exists()
     skill_text = (brainstorm_dir / "SKILL.md").read_text(encoding="utf-8")
     assert "references/challenge.md" in skill_text
-    assert "assets/plan-template.md" in skill_text
 
 
 def test_code_and_spec_assets_and_references_exist() -> None:

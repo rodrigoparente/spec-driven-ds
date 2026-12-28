@@ -144,17 +144,12 @@ def test_post_edit_warns_when_ruff_missing(tmp_path: Path, monkeypatch: pytest.M
     assert "datetime.now()" in warn
 
 
-def test_parse_spec_and_plan_status() -> None:
+def test_parse_spec_status() -> None:
     assert common.parse_spec_status("- Status: draft\n## Goal") == "draft"
     assert common.parse_spec_status("Status: approved · Owner: me\n## Goal") == "approved"
     assert common.parse_spec_status("Status: done\n## Goal") == "done"
     assert common.parse_spec_status("Status: in-progress\n## Goal") is None
     assert common.parse_spec_status("# No status\n## Goal") is None
-
-    assert common.parse_plan_status("- Status: active\n## Goal") == "active"
-    assert common.parse_plan_status("Status: done\n## Goal") == "done"
-    assert common.parse_plan_status("Status: dropped\n## Goal") == "dropped"
-    assert common.parse_plan_status("Status: draft\n## Goal") is None
 
 
 # --- check_notebook.py ---
@@ -464,53 +459,11 @@ def test_post_edit_spec_lint(tmp_path: Path) -> None:
     assert err_ms == ""
     assert "missing a valid Status header" in warn_ms
 
-    plans_dir = tmp_path / "plans"
-    plans_dir.mkdir()
-    bad_plan = plans_dir / "01-init.md"
-    bad_plan.write_text(
-        "# 01-init\n\n- Status: draft\n\n## Goal\nTBD later.\n",
-        encoding="utf-8",
-    )
-    err_bp, warn_bp = post_edit.check_edited_file(
-        common.HookContext(root=tmp_path, file_path="plans/01-init.md")
-    )
-    assert err_bp == ""
-    assert "missing a valid Status header" in warn_bp
-    assert "TBD" in warn_bp
 
-    clean_plan = plans_dir / "02-clean.md"
-    clean_plan.write_text(
-        "# 02-clean\n\n- Status: active\n\n<!-- TBD in comment -->\n## Goal\nReady.\n",
-        encoding="utf-8",
-    )
-    err_cp, warn_cp = post_edit.check_edited_file(
-        common.HookContext(root=tmp_path, file_path="plans/02-clean.md")
-    )
-    assert err_cp == ""
-    assert warn_cp == ""
-
-    dropped_plan = plans_dir / "03-dropped.md"
-    dropped_plan.write_text(
-        "# 03-dropped\n\n- Status: dropped\n\n## Goal\nTBD\n",
-        encoding="utf-8",
-    )
-    err_dp, warn_dp = post_edit.check_edited_file(
-        common.HookContext(root=tmp_path, file_path="plans/03-dropped.md")
-    )
-    assert err_dp == ""
-    assert warn_dp == ""
-
-
-def test_session_start_plans_open_and_executed_specs(tmp_path: Path) -> None:
-    (tmp_path / "plans").mkdir()
+def test_session_start_open_and_executed_specs(tmp_path: Path) -> None:
     (tmp_path / "specs").mkdir()
     (tmp_path / "notebooks").mkdir()
     (tmp_path / "docs" / "reports").mkdir(parents=True)
-
-    (tmp_path / "plans" / "01-active.md").write_text(
-        "- Status: active\n## Goal\n", encoding="utf-8"
-    )
-    (tmp_path / "plans" / "02-done.md").write_text("- Status: done\n## Goal\n", encoding="utf-8")
 
     (tmp_path / "specs" / "01-run.md").write_text("- Status: approved\n## Goal\n", encoding="utf-8")
     (tmp_path / "specs" / "02-reported.md").write_text(
@@ -530,7 +483,6 @@ def test_session_start_plans_open_and_executed_specs(tmp_path: Path) -> None:
     (tmp_path / "notebooks" / "03-unrun.ipynb").write_text(json.dumps(unrun_nb), encoding="utf-8")
     (tmp_path / "docs" / "reports" / "02-reported.md").write_text("# Report\n", encoding="utf-8")
 
-    assert session_start._active_plans(tmp_path) == ["01-active"]
     summaries, approved = session_start._open_specs(tmp_path)
     assert len(summaries) == 3
     assert all("04-done" not in s for s in summaries)
@@ -807,8 +759,7 @@ def test_agy_post_edit_and_session_start_cli_contracts(tmp_path: Path) -> None:
     assert "overwriteResult" in out_warn
     assert "TBD" in out_warn["overwriteResult"]
 
-    (tmp_path / "plans").mkdir()
-    (tmp_path / "plans" / "01-init.md").write_text("- Status: active\n## Goal\n", encoding="utf-8")
+    (tmp_path / "specs" / "context.md").write_text("# Proj\n", encoding="utf-8")
     res_sess = subprocess.run(
         [sys.executable, session_script, "--format", "agy"],
         input=json.dumps({"workspacePaths": [str(tmp_path)]}),
@@ -819,7 +770,7 @@ def test_agy_post_edit_and_session_start_cli_contracts(tmp_path: Path) -> None:
     assert res_sess.returncode == 0
     sess_out = json.loads(res_sess.stdout)
     msg = sess_out["injectSteps"][0]["systemMessage"]["systemMessage"]
-    assert "Active plans: 01-init" in msg
+    assert "Project overview: specs/context.md" in msg
     assert "Open specs: 01-bad (approved)" in msg
 
     empty_dir = tmp_path / "empty"

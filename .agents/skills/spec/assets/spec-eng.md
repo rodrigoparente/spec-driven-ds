@@ -2,7 +2,7 @@
 
 - Status: draft | approved | done
 - Code: src/<module>.py, tests/test_<module>.py
-- Builds on: <NN-name> · Plan: plans/<NN-name>.md · Research: docs/research/<NN-name>.md (delete inapplicable)
+- Builds on: <NN-name> · Research: docs/research/<NN-name>.md (delete inapplicable)
 
 <!-- Write decisions inline ("— because ..."). Mark unresolved points [OPEN: ...] and inferred
 defaults *(proposed)*; none may remain at approval. Delete inapplicable lines instead of writing

@@ -6,7 +6,7 @@ Execution loop: **`[Brainstorm]` → Spec → Code ↔ Run → Closeout** (stage
 
 | Request | Skill |
 |---|---|
-| Open DS or MLE problem: grill decisions with recommendations, challenge premises, compare paths (ends in chat, single spec brief, or optional numbered `plans/<NN-name>.md`) | `brainstorm` |
+| Open DS or MLE problem: grill decisions with recommendations, challenge premises, compare paths (ends in chat or a Design brief → `spec`) | `brainstorm` |
 | Draft or rewrite a verifiable spec (`specs/<NN-name>.md`) | `spec` |
 | Implement or fix code against an approved spec (`notebooks/py/`, `src/`, `tests/`) | `code` |
 | Independent read-only audit of a spec, code diff, notebook, or report | `review` |
@@ -20,17 +20,15 @@ Execution loop: **`[Brainstorm]` → Spec → Code ↔ Run → Closeout** (stage
 ### Core Rules
 
 - **Load the matched skill before acting** (quick read-only peeks to pick the skill are fine). Skip *only* for Q&A, status updates, run checks/triage, spec approvals/closeouts, and **zero-behavior-change edits** (typos, comments, formatting, plot labels, doc tweaks). Any change to logic, transforms, metrics, contracts, or bug fixes uses `code`. Open with `Using <skill> — <purpose>.` (or `Using <skill> (+ ml-playbook: <cards>) — <purpose>.`).
-- **One stage per turn (no auto-chaining).** Finish the stage deliverable and stop; never chain workflow skills without the user asking.
+- **One stage per turn (no auto-chaining).** Finish the stage deliverable and stop; never chain workflow skills unless the user explicitly asks in the same message (e.g., *"wrap up and draft the spec"*, *"approved, implement it"*).
 - **The spec is the agreement and intent.** `specs/<NN-name>.md` records what was agreed, *why*, and what was ruled out; only the user changes it.
   - **New work:** draft as `Status: draft` and wait for explicit approval (no `[OPEN]` or `*(proposed)*` remaining; *"sounds good"* is not approval). On *"approved"*, apply any bundled answers, drop `*(proposed)*`, set `Status: approved`, and stop (*"approved, implement it"* → also implement).
   - **Localized amendment to an `approved` spec** (parameter, path, threshold, or package — goal, ruler, and core contracts unchanged): propose `Section: old → new` + one-line why in chat and stop. Apply in place only after confirmation (no status reset, no skill switch).
   - **Scope, goal, ruler, or contract change — or any follow-up to a `done` spec:** use `spec`. Never mutate a `done` spec; follow-up work gets a new numbered spec with `Builds on:`.
   - **Bug fix (code disagrees with the spec):** spec is already true, code is wrong — no spec edit needed; fix via `code`.
-- **Plans & project overview.**
-  - `plans/<NN-name>.md` *(optional, from `.agents/skills/brainstorm/assets/plan-template.md`)*: numbered rolling plan (`active | done | dropped`) for multi-spec initiatives — keeps the next step concrete and downstream stages rough/provisional with gates/pivot triggers. Single-step work skips `plans/` completely and goes straight to `specs/<NN-name>.md`.
-  - `specs/context.md` *(optional, from `.agents/skills/spec/assets/context-template.md`)*: 1–2 page **evergreen** project overview (`Summary`, `Goal`, `Data`, `Architecture`, `Glossary`, `Key Decisions`, `Work So Far`). Rewrite in place, never append history, and create/edit only on confirmation.
+- **Project overview (`specs/context.md`).** 1–2 page **evergreen** overview (`Summary`, `Goal`, `Data`, `Architecture`, `Glossary`, `Key Decisions`, `Work So Far`) created from `.agents/skills/spec/assets/context-template.md` at the first spec closeout and rewritten in place on later closeouts (never append raw history); create earlier only if the user explicitly asks (e.g., brownfield repo).
 - **Run check & triage (inside `Code ↔ Run`).** When inspecting an executed run in chat (before deciding whether to iterate, report, or close out), inspect fresh outputs (`nb_summary.py` + visually inspect every saved `docs/figures/<NN-name>_*.png` for notebooks; `pytest`, shared outputs, and `data/` logs for `src/`), consult `05-evaluation-triage.md` (and `.agents/skills/brainstorm/references/challenge.md` *"When something is broken"* on errors), report findings honestly, and recommend the next move (`code` fix, `spec` revision, `brainstorm` pivot, `report`, or closeout).
-- **Closeout (single path for all specs).** When confirmed finished, set `Status: done` in `specs/<NN-name>.md`; if `specs/context.md` exists, add a `Work So Far` row and refresh changed evergreen facts; if linked to an active `plans/<NN-name>.md`, mark that stage `done` with its 1-line outcome and check whether downstream stages should proceed, change, or be dropped. (`report` is an optional add-on before closeout whenever a written decision memo is wanted.)
+- **Closeout (single path for all specs).** When confirmed finished, set `Status: done` in `specs/<NN-name>.md`, then create `specs/context.md` (from `.agents/skills/spec/assets/context-template.md`) if absent or refresh it in place—adding the `Work So Far` row and updating verified evergreen facts (`Goal`, `Data`, `Architecture`, `Glossary`, `Key Decisions`). (`report` is an optional add-on before closeout whenever a written decision memo is wanted.)
 - **Clarify before producing** when goal, scope, or mode is unstated.
 
 ### Universal Standards
@@ -43,7 +41,6 @@ Execution loop: **`[Brainstorm]` → Spec → Code ↔ Run → Closeout** (stage
 ## Layout & Naming
 
 ```text
-plans/          <NN-name>.md (optional rolling multi-spec plans: active | done | dropped)
 specs/          <NN-name>.md (draft | approved | done) and context.md (evergreen overview)
 notebooks/      experiments (notebooks/py/<NN-name>.py ↔ notebooks/<NN-name>.ipynb)
 src/            reusable modules and thin runnable entrypoints
@@ -53,13 +50,13 @@ data/           local datasets, run logs, outputs, git-ignored
 docs/           figures/ (plus optional reports/, presentations/, research/, code-graph/)
 ```
 
-- `plans/`, `specs/`, and `docs/research/` use sequential two-digit prefixes (`01-...`, `02-...`). `notebooks/`, `docs/reports/`, and `docs/figures/<NN-name>_<what>.png` reuse the spec's `<NN-name>`. Use descriptive slugs for `src/`, `docs/presentations/` (JSON in `docs/presentations/json/`), and `docs/code-graph/`.
+- `specs/` and `docs/research/` use sequential two-digit prefixes (`01-...`, `02-...`). `notebooks/`, `docs/reports/`, and `docs/figures/<NN-name>_<what>.png` reuse the spec's `<NN-name>`. Use descriptive slugs for `src/`, `docs/presentations/` (JSON in `docs/presentations/json/`), and `docs/code-graph/`.
 - Propose layout exceptions in `specs/<NN-name>.md` for approval.
 
 ## Execution Boundaries
 
 **Run freely:**
-- Lightweight `data/` inspection (schemas, counts, distributions, small samples—never dump large datasets or inspect holdout targets before freeze).
+- Lightweight `data/` inspection (schemas, counts, distributions, small samples—never dump large datasets or inspect holdout targets before freeze). Use shell tools, Python stdlib (`csv`, `json`, `sqlite3`, `gzip`, `zipfile`), or packages already installed in the venv; never install packages during a probe—if binary formats (`.parquet`, `.xlsx`, etc.) lack an installed reader, report the file inventory and ask before installing anything.
 - Read-only probes (local Python checks, light web/API lookups, read-only git/shell commands, visual inspection of `docs/figures/*.png`).
 - Static checks and helpers: `uv run --no-sync ruff`, `.agents/tools/` (`check_notebook.py`, `nb_summary.py`, `ast_checks.py`), skill scripts, and `soffice`/`pdftoppm` for slide previews (including `mktemp -d` cleanup).
 - Focused tests: `uv run --no-sync pytest` on small synthetic fixtures.

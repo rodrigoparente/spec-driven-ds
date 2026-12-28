@@ -1,6 +1,6 @@
 # Challenge Toolkit
 
-Core questioning moves for `brainstorm`. Use them across DS and MLE work, scaling intensity to what is at stake: lightly for small, reversible changes, thoroughly for complex or multi-spec work.
+Core questioning moves for `brainstorm`. Use them across DS and MLE work, scaling intensity to what is at stake: lightly for small, reversible changes, thoroughly for complex or high-stakes work.
 
 ## Moves
 

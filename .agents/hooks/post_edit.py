@@ -16,7 +16,6 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 from ast_checks import check_python_source  # noqa: E402
 from common import (  # noqa: E402
-    PLAN_FILE_RE,
     SPEC_FILE_RE,
     HookContext,
     emit_post_tool_feedback,
@@ -24,7 +23,6 @@ from common import (  # noqa: E402
     find_venv_tool,
     parse_format_arg,
     parse_payload,
-    parse_plan_status,
     parse_spec_status,
     run_ruff,
 )
@@ -98,31 +96,6 @@ def _check_spec(rel: str, target: Path) -> tuple[str, str]:
     return ("", "")
 
 
-def _check_plan(rel: str, target: Path) -> tuple[str, str]:
-    try:
-        text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return ("", "")
-    status = parse_plan_status(text)
-    if status in ("done", "dropped"):
-        return ("", "")
-
-    stripped = _COMMENT_RE.sub("", text)
-    warnings: list[str] = []
-    if status is None:
-        warnings.append(
-            f"{rel} is missing a valid Status header (expected active, done, or dropped)."
-        )
-    if _TBD_RE.search(stripped):
-        warnings.append(
-            f"{rel} contains `TBD` placeholder(s); replace with concrete values or mark provisional."
-        )
-
-    if warnings:
-        return ("", f"Plan warnings in {rel}:\n" + "\n".join(f"- {w}" for w in warnings))
-    return ("", "")
-
-
 def _check_notebook(ctx: HookContext, rel: str, target: Path, ruff_exe: str) -> tuple[str, str]:
     jupytext_exe = find_project_tool(ctx.root, "jupytext")
     if jupytext_exe is None:
@@ -174,8 +147,6 @@ def check_edited_file(ctx: HookContext) -> tuple[str, str]:
         return ("", "")
     if rel.startswith("specs/") and SPEC_FILE_RE.match(target.name):
         return _check_spec(rel, target)
-    if rel.startswith("plans/") and PLAN_FILE_RE.match(target.name):
-        return _check_plan(rel, target)
     if not rel.endswith(".py"):
         return ("", "")
 

@@ -12,8 +12,8 @@ Act as a senior DS and MLE thinking partner upstream of `spec` — or simply a s
 ## Process
 
 1. **Frame & gather evidence first.**
-   - Read `specs/context.md`, active `plans/`, relevant `specs/`, code, and `docs/` before asking anything you can look up.
-   - For data-touching work, run bounded read-only `data/` probes **without peeking at holdout or outcome targets before splits are locked** (delegate large multi-table audits to a fresh read-only subagent so raw dumps stay out of the main chat).
+   - Read `specs/context.md` (if present), relevant `specs/`, code, and `docs/` before asking anything you can look up.
+   - For data-touching work, run bounded read-only `data/` probes **without peeking at holdout or outcome targets before splits are locked** (delegate large multi-table audits to a fresh read-only subagent so raw dumps stay out of the main chat). Use shell tools, Python stdlib (`csv`, `json`, `sqlite3`, `gzip`, `zipfile`), or already-installed venv libraries—never try to install packages during a probe; if binary files (`.parquet`, `.xlsx`, etc.) have no installed reader, return the file inventory (names, sizes, formats) and ask the user whether to install a reader or which stack to use.
    - Consult `.agents/playbook/README.md` for whichever cards apply to the live task (typically 1–3; skip cards that don't fit) and always load `references/challenge.md` (including *When something is broken* when existing behavior is failing).
    - State in one correctable line what we are exploring and which `ml-playbook` cards (if any) lead.
 
@@ -35,16 +35,15 @@ Act as a senior DS and MLE thinking partner upstream of `spec` — or simply a s
 
 5. **Wrap only when the user is ready.**
    - Do not rush to close or force every brainstorm into a spec. When the user is ready to converge on an action, run the **ambiguity sweep** and **pre-mortem** (`references/challenge.md`), surface any critical `Open` items explicitly (recording accepted risks under `Assumed`), and confirm how they want to finish:
-     1. **Stay in chat / stop** (idea exploration or concluded *don't build*),
-     2. **Research or probe first** (e.g., `/research` or a small data/code check),
-     3. **Draft a single spec** (go to `/spec`), or
-     4. **Save a rolling multi-spec plan** (`plans/<NN-name>.md`).
+     1. **Stop in chat** (idea exploration, *don't build*, or run `/research` / a quick probe first), or
+     2. **Draft a spec** (converged on a single spec via `/spec`).
 
 ## Handoff
 
-Write no numbered spec or code, and never auto-chain into `spec`.
+Write no numbered spec or code unless the user explicitly asks to chain into `spec` (e.g., *"wrap up and draft the spec"*).
 
 - **Still exploring:** end with your plain-text question (recommendation + one-line why + flip condition), show the updated decision ledger if it changed meaningfully, and stop.
 - **Done in chat / don't build / research first:** share a crisp summary of decisions, ruled-out options, and any next step, and stop.
-- **Converged — single spec:** share a concise **Design brief** in chat (problem, done criteria, chosen approach + why, ruled out, key assumptions/risks, verification ideas), suggest `/spec`, and stop.
-- **Converged — multi-spec plan:** propose the rolling plan in chat (Stage 1 concrete; downstream stages rough/provisional with explicit gates/pivot triggers). **Only after explicit confirmation**, save `plans/<NN-name>.md` (next sequential `NN`, from `assets/plan-template.md`), propose any evergreen `specs/context.md` updates separately if needed, name the first spec to draft via `/spec`, and stop.
+- **Converged — ready for spec:** distill the decision ledger (not the full chat transcript) into a concise **Design brief** in chat: problem/objective, done criteria & ruler, settled decisions + 1-line why, top 2–4 ruled-out paths + flip conditions, key assumptions/pre-mortem risks, open items, and verification ideas.
+  - Default: suggest `/spec` (in this chat or a fresh chat using the brief) and stop.
+  - Shortcut: if the user explicitly asked to wrap up *and* draft the spec, hand straight into `spec` to write `specs/<NN-name>.md` as `Status: draft` and stop for approval.

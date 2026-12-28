@@ -33,4 +33,4 @@ Frame the decision, verify whether ML is warranted, and translate the real goal 
 - Non-ML or heuristic baseline explicitly defined before ML modeling (`specs/<NN-name>.md`)
 - Decision served, *"what changes your mind"*, unit, eligible scope, exact denominators (raw counts), and 2–3 mini-cases when trade-offs are abstract (`specs/<NN-name>.md`)
 - Risk-ordered `H1..Hk`, ownership split, target/proxy limits, exposure-bias note, and FP/FN cost guardrails (`specs/<NN-name>.md`)
-- Durable framing choices (target, holdout boundary, primary metric + denominator) proposed for `specs/context.md` `## Key Decisions` (`specs/context.md`)
+- Durable framing choices (target, holdout boundary, primary metric + denominator) captured in `specs/<NN-name>.md` (promoted to `specs/context.md` `## Key Decisions` at closeout)
